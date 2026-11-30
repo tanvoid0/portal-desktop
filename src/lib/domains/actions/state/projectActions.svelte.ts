@@ -1,6 +1,7 @@
 import { untrack } from 'svelte';
 import { goto } from '$app/navigation';
 import { toast } from '$lib/utils/toast';
+import { confirmAction } from '$lib/utils/confirm';
 import type { Project } from '$lib/domains/projects/types';
 import {
   actions,
@@ -12,6 +13,7 @@ import {
 import { queryClient } from '$lib/domains/shared/query';
 import { queryKeys } from '$lib/domains/shared/query/keys';
 import { coderSession } from '$lib/domains/coder/state/coderSession.svelte.js';
+import { releaseRisk } from '../releaseGuard';
 import { isActive } from '../runActions';
 import { pickRunSelection } from '../stepGraph';
 import { getRecentRuns, getRunningRuns, onRunUpdates } from '../runsService';
@@ -56,6 +58,8 @@ export class ProjectActionsState {
   private seenProjectId: string | number | undefined;
   // The user clicked a tree node during the run: stop auto-following steps.
   pinnedRun = false;
+  // A release confirm is open: ignore further Run clicks.
+  private asking = false;
 
   private get project() {
     return this.props().project;
@@ -234,10 +238,38 @@ export class ProjectActionsState {
     await this.runTarget(ids.length === 1 ? ids[0]! : ids);
   };
 
+  /** QA-201: ask before a run that could publish. False: do not run. */
+  private async confirmRelease(target: string | string[]): Promise<boolean> {
+    const project = this.project;
+    const risk = releaseRisk(await actions.forProject(project).catalog(), target);
+    if (!risk) return true;
+    const why =
+      risk.kind === 'workflow'
+        ? `“${risk.name}” is a release workflow. Run from here, it does not get the Release tab’s version, environment or dry-run settings`
+        : `“${risk.name}” is part of this project’s release. Run from here, it skips the earlier release steps and the Release tab’s settings`;
+    const ok = await confirmAction(`${why}, and it may publish for real.`, 'Run release?', {
+      confirmLabel: 'Run anyway',
+      destructive: true,
+    });
+    // The panel is reused across projects: never run this target on another one.
+    return ok && this.project.id === project.id;
+  }
+
   runTarget = async (target: string | string[], event?: Event) => {
     event?.preventDefault();
     event?.stopPropagation();
-    if (this.running) return;
+    if (this.running || this.asking) return;
+
+    // Not `running` yet: nothing runs while the question is open.
+    this.asking = true;
+    try {
+      if (!(await this.confirmRelease(target))) return;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+      return;
+    } finally {
+      this.asking = false;
+    }
 
     this.running = true;
     this.pinnedRun = false;

@@ -11,6 +11,7 @@ import { profileFromDirectory, profileFromProject } from './profile';
 import type {
   PortalPipelineFile,
   ProjectAutomationProfile,
+  ReleaseSpec,
   UnifiedAction,
   UnifiedWorkflow,
 } from './types';
@@ -31,6 +32,8 @@ export interface ActionCatalog {
   profile: ProjectAutomationProfile;
   actions: UnifiedAction[];
   workflows: UnifiedWorkflow[];
+  /** The file's `release:` block. */
+  release?: ReleaseSpec;
   filePath?: string;
   warnings: string[];
 }
@@ -107,7 +110,7 @@ export function mergeCatalog(
     }
   }
 
-  return { profile, actions, workflows, warnings };
+  return { profile, actions, workflows, release: file?.release, warnings };
 }
 
 /**
