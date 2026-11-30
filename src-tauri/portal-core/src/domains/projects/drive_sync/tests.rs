@@ -813,6 +813,125 @@ fn a_second_apply_on_the_drive_is_refused() {
     f.push();
 }
 
+/// The drive starts tracking `path`, which is ignored here.
+fn track_on_drive(f: &Fx, path: &str, text: &str) {
+    let rep = f.replica();
+    write(&rep, path, text);
+    sh(&rep, &["add", "-f", path]);
+    sh(&rep, &["commit", "-q", "-m", path]);
+}
+
+fn assert_refused(r: &DriveSyncResult, path: &str) {
+    let named = format!("does not track here: {path}.");
+    assert!(r.conflicts.iter().any(|c| c.contains(&named)), "{r:?}");
+}
+
+/// QA-238: a fast-forward silently replaced an ignored file.
+#[test]
+fn pull_keeps_an_ignored_file_the_drive_started_tracking() {
+    let f = Fx::git();
+    f.push();
+    track_on_drive(&f, ".env", "SECRET=drive");
+    write(&f.local, ".env", "SECRET=only copy here");
+    let head = sh(&f.local, &["rev-parse", "HEAD"]);
+    let r = f.pull();
+    assert_refused(&r, ".env");
+    assert_eq!(read(&f.local, ".env"), "SECRET=only copy here");
+    assert_eq!(sh(&f.local, &["rev-parse", "HEAD"]), head);
+
+    // Moving it out of the way lets the history through.
+    fs::rename(f.local.join(".env"), f.local.join("env.bak")).unwrap();
+    f.pull();
+    assert_eq!(read(&f.local, ".env"), "SECRET=drive");
+    assert_eq!(read(&f.local, "env.bak"), "SECRET=only copy here");
+}
+
+/// QA-238 for a true merge, where `--no-overwrite-ignore` does not help.
+#[test]
+fn merge_keeps_an_ignored_file_the_drive_started_tracking() {
+    let f = Fx::git();
+    f.push();
+    track_on_drive(&f, ".env", "SECRET=drive");
+    write(&f.local, ".env", "SECRET=only copy here");
+    commit(&f.local, "l.txt", "local");
+    let head = sh(&f.local, &["rev-parse", "HEAD"]);
+    let r = f.pull();
+    assert_refused(&r, ".env");
+    assert_eq!(read(&f.local, ".env"), "SECRET=only copy here");
+    assert_eq!(sh(&f.local, &["rev-parse", "HEAD"]), head);
+}
+
+/// The drive renames a folder, so git writes this PC's new file under the new
+/// name, where an ignored file already is. The drive's own diff never shows it.
+#[test]
+fn merge_keeps_an_ignored_file_reached_by_a_folder_rename() {
+    // "conflict" is git's default; "true" moves the file without stopping.
+    for setting in ["conflict", "true"] {
+        let f = Fx::git();
+        sh(&f.local, &["config", "merge.directoryRenames", setting]);
+        commit(&f.local, "old/a.txt", "a");
+        f.push();
+        let rep = f.replica();
+        sh(&rep, &["mv", "old", "new"]);
+        sh(&rep, &["commit", "-q", "-m", "mv"]);
+        commit(&f.local, "old/x.txt", "mine");
+        write(&f.local, ".git/info/exclude", "new/x.txt\n");
+        write(&f.local, "new/x.txt", "only copy here");
+        let head = sh(&f.local, &["rev-parse", "HEAD"]);
+        let r = f.pull();
+        assert!(
+            r.conflicts.iter().any(|c| c.contains("not merged")),
+            "{setting}: {r:?}"
+        );
+        assert_eq!(read(&f.local, "new/x.txt"), "only copy here", "{setting}");
+        assert_eq!(sh(&f.local, &["rev-parse", "HEAD"]), head, "{setting}");
+    }
+}
+
+#[test]
+fn an_ignored_file_equal_to_the_incoming_one_does_not_block() {
+    let f = Fx::git();
+    f.push();
+    track_on_drive(&f, ".env", "SECRET=1");
+    let r = f.pull();
+    assert!(r.conflicts.is_empty(), "{r:?}");
+    assert_eq!(r.status.state, S::InSync, "{r:?}");
+}
+
+#[test]
+fn pull_keeps_an_ignored_folder_where_a_file_would_land() {
+    let f = Fx::git();
+    f.push();
+    track_on_drive(&f, "node_modules", "now a file");
+    let r = to_local(&f.local, f.drive.path()).unwrap();
+    assert_refused(&r, "node_modules");
+    assert_eq!(read(&f.local, "node_modules/dep/i.js"), "x");
+}
+
+#[test]
+fn pull_keeps_an_ignored_file_where_a_folder_would_land() {
+    let f = Fx::git();
+    f.push();
+    fs::remove_file(f.replica().join(".env")).unwrap();
+    track_on_drive(&f, ".env/prod", "nested");
+    let r = to_local(&f.local, f.drive.path()).unwrap();
+    assert_refused(&r, ".env");
+    assert_eq!(read(&f.local, ".env"), "SECRET=1");
+}
+
+/// On a case-blind disk the incoming name is "already there", but it is tracked.
+#[test]
+fn a_case_only_rename_on_the_drive_still_arrives() {
+    let f = Fx::git();
+    f.push();
+    let rep = f.replica();
+    sh(&rep, &["mv", "-f", "a.txt", "A.txt"]);
+    sh(&rep, &["commit", "-q", "-m", "case"]);
+    let r = f.pull();
+    assert!(r.conflicts.is_empty(), "{r:?}");
+    assert_eq!(sh(&f.local, &["ls-files", "A.txt"]), "A.txt");
+}
+
 #[test]
 fn failed_fast_forward_leaves_the_index_as_it_was() {
     let f = Fx::git();

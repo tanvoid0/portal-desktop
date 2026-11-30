@@ -2091,7 +2091,131 @@ pub fn to_drive(
 
 // ── Pull ─────────────────────────────────────────────────────────────────────
 
+/// The tree `git merge target` would check out, worked out without touching the
+/// work tree. A real merge writes files before it knows it will fail, and its
+/// abort deletes them, so a conflict has to be found here.
+fn merged_tree(repo: &Path, target: &str) -> Result<String, String> {
+    let mut c = git_cmd(repo, None);
+    c.args(["merge-tree", "--write-tree", "HEAD", target]);
+    let out = c.output().map_err(|e| format!("Failed to run git: {e}"))?;
+    match out.status.code() {
+        Some(0) => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
+        Some(1) => Err("conflicts, merge by hand".into()),
+        // Usage error: `--write-tree` is newer than this git.
+        Some(129) => Err("merging needs Git 2.38 or later".into()),
+        _ => Err(error_line(&String::from_utf8_lossy(&out.stderr))),
+    }
+}
+
+/// What checking out `result` over HEAD would destroy that git cannot give back.
+/// Git treats ignored files as disposable: a drive commit that starts tracking
+/// one replaces the copy here without a word. So does a file arriving where an
+/// ignored folder is, or a folder where an ignored file is. `result` is what git
+/// will write, not what the drive changed: a merge also moves this side's files.
+fn overwritten(repo: &Path, result: &str) -> Result<BTreeSet<String>, String> {
+    let incoming = git_at(
+        repo,
+        None,
+        &[
+            "diff",
+            "--raw",
+            "-z",
+            "--no-abbrev",
+            "--no-renames",
+            "HEAD",
+            result,
+        ],
+    )?;
+    let fold = |p: &str| {
+        if cfg!(any(windows, target_os = "macos")) {
+            p.to_lowercase()
+        } else {
+            p.to_string()
+        }
+    };
+    let tracked: HashSet<String> = git_at(repo, None, &["ls-files", "-z"])?
+        .split('\0')
+        .map(fold)
+        .collect();
+    let found = |p: &str| fs::symlink_metadata(join(repo, p)).ok();
+
+    let mut lost = BTreeSet::new();
+    let (mut paths, mut blobs) = (Vec::new(), Vec::new());
+    let mut entries = incoming.split('\0');
+    // `:<old mode> <new mode> <old id> <new id> <status>`, then the path.
+    while let (Some(meta), Some(path)) = (entries.next(), entries.next()) {
+        let mut meta = meta.split(' ').skip(1);
+        let (Some(mode), Some(blob)) = (meta.next(), meta.nth(1)) else {
+            return Err(format!("Cannot read the incoming change to {path}"));
+        };
+        // A deletion only removes what is tracked; a submodule is not written.
+        if mode == "000000" || mode == "160000" {
+            continue;
+        }
+        // Something other than a folder where a folder has to go.
+        let in_the_way = path
+            .match_indices('/')
+            .map(|(i, _)| &path[..i])
+            .find(|a| found(a).is_some_and(|m| !m.is_dir()));
+        if let Some(parent) = in_the_way {
+            if !tracked.contains(&fold(parent)) {
+                lost.insert(parent.to_string());
+            }
+            continue;
+        }
+        let Some(here) = found(path) else {
+            continue;
+        };
+        if here.is_dir() {
+            let args = [
+                "--literal-pathspecs",
+                "ls-files",
+                "--others",
+                "-z",
+                "--",
+                path,
+            ];
+            if !git_at(repo, None, &args)?.is_empty() {
+                lost.insert(path.to_string());
+            }
+        } else if !tracked.contains(&fold(path)) {
+            if path.contains('\n') {
+                lost.insert(path.to_string());
+            } else {
+                paths.push(path);
+                blobs.push(blob);
+            }
+        }
+    }
+    // The same content arriving loses nothing.
+    if !paths.is_empty() {
+        let hashes = git_in(repo, &["hash-object", "--stdin-paths"], paths.join("\n"))?;
+        let mut hashes = hashes.lines();
+        for (path, blob) in paths.into_iter().zip(blobs) {
+            if hashes.next() != Some(blob) {
+                lost.insert(path.to_string());
+            }
+        }
+    }
+    Ok(lost)
+}
+
+/// Refuses to move to `result` if that would destroy something git does not track.
+fn keep_untracked(repo: &Path, result: &str) -> Result<(), String> {
+    let lost = overwritten(repo, result)?;
+    if lost.is_empty() {
+        return Ok(());
+    }
+    let first: Vec<&str> = lost.iter().take(3).map(String::as_str).collect();
+    let more = if lost.len() > 3 { ", …" } else { "" };
+    Err(format!(
+        "it would overwrite what git does not track here: {}{more}. Move or rename it, then update again",
+        first.join(", ")
+    ))
+}
+
 fn fast_forward(repo: &Path, target: &str) -> Result<(), String> {
+    keep_untracked(repo, target)?;
     // Uncommitted files that already equal the incoming version (synced as work
     // in progress, then committed on the drive) would block git. Staging them
     // loses nothing. A path the user staged is theirs: left alone.
@@ -2133,8 +2257,10 @@ fn fast_forward(repo: &Path, target: &str) -> Result<(), String> {
         }
         Ok(())
     };
-    let merged = each(&["add", "-f", "--"])
-        .and_then(|()| git_at(repo, None, &["merge", "--ff-only", target]).map(drop));
+    let merged = each(&["add", "-f", "--"]).and_then(|()| {
+        let args = ["merge", "--ff-only", "--no-overwrite-ignore", target];
+        git_at(repo, None, &args).map(drop)
+    });
     if merged.is_err() {
         // None of these were staged before, so HEAD is what the index held.
         let _ = each(&["reset", "-q", "HEAD", "--"]);
@@ -2208,6 +2334,12 @@ fn pull_repo(local: &Path, drive: &Path, label: &str, log: &mut Log) -> Result<(
                     log.conflicts.push(format!(
                         "{label}{branch}: diverged with uncommitted changes. Commit them, then retry."
                     ));
+                } else if let Err(e) =
+                    merged_tree(local, sha).and_then(|tree| keep_untracked(local, &tree))
+                {
+                    // Before the merge: even an aborted one has already written.
+                    log.conflicts
+                        .push(format!("{label}{branch}: not merged ({e})"));
                 } else if let Err(e) = git(&["merge", "--no-edit", sha]) {
                     let _ = git(&["merge", "--abort"]);
                     log.conflicts
