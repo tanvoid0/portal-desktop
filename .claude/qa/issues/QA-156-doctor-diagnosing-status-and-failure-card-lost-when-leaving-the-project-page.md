@@ -50,4 +50,4 @@ Also in this change (QA-153 follow-up): Verify now runs the exact resolved actio
 
 ## Verification
 
-<!-- qa-tester -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Not tested, left `fixed`: Diagnose & fix sends a prompt to an agent, which this sweep may not do. The actions unit tests (including doctorFlow) pass.

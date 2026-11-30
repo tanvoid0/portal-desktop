@@ -1,7 +1,7 @@
 ---
 id: QA-128
 title: "Projects > Actions: auto-generated CI/CD actions are not Expo/React-Native aware — Build maps to `pnpm build` and Lint to `pnpm lint`, neither of which exists in an Expo app, so the default CI workflow (Install→Test→Build) is red out of the box"
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: projects/actions
@@ -92,4 +92,4 @@ Docs only, nothing run. Not re-tested against a live Expo project.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Expo + TS fixture, `QA-128-verify.mjs`: no Build/Lint/Test rows for missing scripts and no CI workflow that would fail, so the reported red pipeline is gone. What was expected beyond that (expo lint/export, Typecheck) is still absent: filed as QA-207. `QA-128-after-expo-actions.png`.

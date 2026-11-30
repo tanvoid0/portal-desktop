@@ -1,7 +1,7 @@
 ---
 id: QA-123
 title: Approving a pending request after its /pair/request long-poll already timed out silently ghost-pairs the device — phone never gets a token, desktop shows it as granted
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: devices/pairing
@@ -122,4 +122,4 @@ ghost-pair either way.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Real `POST /pair/request` (device `QA timeout test`) to the dev daemon on loopback, left unanswered: HTTP 408 after 170s. Row went `rejected`, the pending card left the Devices page without a reload, `approve_device` for it was refused ("Device approval not found"), Paired devices stayed 0. No phone used, loopback only. `QA-123-after-pending-while-waiting.png`, `QA-123-after-stale-card-post-timeout.png`, `QA-123-after-devices-no-ghost-pairing.png`.

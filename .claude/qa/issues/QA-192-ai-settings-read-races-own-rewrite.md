@@ -1,7 +1,7 @@
 ---
 id: QA-192
 title: Settings > AI sometimes fails with "Failed to parse AI settings JSON" and stays on Loading
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: settings/ai/providers
@@ -63,4 +63,4 @@ Repro script not run (told not to touch the running app); cause confirmed by rea
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). `QA-192-verify.mjs`: 25/25 loads of /ai/providers, no parse error, none stuck on Loading. The bug was intermittent, so this rests also on the code: a plain read no longer rewrites the file. `QA-192-after-providers-loaded.png` (token field masked).

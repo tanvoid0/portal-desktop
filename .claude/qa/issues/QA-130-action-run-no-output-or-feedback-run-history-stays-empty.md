@@ -1,7 +1,7 @@
 ---
 id: QA-130
 title: "Projects > Actions: clicking an action's Run produces no visible output or state — Local run history stays \"No action runs yet\" and success/failure are indistinguishable"
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: projects/actions
@@ -77,3 +77,7 @@ stayed empty with no signal. Two changes:
 Code + gates: `pnpm check` 0 errors, `pnpm lint` clean, `cargo check` clean. Live run-in-app
 (CDP) verification still pending — needs a running dev instance. Expect: clicking Run shows a
 running row with streamed output, then a pass/fail terminal state.
+
+## Verification (2026-11-30)
+
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Fixture project: Run showed a running row at once, live output, then success (Test, 29s) and failed exit 1 with toast (Lint). `QA-130-verify.mjs`, `QA-130-after-test-run-t*.png`, `QA-130-after-lint-fail-t*.png`.

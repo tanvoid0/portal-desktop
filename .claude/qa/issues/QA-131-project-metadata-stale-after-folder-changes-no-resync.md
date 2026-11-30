@@ -1,7 +1,7 @@
 ---
 id: QA-131
 title: "Projects: metadata is captured once at create-time and never auto-resynced — a project created on an empty folder still shows \"not a git repository\" and the wrong stack after it's been scaffolded"
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: projects
@@ -71,4 +71,4 @@ Docs only, nothing run. Not re-tested live.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Project made on an empty unicode/emoji folder showed the stale-git copy with Re-detect; after git init + package.json, Re-detect filled stack, commands and branch, with a toast. Automatic re-analysis is still not built, as the fix note says. `QA-131-verify.mjs`, `QA-131-after-redetect-result.png`.

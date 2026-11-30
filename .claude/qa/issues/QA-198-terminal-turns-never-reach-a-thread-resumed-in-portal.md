@@ -66,4 +66,4 @@ survived the replace, `REPRODUCED`.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Not re-run (it needs `claude -p` prompts). It stays `open` on purpose: it was filed after b473cac4, against that commit ("does not work in the running app"), and the only later commit (cf239d9) is the issue itself, so no fix has landed. One note for the coder, read-only on the dev DB: `agent_events` does declare `ON DELETE CASCADE` to `agent_sessions` (0 orphan rows now), so the suspected missing cascade is not visible in the schema; check whether the pragma/write order explains the surviving rows.

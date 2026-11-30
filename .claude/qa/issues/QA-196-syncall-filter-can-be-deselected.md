@@ -1,7 +1,7 @@
 ---
 id: QA-196
 title: Clicking the active filter in the Sync all sheet leaves no filter selected
-status: fixed
+status: verified
 severity: polish
 kind: ux
 area: projects (Sync all)
@@ -46,4 +46,4 @@ Repro script not run (told not to touch the running app); cause confirmed by rea
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Clicking the active "Needs attention" filter keeps it on. `QA-196-after-filter-stays-selected.png`.

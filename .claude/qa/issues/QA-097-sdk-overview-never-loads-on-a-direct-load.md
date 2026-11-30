@@ -1,7 +1,7 @@
 ---
 id: QA-097
 title: /sdk overview is stuck on "Loading SDK data..." forever when loaded directly
-status: fixed
+status: verified
 severity: blocker
 kind: bug
 area: sdk
@@ -294,3 +294,7 @@ running beyond what this session already had up.
 
 2026-11-11, mode: tauri — see Round 6 above. Closing as fixed (round 4's fix); reopen if it
 resurfaces with a fresh repro.
+
+## Verification (2026-11-30)
+
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). `QA-097-verify.mjs`: 6/6 full loads of /sdk filled page and sidebar in 4.5-6.2s, no console errors. The process was already warm (not restarted). `QA-097-after-cold-load-ok.png`.

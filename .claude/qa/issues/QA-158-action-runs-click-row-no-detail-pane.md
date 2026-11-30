@@ -1,7 +1,7 @@
 ---
 id: QA-158
 title: Action Runs page - clicking a run sets ?run= but the detail pane never appears
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: pipeline-runs
@@ -38,3 +38,7 @@ URL becomes `?run=<id>` (back/forward also move the URL) but nothing renders: no
 `?run=` selection never reached `selectedRunId`. It now navigates with `goto(url)` (same
 route, component kept). Verified 2026-11-15 on dev instance 2 (CDP :9223, 1280px): clicking a
 row sets `?run=<id>` and the Run details panel renders.
+
+## Verification (2026-11-30)
+
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). `QA-158-verify.mjs`: click opens Run details, Back closes it, Forward reopens, also at 1024x600. The new `?run=` breadcrumb is QA-203, title squeeze QA-204. `QA-158-after-detail-pane-on-click.png`, `QA-158-after-detail-pane-1024.png`.

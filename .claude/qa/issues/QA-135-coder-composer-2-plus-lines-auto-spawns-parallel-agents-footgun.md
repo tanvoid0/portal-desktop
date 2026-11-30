@@ -67,4 +67,4 @@ agents)".
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Partly tested, left `fixed`: no prompt may be sent in this sweep. Without sending (`QA-135-verify.mjs`): in the live app `looksLikeMultitaskInput` is false for 2-3 line text in Auto and Ask, true in Multitask; the placeholder mentions lines only in Multitask. Coder unit tests pass. Not tested: an actual send, and the while-running placeholder.

@@ -1,7 +1,7 @@
 ---
 id: QA-157
 title: Selecting a source/table scrolls the Data/Query result pane off-screen when the source is below the fold
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: database
@@ -80,4 +80,4 @@ Checks: `pnpm check && pnpm lint` (0 errors).
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Opened a QA SQLite file (listed below the other sources), scrolled to it, picked `qa_items`: grid top at y=165, only the source list scrolled. `QA-157-verify.mjs`, `QA-157-after-table-selected.png`.

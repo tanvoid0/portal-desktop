@@ -1,7 +1,7 @@
 ---
 id: QA-197
 title: System page charts draw both series in the same blue (CPU/Memory, Down/Up)
-status: fixed
+status: verified
 severity: major
 kind: ux
 area: system
@@ -51,4 +51,4 @@ Checks: `pnpm check` 0 errors, disk vitest 9/9. Repro script not rerun (needs th
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Series are now blue vs amber in light and dark, lines and legend dots. `QA-197-verify.mjs`, `QA-197-after-chart-series-light.png`, `QA-197-after-chart-series-dark.png`.

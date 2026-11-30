@@ -1,7 +1,7 @@
 ---
 id: QA-195
 title: Error toast is hidden behind the Sync all sheet, so Resolve all looks dead
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: projects (Sync all), toast layer
@@ -49,4 +49,4 @@ Repro script not run (told not to touch the running app); cause confirmed by rea
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). On /projects/sync the no-shared-parent toast is on top (z-index 60). The original sheet no longer exists; no other sheet-plus-toast case was exercised. `QA-195-after-no-parent-toast.png`.

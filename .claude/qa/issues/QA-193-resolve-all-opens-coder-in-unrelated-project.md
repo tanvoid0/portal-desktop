@@ -1,7 +1,7 @@
 ---
 id: QA-193
 title: Resolve all with AI opens the coder in an unrelated project, not the repos' shared folder
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: projects (Sync all) -> ai/coder
@@ -62,4 +62,4 @@ Repro script not run (told not to touch the running app); cause confirmed by rea
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). The sheet is now the /projects/sync page. Fake saved report on two QA projects, "Open all in Coder": workspace is the shared parent (not a project), prompt pre-filled, not sent. Repos sharing only D:\ are refused with a toast. `QA-193-196-verify.mjs`, `QA-193-verify-drive-root.mjs`, `QA-193-after-coder-shared-parent.png`.

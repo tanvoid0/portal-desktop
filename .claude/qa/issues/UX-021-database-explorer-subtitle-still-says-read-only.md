@@ -1,7 +1,7 @@
 ---
 id: UX-021
 title: Database Explorer subtitle still advertises "(read-only)" after P2 added editing
-status: fixed
+status: verified
 severity: polish
 kind: copy
 area: database
@@ -49,4 +49,4 @@ Checks: `pnpm check && pnpm lint` (0 errors).
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Subtitle reads "SQLite, Postgres, MySQL, MongoDB and Redis sources"; no "(read-only)". Visible in `QA-157-after-table-selected.png`.

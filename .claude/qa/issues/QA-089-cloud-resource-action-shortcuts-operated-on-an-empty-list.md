@@ -94,3 +94,7 @@ below against a real cluster:
    on the row under the cursor, not on nothing and not on a stale row.
 4. Type a search query so `filtered` shrinks, then press `d` — it must act on the filtered
    row at that index, not the unfiltered one.
+
+## Verification (2026-11-30)
+
+2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Not tested, left `fixed`. Still needs a Kubernetes cluster; none was used (no real cloud credentials in this sweep).
