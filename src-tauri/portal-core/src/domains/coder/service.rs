@@ -17,7 +17,7 @@ use std::sync::{OnceLock, Weak};
 use futures_util::StreamExt;
 
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ActiveValue::Set, EntityTrait};
+use sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, Mutex, Semaphore};
@@ -1523,6 +1523,16 @@ impl CoderService {
             }
             if let Some(hub) = self.hub.get() {
                 let _ = hub.delete(id).await;
+            }
+            // Its file changes go too: without the thread they can be neither accepted
+            // nor rejected. After the wait above, so a stopping run can't add more.
+            self.changes.lock().await.retain(|c| c.thread_id != id);
+            if let Err(e) = coder_file_change::Entity::delete_many()
+                .filter(coder_file_change::Column::ThreadId.eq(id))
+                .exec(self.db.get_connection())
+                .await
+            {
+                eprintln!("coder: delete thread changes failed: {e}");
             }
         }
         Ok(removed)
@@ -3553,6 +3563,25 @@ mod hub_tests {
         svc.end_run(&g, &id, &token, RunOutcome::Done).await;
         drop(g);
         assert_eq!(svc.delete_thread(&id).await, Ok(true));
+    }
+
+    /// A deleted thread takes its file changes with it, in memory and in the database.
+    #[tokio::test]
+    async fn delete_thread_removes_its_file_changes() {
+        let (svc, _hub, db, id, dir) = setup().await;
+        let root = dir.path().to_str().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "new").unwrap();
+        for thread in [id.as_str(), "other"] {
+            svc.record_change(thread, "edit_file", root, "a.txt".into(), Some("old".into())).await;
+        }
+        assert_eq!(svc.list_changes(None).await.len(), 2);
+
+        assert_eq!(svc.delete_thread(&id).await, Ok(true));
+
+        let left: Vec<_> = svc.list_changes(None).await.into_iter().map(|c| c.thread_id).collect();
+        assert_eq!(left, ["other"]);
+        let rows = coder_file_change::Entity::find().all(db.get_connection()).await.unwrap();
+        assert_eq!(rows.into_iter().map(|r| r.thread_id).collect::<Vec<_>>(), ["other"]);
     }
 
     fn test_sub_agent(coordinator: &str, child: &str) -> CoderSubAgent {
