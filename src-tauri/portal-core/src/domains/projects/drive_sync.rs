@@ -1636,9 +1636,21 @@ fn sweep(root: &Path, w: &Walk) {
     }
 }
 
-/// One apply per drive across processes (a dev and a release Portal). Held until
-/// the returned file is dropped.
-fn lock_drive(mount: &Path) -> Result<fs::File, String> {
+/// One apply per drive across processes (a dev and a release Portal), held until
+/// dropped.
+struct DriveLock(fs::File);
+
+impl Drop for DriveLock {
+    /// By hand: a `git` that another thread is spawning holds the file open until
+    /// it execs, so closing alone can leave the drive locked for a moment.
+    fn drop(&mut self) {
+        if let Err(e) = self.0.unlock() {
+            crate::log_warn!("DriveSync", "Could not unlock the drive: {}", e);
+        }
+    }
+}
+
+fn lock_drive(mount: &Path) -> Result<DriveLock, String> {
     let rel = format!("{META}/apply.lock");
     if has_link(mount, &rel) {
         return Err("Refusing to write through a link on the drive".into());
@@ -1652,7 +1664,7 @@ fn lock_drive(mount: &Path) -> Result<fs::File, String> {
         .open(join(mount, &rel))
         .map_err(fail)?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(DriveLock(file)),
         Err(fs::TryLockError::WouldBlock) => {
             Err("Another Portal is syncing with this drive. Try again when it is done.".into())
         }

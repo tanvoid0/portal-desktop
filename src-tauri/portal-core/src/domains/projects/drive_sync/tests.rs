@@ -813,6 +813,17 @@ fn a_second_apply_on_the_drive_is_refused() {
     f.push();
 }
 
+/// A `git` being spawned holds the lock file until it execs; a second handle on
+/// the same open file stands in for it.
+#[test]
+fn the_drive_unlocks_while_another_handle_is_still_open() {
+    let drive = tempfile::tempdir().unwrap();
+    let held = lock_drive(drive.path()).unwrap();
+    let _copy = held.0.try_clone().unwrap();
+    drop(held);
+    lock_drive(drive.path()).unwrap();
+}
+
 /// The drive starts tracking `path`, which is ignored here.
 fn track_on_drive(f: &Fx, path: &str, text: &str) {
     let rep = f.replica();
