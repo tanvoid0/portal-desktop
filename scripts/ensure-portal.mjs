@@ -16,12 +16,14 @@
 // machine". Upgrade to something more robust only if this races in practice.
 import { spawn } from 'node:child_process';
 import {
-  createWriteStream,
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   rmSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -133,17 +135,16 @@ async function main() {
     return;
   }
 
-  const log = createWriteStream(LOG_PATH, { flags: 'a' });
-  await new Promise((resolve, reject) => log.once('open', resolve).once('error', reject));
-
-  log.write(`\n--- ${new Date().toISOString()} run ${EXE_PATH} ---\n`);
+  const log = openSync(LOG_PATH, 'a');
+  writeSync(log, `\n--- ${new Date().toISOString()} run ${EXE_PATH} ---\n`);
   const app = spawn(EXE_PATH, [], {
     cwd: dirname(EXE_PATH),
-    stdio: ['ignore', 'pipe', 'pipe'],
+    // The app writes to the log file itself. Never a pipe: this script exits once
+    // the app answers, and a `println!` into a pipe with no reader panics it.
+    stdio: ['ignore', log, log],
     detached: true,
   });
-  app.stdout.pipe(log);
-  app.stderr.pipe(log);
+  closeSync(log);
   app.unref();
 
   const up = await pollHealth(60_000);
