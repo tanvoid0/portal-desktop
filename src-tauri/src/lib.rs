@@ -147,6 +147,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_process::init())
         .plugin(updater_builder.build())
         .setup(|app| {
             // The one place transports are chosen. Everything downstream takes

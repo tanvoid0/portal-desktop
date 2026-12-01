@@ -1,5 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
+  import { warnAndUse } from '$lib/utils/failureToasts';
+  import { toast } from '$lib/utils/toast';
   import type { AuditEntry, DiskUsage, Location } from '../types';
   import { fmtBytes, fmtDate, DISK_DRIVE_GRID, DISK_PANEL_GRID } from '../utils';
   import StatTiles from './shared/StatTiles.svelte';
@@ -45,9 +47,15 @@
     loading = true;
     try {
       const [d, a, l] = await Promise.all([
-        invoke<DiskUsage[]>('disk_usage').catch(() => [] as DiskUsage[]),
-        invoke<AuditEntry[]>('get_audit_log').catch(() => [] as AuditEntry[]),
-        invoke<Location[]>('list_locations').catch(() => [] as Location[]),
+        invoke<DiskUsage[]>('disk_usage').catch(
+          warnAndUse('Could not read disk usage', [] as DiskUsage[])
+        ),
+        invoke<AuditEntry[]>('get_audit_log').catch(
+          warnAndUse('Could not read the cleanup history', [] as AuditEntry[])
+        ),
+        invoke<Location[]>('list_locations').catch(
+          warnAndUse('Could not list drives and folders', [] as Location[])
+        ),
       ]);
       disks = d;
       audit = a;
@@ -202,7 +210,13 @@
   <Button variant="secondary" onclick={() => go('devtools')}>
     <Container class="size-4" /> Docker / Podman
   </Button>
-  <Button variant="secondary" onclick={() => void invoke('open_recycle_bin').catch(() => {})}>
+  <Button
+    variant="secondary"
+    onclick={() =>
+      void invoke('open_recycle_bin').catch((e) =>
+        toast.error('Could not open the Recycle Bin', e)
+      )}
+  >
     <Trash2 class="size-4" /> Open Recycle Bin
   </Button>
 </div>

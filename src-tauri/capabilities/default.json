@@ -12,6 +12,7 @@
     "dialog:allow-message",
     "updater:default",
     "notification:default",
+    "process:allow-restart",
     "core:window:allow-set-focus",
     "core:window:allow-unminimize",
     "core:window:allow-show"

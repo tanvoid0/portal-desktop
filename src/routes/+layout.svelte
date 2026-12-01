@@ -23,9 +23,12 @@
   import { isMobileShell } from '$lib/domains/mobile/shell';
   import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
   import { installLogCapture } from '$lib/domains/logs/services/logForwarder';
+  import { installFailureToasts } from '$lib/utils/failureToasts';
 
   // Before anything mounts, so startup errors reach the app log too.
   installLogCapture();
+  // And are seen: an error nobody handled gets a toast.
+  installFailureToasts();
 
   let { children }: { children: Snippet<[]> } = $props();
 

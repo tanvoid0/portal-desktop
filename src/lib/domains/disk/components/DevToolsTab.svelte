@@ -35,6 +35,8 @@
   import type { DevCleanerCleanResult, Location } from '../types';
   import { fmtBytes } from '../utils';
   import { confirmAction } from '$lib/utils/confirm';
+  import { warnAndUse } from '$lib/utils/failureToasts';
+  import { toast } from '$lib/utils/toast';
   import { Button } from '$lib/components/ui/button';
   import { Card, CardContent } from '$lib/components/ui/card';
   import ScanProgressCard from './shared/ScanProgressCard.svelte';
@@ -53,7 +55,7 @@
   onMount(() => {
     invoke<Location[]>('list_locations')
       .then((l) => (locations = l))
-      .catch(() => (locations = []));
+      .catch(warnAndUse('Could not list drives and folders', null));
     // Once: merging again on return would re-add roots a deep link had replaced.
     if (!rootsLoaded) {
       invoke<string[]>('list_dev_scan_roots')
@@ -61,7 +63,7 @@
           scanRoots = new Set([...scanRoots, ...roots]);
           rootsLoaded = true;
         })
-        .catch(() => {});
+        .catch(warnAndUse('Could not load your saved scan folders', null));
     }
     const offs = [
       listen<DevCleanerCleanProgress>('dev-clean://progress', (e) => (cleanProgress = e.payload)),
@@ -96,10 +98,12 @@
     const next = new Set(scanRoots);
     if (next.has(path)) {
       next.delete(path);
-      void invoke('remove_dev_scan_root', { path }).catch(() => {});
+      void invoke('remove_dev_scan_root', { path }).catch((e) =>
+        toast.error('Could not remove the scan folder', e)
+      );
     } else {
       next.add(path);
-      void invoke('add_dev_scan_root', { path }).catch(() => {});
+      saveRoot(path);
     }
     scanRoots = next;
   }
@@ -108,7 +112,14 @@
     const dir = await open({ directory: true, multiple: false });
     if (typeof dir !== 'string') return;
     scanRoots = new Set([...scanRoots, dir]);
-    void invoke('add_dev_scan_root', { path: dir }).catch(() => {});
+    saveRoot(dir);
+  }
+
+  /** The folder is scanned either way; a failed save only loses it for next time. */
+  function saveRoot(path: string) {
+    void invoke('add_dev_scan_root', { path }).catch((e) =>
+      toast.error('Could not save the scan folder', e)
+    );
   }
 
   async function runScan() {

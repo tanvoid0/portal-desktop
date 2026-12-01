@@ -20,6 +20,7 @@
   } from '$lib/domains/learning';
   import { logger } from '$lib/domains/shared/services/logger';
   import { toast } from '$lib/utils/toast';
+  import { warnAndUse } from '$lib/utils/failureToasts';
   import { confirmAction } from '$lib/utils/confirm';
   import { goto } from '$app/navigation';
   import Brain from '~icons/fa6-solid/brain';
@@ -54,8 +55,8 @@
       [mlEnabled, mlIntensity, memoryStats, cleanupPreview] = await Promise.all([
         learningService.getMLEnabled(),
         learningService.getMLIntensity(),
-        memoryService.getStats().catch(() => null),
-        memoryService.getCleanupPreview().catch(() => null),
+        memoryService.getStats().catch(warnAndUse('Could not load memory usage', null)),
+        memoryService.getCleanupPreview().catch(warnAndUse('Could not preview the cleanup', null)),
       ]);
       lastUpdate = new Date();
       log.info('Learning settings loaded');
@@ -124,8 +125,8 @@
     isRefreshing = true;
     try {
       [memoryStats, cleanupPreview] = await Promise.all([
-        memoryService.getStats().catch(() => null),
-        memoryService.getCleanupPreview().catch(() => null),
+        memoryService.getStats().catch(warnAndUse('Could not load memory usage', null)),
+        memoryService.getCleanupPreview().catch(warnAndUse('Could not preview the cleanup', null)),
       ]);
       lastUpdate = new Date();
     } catch (error) {

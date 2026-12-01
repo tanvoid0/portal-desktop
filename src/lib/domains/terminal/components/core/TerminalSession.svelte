@@ -11,6 +11,7 @@
   import { buildTerminalContext, buildExplainPrompt } from '../../services/terminalAiContext';
   import { shellSupportsIntegration } from '../../utils/resolveSessionSettings';
   import { isTauriEnvironment } from '$lib/utils/tauri';
+  import { toast } from '$lib/utils/toast';
 
   export type SessionView = 'blocks' | 'terminal';
 
@@ -142,7 +143,9 @@
 
   function handleStop() {
     if (currentProcess) {
-      TerminalService.sendInput(currentProcess.id, '\x03', tabId).catch(() => {});
+      TerminalService.sendInput(currentProcess.id, '\x03', tabId).catch((e) =>
+        toast.error('Could not send Ctrl+C', e)
+      );
     }
   }
 

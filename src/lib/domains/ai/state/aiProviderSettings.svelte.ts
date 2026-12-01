@@ -1,4 +1,5 @@
 import { toastActions } from '$lib/utils/toast';
+import { warnAndUse } from '$lib/utils/failureToasts';
 import { aiProviderService } from '../services/aiProviderService.js';
 import { aiPlatform } from './aiPlatform.svelte.js';
 import { flattenCatalogModels, isAuthError } from '../utils/catalog.js';
@@ -66,9 +67,13 @@ export class AIProviderSettingsState {
     this.isLoading = true;
     try {
       const [config, defaultProviderType, status] = await Promise.all([
-        aiProviderService.getProviderConfig(providerType).catch(() => null),
+        aiProviderService
+          .getProviderConfig(providerType)
+          .catch(warnAndUse('Could not load the AI provider settings', null)),
         aiProviderService.getDefaultProvider(),
-        aiProviderService.getConfigStatus(providerType).catch(() => null),
+        aiProviderService
+          .getConfigStatus(providerType)
+          .catch(warnAndUse('Could not check the AI provider status', null)),
       ]);
 
       this.providerConfig = config;

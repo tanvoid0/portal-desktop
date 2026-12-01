@@ -19,6 +19,7 @@
   } from '$lib/components/ui/collapsible';
   import { aiProviderService } from '$lib/domains/ai/services/aiProviderService';
   import { toast } from '$lib/utils/toast';
+  import { warnAndUse } from '$lib/utils/failureToasts';
   import Rocket from '~icons/fa6-solid/rocket';
   import FlaskConical from '~icons/fa6-solid/flask';
   import LoaderCircle from '~icons/fa6-solid/spinner';
@@ -100,10 +101,14 @@
       loadError = String(e);
     }
     runs = described
-      ? await invoke<ReleaseRun[]>('release_list', { projectId, limit: 5 }).catch(() => [])
+      ? await invoke<ReleaseRun[]>('release_list', { projectId, limit: 5 }).catch(
+          warnAndUse('Could not load past releases', [])
+        )
       : [];
     issues = described
-      ? await invoke<Issue[]>('release_health', { projectId }).catch(() => [])
+      ? await invoke<Issue[]>('release_health', { projectId }).catch(
+          warnAndUse('Could not run the release health checks', [])
+        )
       : [];
     loaded = true;
     if (!described) await propose();

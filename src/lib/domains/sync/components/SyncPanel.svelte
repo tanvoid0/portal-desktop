@@ -6,7 +6,7 @@
   import * as Table from '$lib/components/ui/table';
   import { PageHeader, PageLoading, PageError, PageEmpty } from '$lib/components/shell';
   import PageContainer from '$lib/components/shell/page-container.svelte';
-  import { relaunch } from '@tauri-apps/plugin-process';
+  import { restartApp } from '$lib/utils/restartApp';
   import { toast } from '$lib/utils/toast';
   import { confirmAction } from '$lib/utils/confirm';
   import { queryKeys } from '$lib/domains/shared/query/keys';
@@ -170,7 +170,7 @@
                 yet; you can sort them out after the restart.
               {/if}
             </div>
-            <Button size="sm" onclick={() => relaunch()}>Restart now</Button>
+            <Button size="sm" onclick={restartApp}>Restart now</Button>
           </CardContent>
         </Card>
       {/if}

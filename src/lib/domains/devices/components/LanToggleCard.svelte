@@ -7,7 +7,7 @@
   import { createLanEnabledQuery } from '../queries/deviceQueries';
   import { setLanEnabled } from '../api/deviceApi';
   import { queryKeys } from '$lib/domains/shared/query/keys';
-  import { relaunch } from '@tauri-apps/plugin-process';
+  import { restartApp } from '$lib/utils/restartApp';
   import { toast } from '$lib/utils/toast';
 
   interface Props {
@@ -58,7 +58,7 @@
         </p>
       </div>
       {#if changed}
-        <Button size="sm" variant="outline" onclick={() => relaunch()}>Restart now</Button>
+        <Button size="sm" variant="outline" onclick={restartApp}>Restart now</Button>
       {/if}
       <Switch
         id="lan-toggle"

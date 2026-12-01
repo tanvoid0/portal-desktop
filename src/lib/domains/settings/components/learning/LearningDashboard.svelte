@@ -12,6 +12,7 @@
   } from '$lib/domains/learning';
   import { logger } from '$lib/domains/shared/services/logger';
   import { toast } from '$lib/utils/toast';
+  import { warnAndUse } from '$lib/utils/failureToasts';
   import Activity from '~icons/fa6-solid/wave-square';
   import Eye from '~icons/fa6-solid/eye';
   import Sparkles from '~icons/fa6-solid/wand-magic-sparkles';
@@ -36,9 +37,13 @@
     isLoadingDashboard = true;
     try {
       [patterns, events, preferences] = await Promise.all([
-        learningService.getAllPatterns(100).catch(() => []),
-        learningService.getRecentEvents(50).catch(() => []),
-        learningService.getAllPreferences().catch(() => []),
+        learningService
+          .getAllPatterns(100)
+          .catch(warnAndUse('Could not load learned patterns', [])),
+        learningService.getRecentEvents(50).catch(warnAndUse('Could not load learning events', [])),
+        learningService
+          .getAllPreferences()
+          .catch(warnAndUse('Could not load learned preferences', [])),
       ]);
       log.info('Dashboard data loaded', {
         patterns: patterns.length,
@@ -56,7 +61,9 @@
   async function togglePatternImportant(patternId: number, isImportant: boolean) {
     try {
       await learningService.markPatternImportant(patternId, isImportant);
-      patterns = await learningService.getAllPatterns(100).catch(() => []);
+      patterns = await learningService
+        .getAllPatterns(100)
+        .catch(warnAndUse('Could not reload learned patterns', patterns));
       toast.success(`Pattern marked as ${isImportant ? 'important' : 'not important'}`);
     } catch (error) {
       log.error('Failed to toggle pattern importance', error);

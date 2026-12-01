@@ -26,6 +26,7 @@
   import CircleAlert from '~icons/fa6-solid/circle-exclamation';
   import ArrowLeft from '~icons/fa6-solid/arrow-left';
   import { createProjectQuery } from '$lib/domains/projects';
+  import { warnAndUse } from '$lib/utils/failureToasts';
   import { breadcrumbActions } from '$lib/domains/shared/stores/breadcrumbStore';
   import type { WorkflowPlanStep } from '$lib/domains/scripts/services/scriptExecutionService';
   import type { ReleaseDescription, ReleaseRun } from '$lib/domains/actions/types';
@@ -81,7 +82,9 @@
       error = String(e);
     }
     const history = next
-      ? await invoke<ReleaseRun[]>('release_list', { projectId: id, limit: 50 }).catch(() => [])
+      ? await invoke<ReleaseRun[]>('release_list', { projectId: id, limit: 50 }).catch(
+          warnAndUse('Could not load past releases', [])
+        )
       : [];
     // A late reply for the project you just left must not overwrite this one's.
     if (forId !== projectId) return;
@@ -99,7 +102,7 @@
     const next = await invoke<ReleaseRun[]>('release_list', {
       projectId: Number(forId),
       limit: 50,
-    }).catch(() => null);
+    }).catch(warnAndUse('Could not refresh the release history', null));
     if (next && forId === projectId) runs = next;
   }
 
