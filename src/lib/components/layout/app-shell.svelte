@@ -127,9 +127,6 @@
       if (!isMobileViewport.current && page.url.pathname !== '/' && cookieOpen !== null) {
         sidebarOpen = cookieOpen;
       }
-      // Initialize backend log listener to receive logs from Rust backend
-      logger.initBackendLogListener();
-
       stopNotifications = startAppNotifications();
 
       // Initialize theme first (now synchronous)

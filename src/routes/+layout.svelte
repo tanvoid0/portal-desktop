@@ -22,6 +22,10 @@
   import { initDeepLinks } from '$lib/utils/deepLink';
   import { isMobileShell } from '$lib/domains/mobile/shell';
   import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
+  import { installLogCapture } from '$lib/domains/logs/services/logForwarder';
+
+  // Before anything mounts, so startup errors reach the app log too.
+  installLogCapture();
 
   let { children }: { children: Snippet<[]> } = $props();
 

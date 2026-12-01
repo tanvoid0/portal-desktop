@@ -8,6 +8,7 @@
 import { isTauriEnvironment, tauriInvoke } from './tauri';
 import DeviceAuthService from '$lib/services/deviceAuthService';
 import { getErrorMessage } from './errorMessage';
+import { forwardLog } from '$lib/domains/logs/services/logForwarder';
 
 /**
  * Get the base URL for HTTP API calls
@@ -232,6 +233,8 @@ export class InvokeClient {
       for (const interceptor of this.errorInterceptors) {
         finalError = await interceptor(finalError);
       }
+      // On record even when the caller swallows it.
+      forwardLog('WARN', `${endpoint} failed: ${finalError.message}`, 'ipc');
       throw finalError;
     }
   }

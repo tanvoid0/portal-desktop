@@ -1,7 +1,9 @@
 /**
- * Centralized logging service for Portal Desktop
- * Provides structured logging with different levels and contexts
+ * The webview's logger. Lines go to the app log in the backend (see
+ * `domains/logs`), and to the browser console in development.
  */
+import { describe, forwardLog, quietly } from '$lib/domains/logs/services/logForwarder';
+import type { LogLevelName } from '$lib/domains/logs/types';
 
 export enum LogLevel {
   DEBUG = 0,
@@ -10,336 +12,61 @@ export enum LogLevel {
   ERROR = 3,
 }
 
-export type LogSource = 'frontend' | 'backend';
+/** Lines below this are dropped. */
+const MIN_LEVEL = LogLevel.INFO;
 
-export interface LogEntry {
-  timestamp: Date;
-  level: LogLevel;
-  message: string;
-  source: LogSource;
-  context?: string;
-  data?: any;
+const CONSOLE = {
+  [LogLevel.DEBUG]: 'debug',
+  [LogLevel.INFO]: 'info',
+  [LogLevel.WARN]: 'warn',
+  [LogLevel.ERROR]: 'error',
+} as const;
+
+/** The data argument as text: `{ error }` reads as the error itself. */
+function detailOf(data: unknown): string {
+  if (data === undefined || data === null) return '';
+  if (typeof data === 'object' && !(data instanceof Error) && !Array.isArray(data)) {
+    const entries = Object.entries(data);
+    if (!entries.length) return '';
+    if (entries.length === 1 && entries[0][0] === 'error') return describe(entries[0][1]);
+  }
+  return describe(data);
 }
 
-export interface LoggerConfig {
-  level: LogLevel;
-  enableConsole: boolean;
-  enableFile: boolean;
-  maxEntries: number;
+/** Many callers tag a line as `info('…', { context: 'x' })`: lift that into the context. */
+function liftContext(data: unknown, context?: string): { data: unknown; context?: string } {
+  if (context || !data || typeof data !== 'object' || !('context' in data)) {
+    return { data, context };
+  }
+  const { context: tag, ...rest } = data;
+  return typeof tag === 'string' ? { data: rest, context: tag } : { data, context };
 }
 
-class LoggerService {
-  private config: LoggerConfig = {
-    level: LogLevel.INFO,
-    enableConsole: import.meta.env.DEV, // Only enable console in development
-    enableFile: false,
-    maxEntries: 1000,
+function emit(level: LogLevel, message: string, input?: unknown, scope?: string): void {
+  if (level < MIN_LEVEL) return;
+  const { data, context } = liftContext(input, scope);
+  const detail = detailOf(data);
+  const text = detail ? `${message} ${detail}` : message;
+  const name = LogLevel[level] as LogLevelName;
+  forwardLog(name, text, context);
+  if (import.meta.env.DEV) {
+    const tag = context ? `[${context}]` : '';
+    quietly(() => console[CONSOLE[level]](`[${name}]${tag}`, text));
+  }
+}
+
+function scoped(context?: string) {
+  return {
+    debug: (message: string, data?: unknown) => emit(LogLevel.DEBUG, message, data, context),
+    info: (message: string, data?: unknown) => emit(LogLevel.INFO, message, data, context),
+    warn: (message: string, data?: unknown) => emit(LogLevel.WARN, message, data, context),
+    error: (message: string, data?: unknown) => emit(LogLevel.ERROR, message, data, context),
   };
-
-  private entries: LogEntry[] = [];
-  private listeners: ((entry: LogEntry) => void)[] = [];
-  private backendLogListener: (() => void) | null = null;
-
-  /**
-   * Configure the logger
-   */
-  configure(config: Partial<LoggerConfig>): void {
-    this.config = { ...this.config, ...config };
-    // Ensure console is disabled in production unless explicitly enabled
-    if (!import.meta.env.DEV && config.enableConsole !== true) {
-      this.config.enableConsole = false;
-    }
-  }
-
-  /**
-   * Add a log entry listener
-   */
-  onLog(listener: (entry: LogEntry) => void): () => void {
-    this.listeners.push(listener);
-    return () => {
-      const index = this.listeners.indexOf(listener);
-      if (index > -1) {
-        this.listeners.splice(index, 1);
-      }
-    };
-  }
-
-  /**
-   * Get all log entries
-   */
-  getEntries(): LogEntry[] {
-    return [...this.entries];
-  }
-
-  /**
-   * Clear all log entries
-   */
-  clear(): void {
-    this.entries = [];
-  }
-
-  /**
-   * Initialize backend log listener (Tauri events)
-   */
-  initBackendLogListener(): void {
-    // Only initialize if in Tauri environment
-    if (typeof window === 'undefined' || !('__TAURI__' in window)) {
-      return;
-    }
-
-    // Clean up existing listener
-    if (this.backendLogListener) {
-      this.backendLogListener();
-    }
-
-    import('@tauri-apps/api/event').then(({ listen }) => {
-      listen<{ level: string; context?: string; message: string }>('backend-log', (event) => {
-        const { level, context, message } = event.payload;
-
-        // Map backend log level to frontend LogLevel
-        let logLevel: LogLevel;
-        switch (level.toUpperCase()) {
-          case 'DEBUG':
-            logLevel = LogLevel.DEBUG;
-            break;
-          case 'INFO':
-            logLevel = LogLevel.INFO;
-            break;
-          case 'WARN':
-            logLevel = LogLevel.WARN;
-            break;
-          case 'ERROR':
-            logLevel = LogLevel.ERROR;
-            break;
-          default:
-            logLevel = LogLevel.INFO;
-        }
-
-        this.addEntry(logLevel, message, { context }, 'backend', context);
-      })
-        .then((unlisten) => {
-          this.backendLogListener = unlisten;
-        })
-        .catch((err) => {
-          console.error('Failed to set up backend log listener:', err);
-        });
-    });
-  }
-
-  /**
-   * Internal method to add log entry
-   */
-  private addEntry(
-    level: LogLevel,
-    message: string,
-    data?: any,
-    source: LogSource = 'frontend',
-    context?: string
-  ): void {
-    if (level < this.config.level) return;
-
-    const entry: LogEntry = {
-      timestamp: new Date(),
-      level,
-      message,
-      source,
-      context,
-      data,
-    };
-
-    // Add to entries array
-    this.entries.push(entry);
-
-    // Maintain max entries limit
-    if (this.entries.length > this.config.maxEntries) {
-      this.entries = this.entries.slice(-this.config.maxEntries);
-    }
-
-    // Console output
-    if (this.config.enableConsole) {
-      this.logToConsole(entry);
-    }
-
-    // Notify listeners
-    this.listeners.forEach((listener) => listener(entry));
-  }
-
-  /**
-   * Log to console with appropriate styling
-   */
-  private logToConsole(entry: LogEntry): void {
-    const timestamp = entry.timestamp.toISOString();
-    const levelName = LogLevel[entry.level];
-    const sourceTag = `[${entry.source.toUpperCase()}]`;
-    const contextTag = entry.context ? `[${entry.context}]` : '';
-    const prefix = `[${timestamp}] ${sourceTag} [${levelName}]${contextTag}`;
-
-    // Format data for better console output
-    let dataStr = '';
-    if (entry.data) {
-      // Handle different error types properly
-      if (entry.data instanceof Error) {
-        dataStr = entry.data.message;
-        // Include stack trace in debug mode
-        if (entry.level === LogLevel.DEBUG && entry.data.stack) {
-          dataStr += `\n${entry.data.stack}`;
-        }
-      } else if (typeof entry.data === 'string') {
-        dataStr = entry.data;
-      } else if (typeof entry.data === 'object' && entry.data !== null) {
-        // Check if it's an object with an error property (Error object or string)
-        if ('error' in entry.data) {
-          const errorValue = entry.data.error;
-          if (errorValue instanceof Error) {
-            dataStr = errorValue.message;
-            if (entry.level === LogLevel.DEBUG && errorValue.stack) {
-              dataStr += `\n${errorValue.stack}`;
-            }
-          } else if (typeof errorValue === 'string') {
-            dataStr = errorValue;
-          } else {
-            // For non-string, non-Error values, try to extract meaningful info
-            try {
-              // If it's an object, try to find a message property
-              if (typeof errorValue === 'object' && errorValue !== null) {
-                if ('message' in errorValue && typeof errorValue.message === 'string') {
-                  dataStr = errorValue.message;
-                } else {
-                  dataStr = JSON.stringify(errorValue, null, 2);
-                }
-              } else {
-                dataStr = String(errorValue);
-              }
-            } catch {
-              dataStr = String(errorValue);
-            }
-          }
-        } else if ('message' in entry.data && typeof entry.data.message === 'string') {
-          dataStr = entry.data.message;
-        } else {
-          // Try to safely stringify, handling circular references
-          try {
-            dataStr = JSON.stringify(entry.data, null, 2);
-          } catch (e) {
-            // If stringification fails (circular reference, etc.), use a safe fallback
-            dataStr = '[Object]';
-          }
-        }
-      } else {
-        dataStr = String(entry.data);
-      }
-    }
-    const fullMessage = dataStr ? `${entry.message} ${dataStr}` : entry.message;
-
-    switch (entry.level) {
-      case LogLevel.DEBUG:
-        console.debug(prefix, fullMessage);
-        break;
-      case LogLevel.INFO:
-        console.info(prefix, fullMessage);
-        break;
-      case LogLevel.WARN:
-        console.warn(prefix, fullMessage);
-        break;
-      case LogLevel.ERROR:
-        console.error(prefix, fullMessage);
-        break;
-    }
-  }
-
-  /**
-   * Debug level logging
-   */
-  debug(message: string, data?: any): void {
-    this.addEntry(LogLevel.DEBUG, message, data);
-  }
-
-  /**
-   * Info level logging
-   */
-  info(message: string, data?: any): void {
-    this.addEntry(LogLevel.INFO, message, data);
-  }
-
-  /**
-   * Warning level logging
-   */
-  warn(message: string, data?: any): void {
-    this.addEntry(LogLevel.WARN, message, data);
-  }
-
-  /**
-   * Error level logging
-   */
-  error(message: string, data?: any): void {
-    this.addEntry(LogLevel.ERROR, message, data);
-  }
-
-  /**
-   * Create a scoped logger for a specific context
-   */
-  createScoped(context: string) {
-    // Strings/Errors/primitives must not be spread (a string becomes {0:'A',1:'u',...})
-    const withContext = (data?: any) =>
-      data === undefined || data === null
-        ? { context }
-        : typeof data === 'object' && !(data instanceof Error)
-          ? { ...data, context }
-          : { error: data, context };
-    return {
-      debug: (message: string, data?: any) => {
-        this.addEntry(LogLevel.DEBUG, message, withContext(data), 'frontend', context);
-      },
-      info: (message: string, data?: any) => {
-        this.addEntry(LogLevel.INFO, message, withContext(data), 'frontend', context);
-      },
-      warn: (message: string, data?: any) => {
-        this.addEntry(LogLevel.WARN, message, withContext(data), 'frontend', context);
-      },
-      error: (message: string, data?: any) => {
-        this.addEntry(LogLevel.ERROR, message, withContext(data), 'frontend', context);
-      },
-    };
-  }
-
-  /**
-   * Get filtered entries
-   */
-  getFilteredEntries(filters?: {
-    level?: LogLevel;
-    source?: LogSource;
-    context?: string;
-    search?: string;
-  }): LogEntry[] {
-    let filtered = [...this.entries];
-
-    if (filters?.level !== undefined) {
-      filtered = filtered.filter((entry) => entry.level === filters.level);
-    }
-
-    if (filters?.source) {
-      filtered = filtered.filter((entry) => entry.source === filters.source);
-    }
-
-    if (filters?.context) {
-      filtered = filtered.filter((entry) => entry.context === filters.context);
-    }
-
-    if (filters?.search) {
-      const searchLower = filters.search.toLowerCase();
-      filtered = filtered.filter(
-        (entry) =>
-          entry.message.toLowerCase().includes(searchLower) ||
-          entry.context?.toLowerCase().includes(searchLower)
-      );
-    }
-
-    return filtered;
-  }
 }
 
-// Export singleton instance
-export const logger = new LoggerService();
+export const logger = {
+  ...scoped(),
+  createScoped: (context: string) => scoped(context),
+};
 
-// Export convenience functions
 export const createLogger = (context: string) => logger.createScoped(context);

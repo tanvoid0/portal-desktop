@@ -1,3 +1,22 @@
+// Every `println!` / `eprintln!` in this crate also lands in the app log, same
+// as portal-core's own shadows. Must stay above the `mod` lines.
+macro_rules! println {
+    () => {
+        println!("")
+    };
+    ($($arg:tt)*) => {
+        portal_core::utils::logger::print_line(module_path!(), false, format_args!($($arg)*))
+    };
+}
+macro_rules! eprintln {
+    () => {
+        eprintln!("")
+    };
+    ($($arg:tt)*) => {
+        portal_core::utils::logger::print_line(module_path!(), true, format_args!($($arg)*))
+    };
+}
+
 mod daemon;
 mod domains;
 mod events;
@@ -32,6 +51,7 @@ use domains::scripts::commands::ScriptExecutionState;
 use domains::sdk::services::navigation_service::NavigationService;
 use domains::settings::services::settings_service::SettingsService;
 use domains::terminal::manager::TerminalManager;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::Manager;
@@ -59,8 +79,6 @@ fn greet(name: String) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Initialize logger
-    utils::logger::init_logger(None);
     log_info!("Tauri", "Application starting...");
 
     // board #419: a move crashed the whole process with no Rust panic in the
@@ -71,9 +89,13 @@ pub fn run() {
     // re-locking here would deadlock or double-panic into the very silent abort
     // this is meant to make visible. (A non-unwinding abort — stack overflow,
     // OOM — never reaches a panic hook; the move breadcrumbs cover that path.)
+    // Not `eprintln!`: it panics when stderr is a closed pipe, and a panic inside
+    // the hook aborts the whole process.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        eprintln!("[PANIC] portal backend panicked: {info}");
+        let _ = writeln!(std::io::stderr(), "[PANIC] portal backend panicked: {info}");
+        // Never blocks, for the same reason as above.
+        utils::logger::record_panic(&info.to_string());
         default_hook(info);
     }));
 
@@ -139,17 +161,31 @@ pub fn run() {
                 daemon::spawn(daemon_port, app.handle().clone()),
             ]));
             app.manage(events::Events::new(sink.clone()));
-            utils::logger::set_event_sink(sink.clone());
 
             log_info!("Tauri", "Starting setup function...");
-
-            log_info!("Tauri", "Initializing database manager...");
 
             let app_data_dir = instance_data_dir(
                 app.path()
                     .app_data_dir()
                     .map_err(|e| format!("Failed to resolve app data directory: {}", e))?,
             );
+
+            // Everything logged so far, and from here on, also goes to a file in
+            // this build's own data dir — what is left to read after a crash.
+            // Before the database, so a failed migration is in it.
+            match utils::logger::attach_file(&app_data_dir) {
+                Ok(path) => log_info!(
+                    "Tauri",
+                    "Portal Desktop {} ({}, pid {}) logging to {}",
+                    env!("CARGO_PKG_VERSION"),
+                    if app_paths::DEV { "dev" } else { "release" },
+                    std::process::id(),
+                    path.display()
+                ),
+                Err(e) => log_warn!("Tauri", "Could not open the log file: {}", e),
+            }
+
+            log_info!("Tauri", "Initializing database manager...");
 
             // Portal's own SQLite DB — the database explorer's built-in source.
             let portal_db_path = app_data_dir.join("portal_desktop.db");
@@ -968,6 +1004,9 @@ pub fn run() {
             domains::ai::commands::ai_delete_conversation,
             domains::ai::commands::ai_update_conversation_title,
             domains::ai::commands::ai_update_conversation_model,
+            // App log commands
+            domains::app_logs::commands::get_app_logs,
+            domains::app_logs::commands::write_app_logs,
             // AI Log commands
             domains::ai::commands::ai_get_logs,
             domains::ai::commands::ai_search_logs,

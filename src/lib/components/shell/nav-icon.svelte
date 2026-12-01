@@ -20,6 +20,7 @@
   import Rocket from '~icons/fa6-solid/rocket';
   import Rotate from '~icons/fa6-solid/rotate';
   import ScanSearch from '~icons/fa6-solid/magnifying-glass';
+  import Scroll from '~icons/fa6-solid/scroll';
   import Settings from '~icons/fa6-solid/gear';
   import Sparkles from '~icons/fa6-solid/wand-magic-sparkles';
   import Terminal from '~icons/fa6-solid/terminal';
@@ -47,6 +48,8 @@
   <Code class={className} />
 {:else if icon === 'lock'}
   <Lock class={className} />
+{:else if icon === 'scroll'}
+  <Scroll class={className} />
 {:else if icon === 'rocket'}
   <Rocket class={className} />
 {:else if icon === 'file-text'}

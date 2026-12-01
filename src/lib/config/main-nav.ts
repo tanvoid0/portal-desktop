@@ -204,6 +204,13 @@ export function buildMainNavSections(
           badge: null,
         },
         {
+          title: 'Logs',
+          url: '/logs',
+          icon: 'scroll',
+          description: 'Live app logs: backend, frontend errors and crashes',
+          badge: null,
+        },
+        {
           title: 'Database',
           url: '/database',
           icon: 'database',

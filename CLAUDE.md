@@ -137,6 +137,14 @@ These are the source of truth — this file summarizes them:
 
 The **installed release's** daemon on loopback port 18420 is the one shared task-board backend for every project on this machine — not a per-session instance. Every session/agent must talk to that single running Portal, never assume it owns one. To bring it up, run `pnpm portal:ensure` (idempotent, lock-protected, safe to call from multiple sessions at once): it launches the installed release (`%LOCALAPPDATA%\Portal Desktop\portal_desktop.exe`, or `PORTAL_EXE`), never a build from this repo. `tauri-plugin-single-instance` is the hard backstop: one release process and one dev process at most.
 
+## Logs: read them before guessing
+
+Each build keeps one log, JSON lines in `<data dir>\logs\portal.jsonl` (dirs under "Dev and release never share data"), rolled at 5 MB. In it: the `log_*!` macros, every `println!` / `eprintln!` in both Rust crates, panics, failed `/rpc` calls, and the webview's `console.error` / `console.warn`, uncaught errors, toasts and `logger` calls. The `/logs` page tails it live.
+
+To debug the installed release or a dev build, use the crew MCP `logs` tool (`build: "release" | "dev"`, `search`, `level`, `since`, `last_run`). It reads the files, so it works when the app is down.
+
+Credentials are redacted on the way in (`portal-core/src/utils/logger.rs`), which is a safety net, not a licence to log them.
+
 ## Keep the Portal MCP in sync
 
 The `portal` MCP (`mcp__plugin_crew_portal__*`) is a thin client of this app's `/rpc/<command>` surface (`#[portal_rpc_macro::rpc]` commands). Source: `D:\projects\production\ai\plugins\crew\mcp\portal.js` (outside this repo). Agents only see what it exposes, so drift here silently breaks or blinds them.

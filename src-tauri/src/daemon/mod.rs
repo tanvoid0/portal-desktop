@@ -161,8 +161,7 @@ impl EventSink for WsSink {
             text: Arc::from(text),
         });
         // `send` fails only when there are no receivers — exactly the "nobody is
-        // listening" answer the trait asks for. Deliberately does not log:
-        // `utils::logger` mirrors through a sink while holding its own mutex.
+        // listening" answer the trait asks for.
         self.0.send(wire).is_ok()
     }
 }
@@ -630,18 +629,22 @@ async fn rpc(
         // `Failed` to `dispatch` — recovered here via `denied()` so it gets
         // the same 403 shape the static per-command cap check above does,
         // rather than a generic 500.
-        Err(crate::rpc::DispatchError::Failed(message)) => match caller.denied() {
-            Some(cap) => (
-                StatusCode::FORBIDDEN,
-                axum::Json(json!({ "error": message, "capability": cap })),
-            )
-                .into_response(),
-            None => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                axum::Json(json!({ "error": message })),
-            )
-                .into_response(),
-        },
+        Err(crate::rpc::DispatchError::Failed(message)) => {
+            // The one place a failure an MCP or phone caller saw is on record.
+            crate::log_warn!("rpc", "{command} failed: {message}");
+            match caller.denied() {
+                Some(cap) => (
+                    StatusCode::FORBIDDEN,
+                    axum::Json(json!({ "error": message, "capability": cap })),
+                )
+                    .into_response(),
+                None => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(json!({ "error": message })),
+                )
+                    .into_response(),
+            }
+        }
     }
 }
 

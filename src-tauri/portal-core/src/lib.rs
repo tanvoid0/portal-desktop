@@ -11,6 +11,26 @@
 //! itself is last, because its `commands.rs` files are the Tauri adapter and
 //! have to be lifted out as they go.
 
+// Every `println!` / `eprintln!` in this crate also lands in the app log (see
+// `utils::logger`). `macro_rules!` is textually scoped, so these have to stay
+// above the `mod` lines to reach them.
+macro_rules! println {
+    () => {
+        println!("")
+    };
+    ($($arg:tt)*) => {
+        $crate::utils::logger::print_line(module_path!(), false, format_args!($($arg)*))
+    };
+}
+macro_rules! eprintln {
+    () => {
+        eprintln!("")
+    };
+    ($($arg:tt)*) => {
+        $crate::utils::logger::print_line(module_path!(), true, format_args!($($arg)*))
+    };
+}
+
 pub mod app_paths;
 pub mod command_executor;
 pub mod database;

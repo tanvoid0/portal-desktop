@@ -7,6 +7,7 @@ pub use portal_core::domains::*;
 
 pub mod agents;
 pub mod ai;
+pub mod app_logs;
 pub mod automation;
 pub mod autonomy;
 pub mod coder;
