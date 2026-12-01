@@ -2,7 +2,7 @@
   import { Card } from '$lib/components/ui/card';
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
-  import IconAction from './IconAction.svelte';
+  import IconAction from '$lib/components/shell/icon-action.svelte';
   import DeviceDetailsDialog from './DeviceDetailsDialog.svelte';
   import { extendDeviceExpiry, revokeDevice } from '../api/deviceApi';
   import { confirmAction } from '$lib/utils/confirm';

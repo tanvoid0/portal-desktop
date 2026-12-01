@@ -10,13 +10,13 @@
   } from '$lib/domains/settings/components/SettingsNavigation.svelte';
   import ShellSidebarLayout from '$lib/components/shell/shell-sidebar-layout.svelte';
   import PageContainer from '$lib/components/shell/page-container.svelte';
+  import IconAction from '$lib/components/shell/icon-action.svelte';
   import {
     settingsActions,
     settings,
     isLoadingSettings,
     settingsError,
   } from '$lib/domains/settings/stores/settingsStore';
-  import { Button } from '$lib/components/ui/button';
   import { Card } from '$lib/components/ui/card';
   import Settings from '~icons/fa6-solid/gear';
   import Download from '~icons/fa6-solid/download';
@@ -140,9 +140,7 @@
   <div
     class="divider-edge-b divider-edge-full flex-shrink-0 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60"
   >
-    <div
-      class="flex flex-col gap-3 px-4 py-4 md:px-6 xl:flex-row xl:items-center xl:justify-between 3xl:px-8"
-    >
+    <div class="flex items-center justify-between gap-3 px-4 py-4 md:px-6 3xl:px-8">
       <div class="flex min-w-0 flex-wrap items-baseline gap-x-3">
         <h1 class="flex items-center gap-2 text-2xl font-bold tracking-tight">
           <Settings class="h-6 w-6" />
@@ -152,31 +150,52 @@
           Configure your application preferences and behavior
         </p>
       </div>
-      <div class="flex flex-wrap gap-2">
-        <Button variant="outline" onclick={handleExport} disabled={isExporting || !$settings}>
-          {#if isExporting}
-            <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-          {:else}
-            <Download class="mr-2 h-4 w-4" />
-          {/if}
-          Export Settings
-        </Button>
-        <Button variant="outline" onclick={handleReset} disabled={isResetting}>
-          {#if isResetting}
-            <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-          {:else}
-            <RotateCcw class="mr-2 h-4 w-4" />
-          {/if}
-          Reset to Defaults
-        </Button>
-        <Button onclick={handleSave} disabled={isSaving || !$settings}>
-          {#if isSaving}
-            <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-          {:else}
-            <Save class="mr-2 h-4 w-4" />
-          {/if}
-          Save Changes
-        </Button>
+      <div class="flex shrink-0 gap-2">
+        <IconAction
+          label="Export Settings"
+          variant="outline"
+          class="h-9 w-9"
+          onclick={handleExport}
+          disabled={isExporting || !$settings}
+        >
+          {#snippet icon()}
+            {#if isExporting}
+              <Loader2 class="h-4 w-4 animate-spin" />
+            {:else}
+              <Download class="h-4 w-4" />
+            {/if}
+          {/snippet}
+        </IconAction>
+        <IconAction
+          label="Reset to Defaults"
+          variant="outline"
+          class="h-9 w-9"
+          onclick={handleReset}
+          disabled={isResetting}
+        >
+          {#snippet icon()}
+            {#if isResetting}
+              <Loader2 class="h-4 w-4 animate-spin" />
+            {:else}
+              <RotateCcw class="h-4 w-4" />
+            {/if}
+          {/snippet}
+        </IconAction>
+        <IconAction
+          label="Save Changes"
+          variant="default"
+          class="h-9 w-9"
+          onclick={handleSave}
+          disabled={isSaving || !$settings}
+        >
+          {#snippet icon()}
+            {#if isSaving}
+              <Loader2 class="h-4 w-4 animate-spin" />
+            {:else}
+              <Save class="h-4 w-4" />
+            {/if}
+          {/snippet}
+        </IconAction>
       </div>
     </div>
   </div>
