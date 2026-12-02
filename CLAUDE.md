@@ -14,6 +14,7 @@ pnpm lint         # prettier --check + eslint + shadcn-ui check
 pnpm format       # prettier --write
 pnpm tauri:dev    # run the full app (Rust + webview)
 pnpm gen:types    # regenerate TS types from Rust (scripts/gen-types.mjs)
+pnpm release:install  # build the release and install it over the per-user install (see below)
 ```
 
 Rust: `cargo check` / `cargo test` / `cargo clippy` from `src-tauri/`.
@@ -136,6 +137,12 @@ These are the source of truth — this file summarizes them:
 ## The shared daemon (port 18420)
 
 The **installed release's** daemon on loopback port 18420 is the one shared task-board backend for every project on this machine — not a per-session instance. Every session/agent must talk to that single running Portal, never assume it owns one. To bring it up, run `pnpm portal:ensure` (idempotent, lock-protected, safe to call from multiple sessions at once): it launches the installed release (`%LOCALAPPDATA%\Portal Desktop\portal_desktop.exe`, or `PORTAL_EXE`), never a build from this repo. `tauri-plugin-single-instance` is the hard backstop: one release process and one dev process at most.
+
+## Installing a new release build
+
+`pnpm release:install` builds the working tree, closes the installed Portal, runs the NSIS installer and relaunches Portal if it was running (`--build-only` stops after the build, `--dry-run` prints the plan). It handles the per-machine problems: the `I:` cargo dirs fall back to `<repo drive>:\build\cargo`, and with no updater signing key it turns `createUpdaterArtifacts` off. `pnpm release:status` shows the installed commit against HEAD.
+
+Git hooks (`.husky/post-commit`, `post-merge`, `post-rewrite`) watch `main`. By default they print a one-line notice when the installed build is behind HEAD (docs-only commits and rebases that change no code don't count). `pnpm release:auto on` makes them install in the background instead (log: `~/.portal-desktop/release-install.log`); a failed attempt is shown on the next commit. Installing restarts the shared daemon on 18420 and stops a running dev build's `agent-platformd`, which is why auto-install is off until asked for. A staged restore (`portal_desktop.db.restore-pending`) blocks the relaunch.
 
 ## Logs: read them before guessing
 

@@ -1,0 +1,3 @@
+# Tells you when the installed release is behind main; with `pnpm release:auto on` it installs in the background.
+# Never fails the git operation. See scripts/release-install.mjs.
+node scripts/release-install.mjs --hook post-rewrite "$1"
