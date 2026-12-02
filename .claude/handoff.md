@@ -1,19 +1,22 @@
-# Handoff — Portal Desktop: sync restore shipped and verified; board reconciled; nothing in flight
+# Handoff — Portal Desktop: sync restore shipped; Database Explorer P3/P4 majors fixed and verified, merged to local main, not pushed
 
-_Written 2026-12-02 (second pass). Replaces the earlier 2026-12-02 handoff ("4 unpushed commits; verify restore live, then push"), which was never committed and is gone. The last committed handoff is the 2026-11-25 sync-design one, at ff202db._
+_Updated 2026-12-03 on top of the 2026-12-02 second-pass handoff (c16a491). New this pass: independent live QA of #502 P3 Mongo and P4 Redis (25 issues), the four majors fixed, reviewed and re-verified live, then merged into local `main` with `--no-ff`. Not pushed._
 
 ## State
 
-- `origin/main` = `main` = `8a669a0` (pushed, 0 ahead / 0 behind). Five commits went up: `a398834` sync restore progress, `83f2558` `pnpm release:install`, `bb09889` agent-platformd open on loopback, `4caf6fe` drive unlock fix, `8a669a0` merge of `fix/drive-sync-lock-release`.
+- Before this pass `origin/main` = `main` = `c16a491` (pushed; it holds the sync-restore commits `a398834`, `83f2558`, `bb09889`, `4caf6fe`, `8a669a0`). This pass adds the DB-explorer merge on top of local `main` — **ahead of `origin/main`, not pushed.** Run `git rev-list --left-right --count origin/main...main` for the exact count.
+- **The checkout is shared by other live sessions.** While this work ran, another session ("Learning data application") ran `git checkout -b feat/learning-loop-wired` and committed `f34c586` in this same directory; "ECC integration for portal desktop and MCP" was also working here. That branch is **not mine and not merged**; it is based on `c16a491` and touches the learning domain only (no overlap with DB-explorer files). The DB-explorer work was therefore committed and merged from a **separate git worktree** so the shared checkout's `HEAD` was never switched. Check `git branch --show-current` before committing anything here.
 - **Installed release is 0.26.1 from `8a669a06`** (`pnpm release:status`: not behind). The relaunched release's `agent-platformd` holds 18410 with `auth.required:false, mode:open_local`; a status call with no bearer returns 200. The old keyed daemon that made dev builds log "Port 18410 is held by an agent-platform server that rejects this install's key" is gone.
 - **Restore verified live** on a throwaway dev instance 2 against a fake sync server: bar steps connecting → downloading → preparing; leaving the Sync page mid-restore and returning keeps the progress card; restart toast; boot notice for applied / applied-with-problem / not-applied; `sync_boot_restore` answers once (a reload does not repeat it). No bugs found. Instance 2 data, credential entries and build dir were cleaned up.
-- Only local change: this file (uncommitted, tracked). Everything else is clean.
+- **DB Explorer QA and fixes (2026-12-03):** a qa-tester drove throwaway dev instance 2 against the owner's local `mongod` (writes only to scratch db `portal_qa_scratch`, since dropped) and throwaway Docker Redis 7 containers (since removed). Two QA rounds filed `QA-241`..`QA-262`, `QA-264`..`QA-270` (`QA-263` is skipped on purpose: a legacy GitHub-issue script `QA-263.mjs` exists; `QA-267.mjs` is likewise legacy, so the new QA-267 repro carries a slug suffix). A coder fixed the four majors, an independent reviewer found follow-ups (also fixed), and a second live QA run verified all four. Instance-2 data, credential entries and processes were cleaned up and checked. Docker Desktop was started for this and left running; the `redis:7-alpine` image (58.5 MB) is still pulled.
+- Gates on the final tree (run by the lead, not just the coder): `portal-core` `database_explorer` tests 77 pass, full `portal-core` lib 735 pass, clippy 0 warnings in `database_explorer` (the repo has ~240 pre-existing ones elsewhere), `cargo check`, `pnpm check` 0 errors, `pnpm lint` 0 errors. The git hooks did not run for the worktree commits (`.husky/_` is generated per checkout), so run the pre-push gate before pushing.
+- **Not installed:** the installed release (0.26.1 from `8a669a06`) does not contain these fixes. `pnpm release:install` would ship them but restarts the shared daemon on 18420, so it was not run.
 
 ## Not verified
 
 - Restore against a **real sync server** or a snapshot from **another device**. The test blob was a copy of instance 2's own DB, so project path resolution and the unresolved-projects count came from seeded data. The two failing boots were induced by hand (corrupt `sync_state.json`, blocked `.pre-restore.bak` slot), not by natural faults.
 - Board steps #191, #192, #193 were closed from git history (code + review-fix commits on main). No live QA of them was found.
-- #502 P3 Mongo / P4 Redis have no live QA on the QA board (P0–P2 do).
+- #502 P3/P4 live QA did **not** cover: a real TLS server (the TLS success paths are untested; only "fails against a plaintext server" is proven), an authenticated Mongo (authSource / vault `database` mapping), Docker discovery of Mongo, SDK-service discovery of Redis, Redis < 6 (the KEEPTTL error wording), a Redis with `databases` > 16 (by code db16+ is unreachable), the vault-locked path for a Redis source, a real mid-rehash scan order change on a >200-entry hash, the Mongo "connection died during the write" wording (unit-tested only), DEL on a huge collection, screen-reader and keyboard-only write flows, and real (not CDP-emulated) window resizing.
 
 ## Known rough edges (not bugs, not fixed)
 
@@ -43,15 +46,31 @@ _Written 2026-12-02 (second pass). Replaces the earlier 2026-12-02 handoff ("4 u
 - Closed: #190, #191, #192, #193 (epic #186), #216 and #325 (epic #197). #325 closed because `91f45d0` already preserves empty dirs.
 - #186 stays open: #194 is in-progress — Cursor adapter is on main (`34f3ee7`, `68d0b8c`), **transcript import is not built** and waits on the owner deciding to retire agent-monitor.
 - #197 stays open only for **#419**: fix `4206b39` is on main and in the installed build; BLOCKED on the owner's repro (real-sized move, single instance, disk headroom).
-- #502 stays in-progress: P0–P4 code is on main; needs live QA of P3/P4.
+- #502 stays in-progress: P0–P4 code is on main; the four majors are fixed and verified; the open issues below remain. Notes logged 2026-12-03.
+
+## Database Explorer QA (board: `.claude/qa/issues/`)
+
+**Verified fixed (live, 2026-12-03):** QA-244 Mongo `ssl:true` now connects with TLS or fails with a clear message (`ssl:true` over a URI saying `tls=false` is treated as TLS: fail closed, the coder's call). QA-241 Mongo/Redis editors are height-bounded (192–640 px) and scroll inside themselves. QA-255 Redis Save/Delete are compare-and-set (`WATCH` → re-read → compare version token → `MULTI … EXEC`, no `EVAL`); stale/vanished keys refuse with Reload / "Create as new key", an untouched TTL box sends `KEEPTTL` (or a plain `SET` if the key had none), values > 1 MiB, binary and non-string are not editable (Delete still works). QA-256 the Redis tree classifies INFO/CONFIG failures: auth → visible hint (wording depends on credential origin), permission denied → counts unknown ("—") and db0..db15 reachable, a missing database → "Database N is not available on this server", network errors shown and logged.
+
+**Open, fix next:**
+
+- **QA-267 (major):** a `redis://` URL-secret credential with `ssl:true` still connects in **plaintext** (same class as QA-244; `RedisDriver::connect` uses `tls` only in the host/port branch). Reproduced live.
+- **QA-249 (needs the owner):** one per-source "Enable editing" switch makes `admin`/`config`/`local` (Mongo) and all 16 DBs (Redis) writable. The backend gate itself is correct.
+- **QA-268 (needs-decision, code-read only):** Postgres and MySQL ignore the credential's `ssl:true` flag (sqlx defaults); not tested live.
+- **QA-269 (minor):** opening a Redis key after auth became required shows a raw `Pipeline failures: … "NOAUTH"` (`load()`'s pipe is not classified).
+- **QA-270 (minor):** a key with no expiry that gets one set elsewhere has it silently dropped by a Save with the TTL box untouched (the version token does not cover TTL).
+- **App-wide, surfaced here:** QA-243 error toasts never auto-dismiss and cover modals; QA-252 failed source has no Retry and "Vault is locked" has no Unlock action; QA-247 the Query tab with a Mongo/Redis source silently runs SQL against Portal's own SQLite.
+- The rest (~17) are minor/polish: raw driver errors QA-242/257, no collapse/filter QA-246, a11y QA-248, stale counts and no refresh QA-264, and so on.
+- Known consequences of the fixes, not bugs: edits/deletes now need `WATCH`/`MULTI`/`EXEC`, so a Redis ACL user without `@transaction` (or a proxy without `MULTI`) that could edit before gets a visible error; Delete of an unchanged >200-entry hash/set can show a false "changed" while the server is mid-rehash (fails safe, Reload fixes it); `db_redis_write` now needs a `version` token for edit/delete.
 
 ## Next (all optional; nothing is in flight)
 
-1. Run a restore against a real sync server and a snapshot from a second device.
-2. QA #502 P3 Mongo and P4 Redis, and #191–#193 in the live app.
-3. The owner's #419 repro, then close #197.
-4. Offer to remove the merged worktree `.claude/worktrees/drive-sync-lock` and branch `fix/drive-sync-lock-release` — the user's call.
-5. Decide whether to commit this file.
+1. Fix QA-267 (small, same shape as the QA-244 fix), then QA-269/270; QA-249 and QA-268 need the owner first. The qa-tester re-verifies.
+2. Push `main` once the owner wants it (pre-push runs `cargo check` + `pnpm lint`; see Gotchas for the cargo env vars). The other session's `feat/learning-loop-wired` is its own to merge.
+3. Run a restore against a real sync server and a snapshot from a second device.
+4. Live QA of #191–#193 (still unchecked).
+5. The owner's #419 repro, then close #197.
+6. Offer to remove the merged worktree `.claude/worktrees/drive-sync-lock` and branch `fix/drive-sync-lock-release` — the user's call.
 
 ## Gotchas
 
@@ -61,3 +80,5 @@ _Written 2026-12-02 (second pass). Replaces the earlier 2026-12-02 handoff ("4 u
 - A hook blocks a bare `git diff`; use `--stat` or `| head -N`.
 - Portal MCP `update` with a long `note` fails with the wrong error ("title less than 200 characters", #50/#577) — keep notes short. Pass `by` or the note is attributed to the task's assignee (an owner-assigned task would show the owner as author).
 - This file is tracked in git; overwriting it shows as a modification.
+- `.gitignore:97` ignores `.claude/qa/shots/` ("QA run artifacts … never tracked") yet 1,320 older shots are tracked and `.claude/qa/README.md` says shots are kept in git. This run's ~100 shots are therefore untracked-and-ignored, so the issue files cite images git will not carry. One of the two is stale; the owner has not decided which.
+- Launching a QA dev instance: see `dev-restart-testing.md`; the working recipe is debug exe + vite on 1420 + CDP 9223 + RPC 18422 with `PORTAL_INSTANCE=2`. Fixtures are built through the instance's own RPC (`.claude/qa/scripts/mongo-fixture.mjs`, `redis-fixture.mjs`).
