@@ -11,6 +11,7 @@
   import { Switch } from '$lib/components/ui/switch';
   import TechIcon from '$lib/components/ui/tech-icon.svelte';
   import { toast } from '$lib/utils/toast';
+  import { getErrorMessage } from '$lib/utils/errorMessage';
   import { queryKeys } from '$lib/domains/shared/query/keys';
   import {
     listTables,
@@ -126,7 +127,7 @@
     {#if redisDbs.isPending}
       <p class="px-6 text-xs text-muted-foreground">Loading...</p>
     {:else if redisDbs.isError}
-      <p class="px-6 text-xs text-destructive">{String(redisDbs.error)}</p>
+      <p class="px-6 text-xs break-words text-destructive">{getErrorMessage(redisDbs.error)}</p>
     {:else}
       {#each redisDbs.data ?? [] as d (d.index)}
         <Button
@@ -136,9 +137,20 @@
           onclick={() => onSelect(source.id, `db${d.index}`, String(d.index))}
         >
           <span class="truncate">db{d.index}</span>
-          <span class="ml-auto text-xs text-muted-foreground tabular-nums">{d.keys}</span>
+          <span
+            class="ml-auto text-xs text-muted-foreground tabular-nums"
+            title={d.keys === null ? 'Key count unavailable' : undefined}
+          >
+            {d.keys ?? '—'}
+          </span>
         </Button>
       {/each}
+      {#if redisDbs.data?.some((d) => d.keys === null)}
+        <p class="px-6 text-xs text-muted-foreground">
+          Key counts unavailable: this user may not run INFO. A database listed here may be empty,
+          or may not exist on this server.
+        </p>
+      {/if}
     {/if}
   {:else if isMongo}
     {#if dbs.isPending}

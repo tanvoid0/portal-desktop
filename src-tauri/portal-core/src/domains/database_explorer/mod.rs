@@ -23,7 +23,7 @@ use serde_json::Value;
 
 pub use driver::DbDriver;
 pub use mongo::MongoDriver;
-pub use redis::RedisDriver;
+pub use redis::{CredOrigin, RedisDriver};
 pub use sql_server::SqlServerDriver;
 pub use sqlite::SqliteDriver;
 pub use state::{DbExplorerState, PasswordRef, ServerConn, Source};

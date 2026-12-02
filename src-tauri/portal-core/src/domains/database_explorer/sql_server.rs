@@ -121,6 +121,12 @@ impl SqlServerDriver {
     }
 }
 
+/// What to tell the user when a source that guessed default credentials (SDK /
+/// Docker) is refused as unauthenticated. Shared with the Redis driver.
+pub(crate) const DEFAULT_CREDS_HINT: &str = "the default credentials didn't work, so this is a real \
+     password, not a down service. Save the real username/password as a vault credential for \
+     this connection.";
+
 /// Discovered (SDK/Docker) sources guess default local credentials (see the
 /// module doc) — when that guess is wrong, the raw driver error is a wall of
 /// text a non-DBA user won't parse. Recognize the two common failure shapes
@@ -129,10 +135,7 @@ fn friendly_connect_error(raw: String) -> String {
     let lower = raw.to_lowercase();
     if lower.contains("password authentication failed") || lower.contains("access denied for user")
     {
-        format!(
-            "{raw} — the default credentials didn't work, so this is a real password, not a down \
-             service. Save the real username/password as a vault credential for this connection."
-        )
+        format!("{raw} — {DEFAULT_CREDS_HINT}")
     } else if lower.contains("connection refused") || lower.contains("os error 10061") {
         format!("{raw} — nothing is listening on this host/port; is the service actually running?")
     } else {

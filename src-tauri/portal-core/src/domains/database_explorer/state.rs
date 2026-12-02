@@ -38,7 +38,9 @@ pub struct ServerConn {
     /// Default database to connect to (may be empty for MySQL; unused for MongoDB).
     pub database: String,
     pub password: PasswordRef,
-    /// Redis only: connect over TLS (vault connection string is `rediss://`).
+    /// Connect over TLS: the vault credential's `ssl` flag, or (Redis) a `rediss://`
+    /// connection string. Read by the MongoDB and Redis drivers; the SQL drivers
+    /// leave TLS to sqlx's defaults.
     pub tls: bool,
     pub label: String,
     /// Human detail shown in the UI — never includes the password.

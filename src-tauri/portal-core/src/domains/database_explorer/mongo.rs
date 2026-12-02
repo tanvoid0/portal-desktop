@@ -15,7 +15,8 @@
 
 use futures_util::TryStreamExt;
 use mongodb::bson::{doc, Bson, Document};
-use mongodb::options::{ClientOptions, Credential, ServerAddress};
+use mongodb::error::{Error, ErrorKind};
+use mongodb::options::{ClientOptions, Credential, ServerAddress, Tls, TlsOptions};
 use mongodb::Client;
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use std::time::Duration;
@@ -31,52 +32,136 @@ const FORBIDDEN: [&str; 3] = ["$where", "$function", "$accumulator"];
 
 pub struct MongoDriver {
     client: Client,
+    /// TLS is on for this connection (see `build_options`).
+    tls: bool,
+    /// First host, for messages. Never carries credentials.
+    addr: String,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// Connection options for a source. `tls` is the vault credential's `ssl` flag:
+/// it turns TLS on for host/port sources and for a `mongodb://` URI that does not
+/// already enable it. It only ever turns TLS *on*: a URI saying `tls=true` (with
+/// its own options) is left as written, and `ssl: true` over a URI that says
+/// `tls=false` still connects with TLS, so a flagged credential never goes plaintext.
+async fn build_options(
+    host: &str,
+    port: u16,
+    user: &str,
+    secret: &str,
+    auth_db: &str,
+    tls: bool,
+) -> Result<ClientOptions, String> {
+    if secret.starts_with("mongodb+srv://") {
+        return Err("mongodb+srv:// is not supported — use a mongodb:// host list".into());
+    }
+    let mut o = if secret.starts_with("mongodb://") {
+        // Generic message: the parse error can quote the URI (with its password).
+        ClientOptions::parse(secret)
+            .await
+            .map_err(|_| "invalid MongoDB connection string".to_string())?
+    } else {
+        let mut o = ClientOptions::default();
+        o.hosts = vec![ServerAddress::Tcp { host: host.to_string(), port: Some(port) }];
+        o.direct_connection = Some(true);
+        if !user.is_empty() {
+            // `auth_db` is the vault entry's database; empty = server default (admin).
+            let mut c = Credential::builder()
+                .username(user.to_string())
+                .password(secret.to_string())
+                .build();
+            if !auth_db.is_empty() {
+                c.source = Some(auth_db.to_string());
+            }
+            o.credential = Some(c);
+        }
+        o
+    };
+    if tls && !matches!(o.tls, Some(Tls::Enabled(_))) {
+        o.tls = Some(Tls::Enabled(TlsOptions::default()));
+    }
+    let t = Duration::from_secs(CONNECT_TIMEOUT_SECS);
+    o.connect_timeout = Some(t);
+    o.server_selection_timeout = Some(t);
+    o.app_name = Some("portal-desktop".to_string());
+    Ok(o)
+}
+
+/// "Could not reach / talk to a server": the shapes a TLS mismatch (handshake
+/// closed by the server, certificate rejected) comes back as.
+fn is_connect_failure(e: &Error) -> bool {
+    matches!(
+        *e.kind,
+        ErrorKind::Io(_)
+            | ErrorKind::ServerSelection { .. }
+            | ErrorKind::InvalidTlsConfig { .. }
+            | ErrorKind::ConnectionPoolCleared { .. }
+    )
+}
+
+/// The connection died after it was made: the write may or may not have reached the server.
+fn is_dropped_mid_write(e: &Error) -> bool {
+    matches!(*e.kind, ErrorKind::Io(_) | ErrorKind::ConnectionPoolCleared { .. })
+}
+
+fn write_outcome_unknown_message(addr: &str) -> String {
+    format!(
+        "The connection to {addr} failed during the write, so it may or may not have been \
+         applied. Check the document before trying again."
+    )
+}
+
+fn tls_failure_message(addr: &str) -> String {
+    format!(
+        "Could not connect to {addr} over TLS. The server may not accept TLS (this \
+         credential has SSL turned on), it may be unreachable, or its certificate was \
+         rejected."
+    )
+}
+
 impl MongoDriver {
     /// `secret` is the stored password; if it is a `mongodb://` URI it is used
-    /// as the whole connection string instead.
+    /// as the whole connection string instead. `tls`: see `build_options`.
     pub async fn connect(
         host: &str,
         port: u16,
         user: &str,
         secret: &str,
         auth_db: &str,
+        tls: bool,
     ) -> Result<Self, String> {
-        let t = Duration::from_secs(CONNECT_TIMEOUT_SECS);
-        if secret.starts_with("mongodb+srv://") {
-            return Err("mongodb+srv:// is not supported — use a mongodb:// host list".into());
+        let o = build_options(host, port, user, secret, auth_db, tls).await?;
+        Ok(Self {
+            tls: matches!(o.tls, Some(Tls::Enabled(_))),
+            addr: o.hosts.first().map_or_else(|| format!("{host}:{port}"), |h| h.to_string()),
+            client: Client::with_options(o).map_err(err)?,
+        })
+    }
+
+    /// A driver error as text. Over TLS a connect-class failure is nearly always a
+    /// TLS mismatch, and the raw driver dump says nothing about that: show a plain
+    /// message and keep the raw error in the app log.
+    fn fail(&self, e: Error) -> String {
+        if self.tls && is_connect_failure(&e) {
+            crate::log_warn!("DbExplorer", "MongoDB TLS connection to {} failed: {e}", self.addr);
+            return tls_failure_message(&self.addr);
         }
-        let mut o = if secret.starts_with("mongodb://") {
-            // Generic message: the parse error can quote the URI (with its password).
-            ClientOptions::parse(secret)
-                .await
-                .map_err(|_| "invalid MongoDB connection string".to_string())?
-        } else {
-            let mut o = ClientOptions::default();
-            o.hosts = vec![ServerAddress::Tcp { host: host.to_string(), port: Some(port) }];
-            o.direct_connection = Some(true);
-            if !user.is_empty() {
-                // `auth_db` is the vault entry's database; empty = server default (admin).
-                let mut c = Credential::builder()
-                    .username(user.to_string())
-                    .password(secret.to_string())
-                    .build();
-                if !auth_db.is_empty() {
-                    c.source = Some(auth_db.to_string());
-                }
-                o.credential = Some(c);
-            }
-            o
-        };
-        o.connect_timeout = Some(t);
-        o.server_selection_timeout = Some(t);
-        o.app_name = Some("portal-desktop".to_string());
-        Ok(Self { client: Client::with_options(o).map_err(err)? })
+        err(e)
+    }
+
+    /// `fail` for insert / replace / delete. A connection that drops while a write is
+    /// in flight (an I/O error, after a server was selected) may have applied it, so
+    /// that is not reported as "could not connect": say the outcome is unknown. A
+    /// failure to select a server at all (the TLS-mismatch shape) sent nothing.
+    fn fail_write(&self, e: Error) -> String {
+        if self.tls && is_dropped_mid_write(&e) {
+            crate::log_warn!("DbExplorer", "MongoDB write to {} lost its connection: {e}", self.addr);
+            return write_outcome_unknown_message(&self.addr);
+        }
+        self.fail(e)
     }
 
     fn coll(&self, db: &str, coll: &str) -> mongodb::Collection<Document> {
@@ -84,6 +169,7 @@ impl MongoDriver {
     }
 
     pub async fn list_databases(&self) -> Result<Vec<String>, String> {
+        let err = |e: Error| self.fail(e); // shadows the free `err`: TLS-aware
         let mut v = self
             .client
             .list_database_names()
@@ -95,6 +181,7 @@ impl MongoDriver {
     }
 
     pub async fn list_collections(&self, db: &str) -> Result<Vec<String>, String> {
+        let err = |e: Error| self.fail(e);
         let mut v = self.client.database(db).list_collection_names().await.map_err(err)?;
         v.sort();
         Ok(v)
@@ -108,6 +195,7 @@ impl MongoDriver {
         limit: usize,
         skip: u64,
     ) -> Result<MongoPage, String> {
+        let err = |e: Error| self.fail(e);
         let filter = parse_filter(filter_text)?;
         let c = self.coll(db, coll);
         let cap = limit.clamp(1, ROW_CAP);
@@ -137,12 +225,14 @@ impl MongoDriver {
 
     /// Returns the new document's `_id` as text.
     pub async fn insert(&self, db: &str, coll: &str, text: &str) -> Result<String, String> {
+        let err = |e: Error| self.fail_write(e);
         let d = parse_doc(text)?;
         let r = self.coll(db, coll).insert_one(d).await.map_err(err)?;
         Ok(id_text(r.inserted_id))
     }
 
     pub async fn replace(&self, db: &str, coll: &str, id: &str, text: &str) -> Result<(), String> {
+        let err = |e: Error| self.fail_write(e);
         let id = parse_id(id)?;
         let new = replacement(&id, text)?;
         let r = self.coll(db, coll).replace_one(id_filter(id), new).await.map_err(err)?;
@@ -153,6 +243,7 @@ impl MongoDriver {
     }
 
     pub async fn delete(&self, db: &str, coll: &str, id: &str) -> Result<(), String> {
+        let err = |e: Error| self.fail_write(e);
         let id = parse_id(id)?;
         let r = self.coll(db, coll).delete_one(id_filter(id)).await.map_err(err)?;
         if r.deleted_count == 0 {
@@ -361,11 +452,92 @@ mod tests {
         assert!(replacement(&oid, "[1]").is_err());
     }
 
+    fn tls_on(o: &ClientOptions) -> bool {
+        matches!(o.tls, Some(Tls::Enabled(_)))
+    }
+
+    #[tokio::test]
+    async fn ssl_flag_turns_tls_on_and_never_off() {
+        // host/port source: the flag is the only switch
+        assert!(tls_on(&build_options("h", 27017, "u", "p", "", true).await.unwrap()));
+        assert!(build_options("h", 27017, "u", "p", "", false).await.unwrap().tls.is_none());
+        // URI without TLS options: the flag upgrades it, no flag leaves it plain
+        let plain = "mongodb://h:27017/?directConnection=true";
+        assert!(build_options("h", 1, "", plain, "", false).await.unwrap().tls.is_none());
+        assert!(tls_on(&build_options("h", 1, "", plain, "", true).await.unwrap()));
+        // URI that already enables TLS keeps its own options, flag or not
+        for flag in [false, true] {
+            for q in ["tls=true", "ssl=true"] {
+                let uri = format!("mongodb://h:27017/?{q}&tlsAllowInvalidCertificates=true");
+                let o = build_options("h", 1, "", &uri, "", flag).await.unwrap();
+                match o.tls {
+                    Some(Tls::Enabled(t)) => assert_eq!(t.allow_invalid_certificates, Some(true)),
+                    other => panic!("{q} flag={flag}: {other:?}"),
+                }
+            }
+        }
+        // `ssl: true` over a URI that says tls=false must not stay plaintext;
+        // without the flag the URI is honoured as written
+        let off = "mongodb://h:27017/?tls=false";
+        assert!(tls_on(&build_options("h", 1, "", off, "", true).await.unwrap()));
+        assert!(!tls_on(&build_options("h", 1, "", off, "", false).await.unwrap()));
+        // errors stay generic (no URI echo) and srv is still refused
+        assert!(build_options("h", 1, "", "mongodb://", "", true).await.unwrap_err().contains("invalid"));
+        assert!(build_options("h", 1, "", "mongodb+srv://h/db", "", true).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn tls_mismatch_gets_a_plain_message() {
+        let io = || Error::from(std::io::ErrorKind::ConnectionReset);
+        assert!(is_connect_failure(&io()));
+        assert!(!is_connect_failure(&Error::from(ErrorKind::SessionsNotSupported)));
+        // Client::with_options connects lazily, so no server is needed.
+        let tls = MongoDriver::connect("127.0.0.1", 1, "", "", "", true).await.unwrap();
+        let plain = MongoDriver::connect("127.0.0.1", 1, "", "", "", false).await.unwrap();
+        let msg = tls.fail(io());
+        assert_eq!(msg, tls_failure_message("127.0.0.1:1"));
+        assert!(msg.contains("127.0.0.1:1") && msg.contains("TLS"));
+        assert!(!msg.contains("Kind:"), "{msg}");
+        // plain connections keep the driver text (QA-242 owns that)
+        assert_eq!(plain.fail(io()), io().to_string());
+        // a non-connect error over TLS is not blamed on TLS
+        assert!(!tls.fail(Error::from(ErrorKind::SessionsNotSupported)).contains("over TLS"));
+    }
+
+    #[tokio::test]
+    async fn a_connection_lost_during_a_write_does_not_claim_it_failed_to_connect() {
+        let io = || Error::from(std::io::ErrorKind::ConnectionReset);
+        assert!(is_dropped_mid_write(&io()));
+        assert!(!is_dropped_mid_write(&Error::from(ErrorKind::SessionsNotSupported)));
+        let tls = MongoDriver::connect("127.0.0.1", 1, "", "", "", true).await.unwrap();
+        let msg = tls.fail_write(io());
+        assert_eq!(msg, write_outcome_unknown_message("127.0.0.1:1"));
+        assert!(msg.contains("may or may not have been applied"), "{msg}");
+        assert!(!msg.contains("Could not connect"), "{msg}");
+        // reads on the same connection keep the TLS message
+        assert_eq!(tls.fail(io()), tls_failure_message("127.0.0.1:1"));
+        // other errors, and plain connections, are unchanged
+        let other = Error::from(ErrorKind::SessionsNotSupported);
+        assert_eq!(tls.fail_write(other), Error::from(ErrorKind::SessionsNotSupported).to_string());
+        let plain = MongoDriver::connect("127.0.0.1", 1, "", "", "", false).await.unwrap();
+        assert_eq!(plain.fail_write(io()), io().to_string());
+    }
+
+    /// READ-ONLY connect to a mongod WITHOUT TLS: `ssl: true` must fail with the
+    /// plain TLS message, never connect in plaintext.
+    #[tokio::test]
+    #[ignore = "needs a plaintext mongod on 127.0.0.1:27017"]
+    async fn live_ssl_flag_fails_against_a_plaintext_server() {
+        let d = MongoDriver::connect("127.0.0.1", 27017, "", "", "", true).await.unwrap();
+        let e = d.list_databases().await.unwrap_err();
+        assert_eq!(e, tls_failure_message("127.0.0.1:27017"), "{e}");
+    }
+
     /// READ-ONLY against the owner's real local mongod: list + find only.
     #[tokio::test]
     #[ignore = "needs a mongod on 127.0.0.1:27017"]
     async fn live_list_and_find_read_only() {
-        let d = MongoDriver::connect("127.0.0.1", 27017, "", "", "").await.unwrap();
+        let d = MongoDriver::connect("127.0.0.1", 27017, "", "", "", false).await.unwrap();
         let dbs = d.list_databases().await.unwrap();
         assert!(!dbs.is_empty());
         for db in dbs.iter().filter(|n| n.as_str() != "local") {

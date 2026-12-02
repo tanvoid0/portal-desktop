@@ -3,5 +3,16 @@
 /**
  * A Redis write. Built into one command by `RedisWrite::args` (redis.rs),
  * which both the confirm preview and the execution use.
+ *
+ * An edit (`Set` with `create: false`) or `Del` is only applied if `version`
+ * still matches the key (compare-and-set); creating (`NX`) needs none.
  */
-export type RedisWrite = { "op": "set", key: string, value: string, ttl: number | null, create: boolean, } | { "op": "del", key: string, };
+export type RedisWrite = { "op": "set", key: string, value: string, 
+/**
+ * `EX n` when set. With neither this nor `keepTtl` the key loses its expiry.
+ */
+ttl: number | null, create: boolean, 
+/**
+ * `KEEPTTL`: leave the key's current expiry alone (edit only).
+ */
+keepTtl: boolean, version: string | null, } | { "op": "del", key: string, version: string | null, };

@@ -187,10 +187,11 @@
           </Tabs.Content>
 
           <Tabs.Content value="query" class="space-y-3">
+            <!-- Grows with a long query, up to a cap, then scrolls (field-sizing-content). -->
             <Textarea
               bind:value={sql}
               rows={6}
-              class="font-mono text-sm"
+              class="max-h-[50vh] overflow-auto font-mono text-sm"
               placeholder="SELECT * FROM ..."
             />
             <Button

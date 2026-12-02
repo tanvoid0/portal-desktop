@@ -122,3 +122,10 @@ export const redisPreview = (sourceId: string, write: RedisWrite) =>
   invokeClient.post<string>('db_redis_preview', { sourceId, write });
 export const redisWrite = (sourceId: string, dbIndex: number, write: RedisWrite) =>
   invokeClient.post<void>('db_redis_write', { sourceId, dbIndex, write });
+/**
+ * A write refused because the key is no longer what the editor loaded (changed, deleted
+ * or expired). Matches the CHANGED / VANISHED messages in `redis.rs`, which keep these phrases.
+ */
+export const isRedisConflict = (e: unknown) =>
+  /changed since you opened it|no longer exists/.test(String(e));
+export const isRedisVanished = (e: unknown) => /no longer exists/.test(String(e));

@@ -3,4 +3,8 @@
 /**
  * One logical Redis database (`db0`…) and its key count.
  */
-export type RedisDb = { index: number, keys: number, };
+export type RedisDb = { index: number, 
+/**
+ * `None` = unknown (the user may not run `INFO`), which is not the same as 0.
+ */
+keys: number | null, };

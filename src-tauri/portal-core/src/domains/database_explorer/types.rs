@@ -111,8 +111,9 @@ pub struct MongoPage {
 #[ts(export, export_to = "../../../src/lib/domains/database/generated/")]
 pub struct RedisDb {
     pub index: u32,
-    #[ts(type = "number")]
-    pub keys: u64,
+    /// `None` = unknown (the user may not run `INFO`), which is not the same as 0.
+    #[ts(type = "number | null")]
+    pub keys: Option<u64>,
 }
 
 /// One SCAN page. `cursor` is a u64 as text (JS precision); "0" = done.
@@ -143,10 +144,16 @@ pub struct RedisValue {
     pub binary: bool,
     pub items: Vec<Vec<String>>,
     pub truncated: bool,
+    /// Opaque token for what was read (see `redis.rs`, "Version token"). Echo it
+    /// back on an edit / delete: the write is refused if the key has changed.
+    pub version: String,
 }
 
 /// A Redis write. Built into one command by `RedisWrite::args` (redis.rs),
 /// which both the confirm preview and the execution use.
+///
+/// An edit (`Set` with `create: false`) or `Del` is only applied if `version`
+/// still matches the key (compare-and-set); creating (`NX`) needs none.
 #[derive(Deserialize, Clone, TS)]
 #[serde(tag = "op")]
 #[ts(export, export_to = "../../../src/lib/domains/database/generated/")]
@@ -155,10 +162,20 @@ pub enum RedisWrite {
     Set {
         key: String,
         value: String,
+        /// `EX n` when set. With neither this nor `keepTtl` the key loses its expiry.
         #[ts(type = "number | null")]
         ttl: Option<u64>,
         create: bool,
+        /// `KEEPTTL`: leave the key's current expiry alone (edit only).
+        #[serde(default, rename = "keepTtl")]
+        keep_ttl: bool,
+        #[serde(default)]
+        version: Option<String>,
     },
     #[serde(rename = "del")]
-    Del { key: String },
+    Del {
+        key: String,
+        #[serde(default)]
+        version: Option<String>,
+    },
 }
