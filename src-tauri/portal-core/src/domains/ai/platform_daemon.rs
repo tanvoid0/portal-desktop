@@ -3,8 +3,13 @@
 //! decision. Ported from agent-platform's `desktop/crates/app/src/shell.rs`.
 //! No Tauri here — the host (`src-tauri`) does the actual spawn and kill.
 //!
-//! The daemon reads everything from env and has no args. An unset master key
-//! degrades it to an OPEN server, so [`daemon_env`] always sets one.
+//! The daemon reads everything from env and has no args. [`daemon_env`] sets the
+//! master key to *empty*, which is "no key": the daemon answers loopback callers
+//! with no token, like Ollama and LM Studio (agent-platform ADR 0021). It is set
+//! rather than left unset because the daemon's `.env` loader only fills gaps, so
+//! an unset variable would let a developer `.env` decide what the API trusts.
+//! The daemon refuses to bind beyond loopback without a key, and
+//! [`daemon_env`] pins it to 127.0.0.1, so open here means open to this machine.
 
 use crate::app_paths::DEV;
 use rand::RngCore;
@@ -112,18 +117,15 @@ pub fn load_or_create_key(dir: &Path) -> std::io::Result<String> {
 
 /// The full environment for the daemon. `database_url` is empty for the local
 /// SQLite file: present-but-empty is deliberate, a developer `.env` only fills
-/// gaps and must not point a desktop install at someone's Postgres.
-pub fn daemon_env(
-    data_dir: &Path,
-    key: &str,
-    port: u16,
-    database_url: &str,
-) -> Vec<(String, String)> {
+/// gaps and must not point a desktop install at someone's Postgres. The master
+/// key is present-but-empty for the same reason, and is what makes the daemon
+/// open on loopback; it stays bound to 127.0.0.1 so that is all it is open to.
+pub fn daemon_env(data_dir: &Path, port: u16, database_url: &str) -> Vec<(String, String)> {
     let p = |name: &str| data_dir.join(name).to_string_lossy().into_owned();
     [
         ("AGENT_PLATFORM_HOST", "127.0.0.1".to_string()),
         ("AGENT_PLATFORM_PORT", port.to_string()),
-        ("AGENT_PLATFORM_MASTER_KEY", key.to_string()),
+        ("AGENT_PLATFORM_MASTER_KEY", String::new()),
         ("AGENT_PLATFORM_ENV", "development".to_string()),
         ("AGENT_PLATFORM_DB_PATH", p("agent_platform.db")),
         ("AGENT_PLATFORM_WORKSPACE_ROOT", p("workspaces")),
@@ -194,12 +196,15 @@ mod tests {
     }
 
     #[test]
-    fn env_points_everything_under_the_data_dir_and_always_sets_a_key() {
+    fn env_points_everything_under_the_data_dir_and_opens_loopback_with_an_empty_key() {
         let dir = Path::new("data");
-        let env = daemon_env(dir, "k", 18410, "");
+        let env = daemon_env(dir, 18410, "");
+        // Open only because it is loopback: the two have to move together.
         assert_eq!(get(&env, "AGENT_PLATFORM_HOST"), "127.0.0.1");
         assert_eq!(get(&env, "AGENT_PLATFORM_PORT"), "18410");
-        assert_eq!(get(&env, "AGENT_PLATFORM_MASTER_KEY"), "k");
+        // Present and empty, not absent: the daemon's `.env` loader only fills gaps.
+        assert!(env.iter().any(|(k, _)| k == "AGENT_PLATFORM_MASTER_KEY"));
+        assert_eq!(get(&env, "AGENT_PLATFORM_MASTER_KEY"), "");
         assert_eq!(get(&env, "DATABASE_URL"), "");
         for k in [
             "AGENT_PLATFORM_DB_PATH",

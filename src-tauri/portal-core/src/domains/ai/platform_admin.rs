@@ -3,9 +3,10 @@
 //! Portal owns `agent-platformd` directly: it spawns the bundled sidecar with
 //! the user's existing agent-platform data (see [`super::platform_daemon`]) and
 //! kills it on exit. The old arrangement launched the Agent Platform *app* and
-//! refused to spawn the daemon, because a bare spawn serves the wrong database
-//! with no key; [`super::platform_daemon::daemon_env`] is what makes a direct
-//! spawn safe. The actual `Child` lives in the host (`src-tauri`), which passes a
+//! refused to spawn the daemon, because a bare spawn serves the wrong database;
+//! [`super::platform_daemon::daemon_env`] is what makes a direct spawn safe by
+//! pointing it at the user's data. The actual `Child` lives in the host
+//! (`src-tauri`), which passes a
 //! spawn callback to [`start_platform`].
 //!
 //! Secrets: the master key and the minted token only ever travel in an

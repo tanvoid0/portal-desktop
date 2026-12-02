@@ -47,11 +47,9 @@ pub fn spawn(port: u16) -> Result<u32, String> {
             .to_string()
     })?;
     let dir = daemon::data_dir();
-    // Key errors never carry the key; only the io kind is surfaced.
-    let key = daemon::load_or_create_key(&dir)
-        .map_err(|e| format!("Could not read or create the master key: {}", e.kind()))?;
+    // No key is passed: the daemon is open on loopback (see `daemon_env`).
     // ponytail: a Postgres DSN is not configurable from portal yet, so SQLite.
-    let env = daemon::daemon_env(&dir, &key, port, "");
+    let env = daemon::daemon_env(&dir, port, "");
     let log = dir.join("agent-platformd.log");
     let (out, err) = output(&log);
 
