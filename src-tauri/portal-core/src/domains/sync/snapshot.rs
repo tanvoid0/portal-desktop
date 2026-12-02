@@ -16,7 +16,7 @@ use super::paths;
 use crate::domains::credentials::services::encryption_service::{
     EncryptionService, PBKDF2_ITERATIONS,
 };
-use crate::log_warn;
+use crate::{log_info, log_warn};
 
 pub const MAGIC: &[u8; 6] = b"PSNAP1";
 const SALT_LEN: usize = 16;
@@ -239,6 +239,31 @@ pub fn stage_restore(
     }
 }
 
+/// What this launch did with a staged restore, so the UI can say.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BootRestore {
+    /// False: the staged restore is not live; `problem` says why.
+    pub applied: bool,
+    pub version: Option<u32>,
+    pub problem: Option<String>,
+}
+
+static BOOT_RESTORE: std::sync::Mutex<Option<BootRestore>> = std::sync::Mutex::new(None);
+
+/// Answers once, so a webview reload does not announce the same restore again.
+pub fn take_boot_restore() -> Option<BootRestore> {
+    BOOT_RESTORE.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+fn record_boot_restore(applied: bool, version: Option<u32>, problem: Option<String>) {
+    match &problem {
+        Some(p) => log_warn!("Sync", "{}", p),
+        None => log_info!("Sync", "restore applied (version {:?})", version),
+    }
+    *BOOT_RESTORE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(BootRestore { applied, version, problem });
+}
+
 /// Boot-time swap, before any DB pool exists. Old DB (and its -wal/-shm) is kept as
 /// `<db>.pre-restore.bak[-wal|-shm]`. Only a successful swap commits the staged sync state.
 pub fn apply_pending_restore(data_dir: &Path) {
@@ -246,6 +271,11 @@ pub fn apply_pending_restore(data_dir: &Path) {
     if !pending.exists() {
         return;
     }
+    let meta_path = side_path(data_dir, META_SUFFIX);
+    let meta = std::fs::read_to_string(&meta_path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<RestoreMeta>(&t).ok());
+    let version = meta.as_ref().map(|m| m.base_version);
     let live = db_path(data_dir);
     let bak = side_path(data_dir, BACKUP_SUFFIX);
     let had_live = live.exists();
@@ -262,7 +292,8 @@ pub fn apply_pending_restore(data_dir: &Path) {
     if had_live {
         let _ = std::fs::remove_file(&bak);
         if let Err(e) = std::fs::rename(&live, &bak) {
-            log_warn!("Sync", "restore skipped, cannot move live db aside: {}", e);
+            let why = format!("restore skipped, cannot move live db aside: {e}");
+            record_boot_restore(false, version, Some(why));
             return;
         }
     }
@@ -274,7 +305,8 @@ pub fn apply_pending_restore(data_dir: &Path) {
         }
     }
     if let Err(e) = std::fs::rename(&pending, &live) {
-        log_warn!("Sync", "restore failed, rolling back: {}", e);
+        let why = format!("restore failed, rolling back: {e}");
+        record_boot_restore(false, version, Some(why));
         if had_live {
             let _ = std::fs::rename(&bak, &live);
             for (l, b) in &companions {
@@ -289,18 +321,16 @@ pub fn apply_pending_restore(data_dir: &Path) {
         data_dir.join(crate::domains::credentials::services::vault_service::KEYCHAIN_STALE_FLAG),
         b"1",
     );
-    let meta_path = side_path(data_dir, META_SUFFIX);
-    if let Some(meta) = std::fs::read_to_string(&meta_path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<RestoreMeta>(&t).ok())
-    {
+    let mut problem = None;
+    if let Some(meta) = meta {
         match super::service::commit_restore_state(data_dir, &meta) {
             Ok(()) => {
                 let _ = std::fs::remove_file(&meta_path);
             }
-            Err(e) => log_warn!("Sync", "restored, but could not record sync state: {}", e),
+            Err(e) => problem = Some(format!("restored, but could not record sync state: {e}")),
         }
     }
+    record_boot_restore(true, version, problem);
 }
 
 #[cfg(test)]
@@ -404,5 +434,9 @@ mod tests {
             b"old"
         );
         assert!(!pending_path(dir.path()).exists());
+        // The launch is told what happened, once.
+        let told = take_boot_restore().expect("a boot restore to report");
+        assert!(told.applied && told.version == Some(7) && told.problem.is_none(), "{told:?}");
+        assert!(take_boot_restore().is_none());
     }
 }

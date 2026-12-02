@@ -21,6 +21,22 @@ export interface SyncStatus {
   localDbSize: number;
   cloud: SyncRecord | null;
   cloudError: string | null;
+  /** A downloaded restore is waiting for the next launch. */
+  restorePending: boolean;
+}
+
+/** Payload of `sync-restore://progress`; `done` / `total` are bytes while downloading. */
+export interface RestoreProgress {
+  stage: 'connecting' | 'downloading' | 'preparing';
+  done: number;
+  total: number;
+}
+
+/** What this launch did with a staged restore. */
+export interface BootRestore {
+  applied: boolean;
+  version: number | null;
+  problem: string | null;
 }
 
 export interface LocalInfo {

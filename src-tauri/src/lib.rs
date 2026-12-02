@@ -867,6 +867,7 @@ pub fn run() {
             domains::sync::commands::sync_list_versions,
             domains::sync::commands::sync_push,
             domains::sync::commands::sync_pull,
+            domains::sync::commands::sync_boot_restore,
             domains::sync::commands::sync_list_unresolved_projects,
             domains::sync::commands::sync_resolve_project_path,
             domains::sync::commands::sync_ignore_project,

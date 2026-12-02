@@ -45,6 +45,7 @@
         startHostResponder(() => (coderSession.terminalOpen = true))
       );
       void initDeepLinks((r) => goto(r)).then((u) => (stop = u));
+      void import('$lib/domains/sync/state/restore.svelte').then((m) => m.announceBootRestore());
       return () => stop();
     }
     document.documentElement.classList.add('portal-mobile');

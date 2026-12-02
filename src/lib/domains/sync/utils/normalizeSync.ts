@@ -1,4 +1,5 @@
 import type {
+  BootRestore,
   LocalInfo,
   PullResult,
   PushResult,
@@ -39,6 +40,17 @@ export function normalizeStatus(raw: unknown): SyncStatus {
     localDbSize: Number(r.local_db_size ?? 0),
     cloud: r.cloud ? normalizeRecord(r.cloud) : null,
     cloudError: (r.cloud_error as string | null) ?? null,
+    restorePending: Boolean(r.restore_pending),
+  };
+}
+
+export function normalizeBootRestore(raw: unknown): BootRestore | null {
+  if (!raw) return null;
+  const r = obj(raw);
+  return {
+    applied: Boolean(r.applied),
+    version: (r.version as number | null) ?? null,
+    problem: (r.problem as string | null) ?? null,
   };
 }
 

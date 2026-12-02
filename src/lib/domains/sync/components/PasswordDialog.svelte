@@ -11,6 +11,7 @@
   import { Input } from '$lib/components/ui/input';
   import { Label } from '$lib/components/ui/label';
   import { getErrorMessage } from '$lib/utils/errorMessage';
+  import RestoreProgressBar from './RestoreProgressBar.svelte';
 
   interface Props {
     open: boolean;
@@ -47,7 +48,8 @@
     try {
       await onSubmit(password);
     } catch (e) {
-      error = getErrorMessage(e, 'Sync failed');
+      // Not when hidden meanwhile: it would show up stale on the next open.
+      if (open) error = getErrorMessage(e, 'Sync failed');
     } finally {
       busy = false;
     }
@@ -90,9 +92,13 @@
           {#if mismatch}<p class="text-xs text-destructive">Passwords do not match.</p>{/if}
         </div>
       {/if}
+      {#if mode === 'restore'}<RestoreProgressBar />{/if}
       {#if error}<p class="text-sm text-destructive">{error}</p>{/if}
       <DialogFooter>
-        <Button type="button" variant="outline" onclick={() => (open = false)}>Cancel</Button>
+        <!-- Closing does not stop a running transfer, so it is not called Cancel then. -->
+        <Button type="button" variant="outline" onclick={() => (open = false)}
+          >{busy ? 'Hide' : 'Cancel'}</Button
+        >
         <Button type="submit" disabled={!canSubmit}>
           {busy ? 'Working...' : mode === 'backup' ? 'Back up' : 'Restore'}
         </Button>

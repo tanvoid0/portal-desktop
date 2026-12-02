@@ -60,6 +60,7 @@ pub struct SyncStatus {
     pub local_db_size: u64,
     pub cloud: Option<SnapshotRecord>,
     pub cloud_error: Option<String>,
+    pub restore_pending: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,6 +73,23 @@ pub enum PushOutcome {
         current: SnapshotRecord,
         local: LocalInfo,
     },
+}
+
+/// Where a running restore is. `done` / `total` are bytes and only move while downloading.
+#[derive(Debug, Clone, Serialize)]
+pub struct RestoreProgress {
+    pub stage: RestoreStage,
+    pub done: u64,
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreStage {
+    Connecting,
+    Downloading,
+    /// Integrity check, decryption, unpacking and path resolution.
+    Preparing,
 }
 
 #[derive(Debug, Serialize)]
@@ -152,6 +170,11 @@ impl SyncService {
         Self {
             data_dir: data_dir.to_path_buf(),
         }
+    }
+
+    /// Whether a downloaded restore is waiting for the next launch.
+    fn restore_pending(&self) -> bool {
+        snapshot::pending_path(&self.data_dir).exists()
     }
 
     fn live(&self) -> PathBuf {
@@ -350,6 +373,7 @@ impl SyncService {
             local_db_size: size,
             cloud,
             cloud_error,
+            restore_pending: self.restore_pending(),
         })
     }
 
@@ -372,7 +396,7 @@ impl SyncService {
         if password.is_empty() {
             return Err("A sync password is required".into());
         }
-        if snapshot::pending_path(&self.data_dir).exists() {
+        if self.restore_pending() {
             return Err("Restart Portal to finish the pending restore first".into());
         }
         let _guard = SYNC_LOCK.lock().await;
@@ -433,10 +457,13 @@ impl SyncService {
         &self,
         password: String,
         version: Option<u32>,
+        on_progress: impl Fn(RestoreProgress) + Send + Sync,
     ) -> Result<PullOutcome, String> {
         if password.is_empty() {
             return Err("A sync password is required".into());
         }
+        let report = |stage, done, total| on_progress(RestoreProgress { stage, done, total });
+        report(RestoreStage::Connecting, 0, 0);
         let _guard = SYNC_LOCK.lock().await;
         let s = self.load()?;
         let record = match version {
@@ -451,7 +478,7 @@ impl SyncService {
                 .find(|r| r.version == v)
                 .ok_or_else(|| format!("Snapshot version {v} not found"))?,
         };
-        let r = self
+        let mut r = self
             .request(
                 &s,
                 reqwest::Method::GET,
@@ -462,7 +489,20 @@ impl SyncService {
         if !r.status().is_success() {
             return Err(format!("Sync server error {}", r.status().as_u16()));
         }
-        let blob = r.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        let total = r.content_length().unwrap_or(record.size);
+        crate::log_info!("Sync", "restore: downloading v{} ({} bytes)", record.version, total);
+        report(RestoreStage::Downloading, 0, total);
+        let (mut blob, mut percent) = (Vec::new(), 0);
+        while let Some(chunk) = r.chunk().await.map_err(|e| e.to_string())? {
+            blob.extend_from_slice(&chunk);
+            // One event per percent, not one per network chunk.
+            let now = blob.len() as u64 * 100 / total.max(1);
+            if now != percent {
+                percent = now;
+                report(RestoreStage::Downloading, blob.len() as u64, total);
+            }
+        }
+        report(RestoreStage::Preparing, blob.len() as u64, total);
         if hex::encode(Sha256::digest(&blob)) != record.content_hash.to_lowercase() {
             return Err("Downloaded snapshot failed its integrity check (hash mismatch)".into());
         }
@@ -478,6 +518,7 @@ impl SyncService {
         })
         .await
         .map_err(|e| e.to_string())??;
+        crate::log_info!("Sync", "restore of v{} staged; restart to apply", record.version);
         Ok(PullOutcome {
             status: "restart_required",
             record,

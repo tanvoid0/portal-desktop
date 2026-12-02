@@ -1,0 +1,67 @@
+// A restore outlives the Sync page: leaving it must not hide that one is running, how it
+// ended, or what the next launch did with it.
+import { listen } from '@tauri-apps/api/event';
+import { goto } from '$app/navigation';
+import { warnAndUse } from '$lib/utils/failureToasts';
+import { restartApp } from '$lib/utils/restartApp';
+import { toast } from '$lib/utils/toast';
+import { pullSync, takeBootRestore } from '../api/syncApi';
+import type { PullResult, RestoreProgress } from '../types';
+
+export const restore = $state<{
+  /** Non-null while a restore is running. */
+  progress: RestoreProgress | null;
+  /** Projects the last download could not find a folder for. */
+  unresolved: number;
+}>({ progress: null, unresolved: 0 });
+
+export async function runRestore(password: string, version?: number): Promise<PullResult> {
+  if (restore.progress) throw new Error('A restore is already running');
+  restore.progress = { stage: 'connecting', done: 0, total: 0 };
+  let unlisten = () => {};
+  try {
+    unlisten = await listen<RestoreProgress>('sync-restore://progress', (e) => {
+      restore.progress = e.payload;
+    });
+    const result = await pullSync(password, version);
+    restore.unresolved = result.unresolvedCount;
+    toast.success(`Version ${result.record.version} is downloaded`, {
+      description: 'Restart Portal to finish restoring.',
+      duration: 0,
+      action: { label: 'Restart now', onClick: () => void restartApp() },
+    });
+    return result;
+  } finally {
+    unlisten();
+    restore.progress = null;
+  }
+}
+
+/** Once per launch: a restore that went live, or could not, is said out loud. */
+export async function announceBootRestore(): Promise<void> {
+  const boot = await takeBootRestore().catch(
+    warnAndUse('Could not check on the last restore', null)
+  );
+  if (!boot) return;
+  const viewLogs = { label: 'View logs', onClick: () => void goto('/logs') };
+  if (!boot.applied) {
+    toast.error('The restore was not applied', {
+      description: boot.problem ?? 'Your data is unchanged.',
+      action: viewLogs,
+    });
+  } else if (boot.problem) {
+    toast.warning('Restored, with a problem', {
+      description: boot.problem,
+      duration: 0,
+      action: viewLogs,
+    });
+  } else {
+    toast.success(
+      boot.version ? `Restored version ${boot.version} from cloud` : 'Restore finished',
+      {
+        description: 'Your previous data is kept as portal_desktop.db.pre-restore.bak.',
+        duration: 0,
+      }
+    );
+  }
+}

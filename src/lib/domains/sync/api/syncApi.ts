@@ -1,6 +1,7 @@
 // Whole backend surface for online sync. Contract changes land here only.
 import { invokeClient } from '$lib/utils/invokeClient';
 import {
+  normalizeBootRestore,
   normalizeConfig,
   normalizePull,
   normalizePush,
@@ -9,6 +10,7 @@ import {
   normalizeUnresolved,
 } from '../utils/normalizeSync';
 import type {
+  BootRestore,
   PullResult,
   PushResult,
   SyncConfig,
@@ -46,6 +48,11 @@ export async function pushSync(password: string, force: boolean): Promise<PushRe
 
 export async function pullSync(password: string, version?: number): Promise<PullResult> {
   return normalizePull(await invokeClient.post<unknown>('sync_pull', { password, version }));
+}
+
+/** Answers once per launch. */
+export async function takeBootRestore(): Promise<BootRestore | null> {
+  return normalizeBootRestore(await invokeClient.post<unknown>('sync_boot_restore'));
 }
 
 export async function listUnresolvedProjects(): Promise<UnresolvedProject[]> {

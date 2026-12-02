@@ -5,7 +5,10 @@ use portal_core::domains::sync::paths::UnresolvedProject;
 use portal_core::domains::sync::service::{
     PullOutcome, PushOutcome, SnapshotRecord, SyncConfig, SyncService, SyncStatus,
 };
+use portal_core::domains::sync::snapshot::{take_boot_restore, BootRestore};
 use tauri::State;
+
+use crate::events::{EventSinkExt, Events};
 
 fn svc(db: &State<'_, Arc<DatabaseManager>>) -> SyncService {
     SyncService::new(db.data_dir())
@@ -69,13 +72,28 @@ pub async fn sync_push(
     svc(&db).push(password, force).await
 }
 
+/// Progress goes out on `sync-restore://progress`; the daemon's `event_cap` has no
+/// capability for it, so it is never forwarded to a peer.
 #[portal_rpc_macro::rpc]
 pub async fn sync_pull(
     password: String,
     version: Option<u32>,
+    events: State<'_, Events>,
     db: State<'_, Arc<DatabaseManager>>,
 ) -> Result<PullOutcome, String> {
-    svc(&db).pull(password, version).await
+    let sink = events.sink();
+    svc(&db)
+        .pull(password, version, move |p| {
+            let _ = sink.emit("sync-restore://progress", p);
+        })
+        .await
+}
+
+/// What this launch did with a staged restore; answers once, then `None`.
+// local_only: a paired device must not swallow the desktop's own notice.
+#[portal_rpc_macro::rpc(local_only)]
+pub async fn sync_boot_restore() -> Result<Option<BootRestore>, String> {
+    Ok(take_boot_restore())
 }
 
 #[portal_rpc_macro::rpc]

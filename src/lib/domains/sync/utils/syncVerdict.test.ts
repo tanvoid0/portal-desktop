@@ -11,6 +11,7 @@ const rec = (version: number) => ({
   createdAt: '',
 });
 const base: SyncStatus = {
+  restorePending: false,
   configured: true,
   deviceId: 'a',
   baseVersion: 2,

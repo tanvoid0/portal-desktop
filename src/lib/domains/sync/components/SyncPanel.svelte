@@ -6,11 +6,13 @@
   import * as Table from '$lib/components/ui/table';
   import { PageHeader, PageLoading, PageError, PageEmpty } from '$lib/components/shell';
   import PageContainer from '$lib/components/shell/page-container.svelte';
+  import { getErrorMessage } from '$lib/utils/errorMessage';
   import { restartApp } from '$lib/utils/restartApp';
   import { toast } from '$lib/utils/toast';
   import { confirmAction } from '$lib/utils/confirm';
   import { queryKeys } from '$lib/domains/shared/query/keys';
-  import { pullSync, pushSync } from '../api/syncApi';
+  import { pushSync } from '../api/syncApi';
+  import { restore, runRestore } from '../state/restore.svelte';
   import {
     createSyncConfigQuery,
     createSyncStatusQuery,
@@ -22,6 +24,7 @@
   import PasswordDialog from './PasswordDialog.svelte';
   import ConflictDialog from './ConflictDialog.svelte';
   import UnresolvedProjects from './UnresolvedProjects.svelte';
+  import RestoreProgressBar from './RestoreProgressBar.svelte';
 
   const client = useQueryClient();
   const config = createSyncConfigQuery();
@@ -47,8 +50,6 @@
     cloud: { version: number; updatedAt: string; size: number; deviceId: string };
   } | null>(null);
   let password = '';
-  let restartRequired = $state(false);
-  let restoredCount = $state(0);
 
   const verdict = $derived(status.data ? syncVerdict(status.data) : 'unknown');
   const firstBackup = $derived(!status.data?.cloud && !status.data?.cloudError);
@@ -90,13 +91,10 @@
   }));
 
   const pull = createMutation(() => ({
-    mutationFn: (v: { pw: string; version?: number }) => pullSync(v.pw, v.version),
-    onSuccess: async (r) => {
+    mutationFn: (v: { pw: string; version?: number }) => runRestore(v.pw, v.version),
+    onSuccess: async () => {
       pwOpen = false;
       conflictOpen = false;
-      restartRequired = true;
-      restoredCount = r.unresolvedCount;
-      toast.success(`Restored version ${r.record.version}`);
       await refresh();
     },
   }));
@@ -113,10 +111,20 @@
       { confirmLabel: 'Restore', destructive: true }
     );
     if (!ok) return;
-    await pull.mutateAsync({ pw, version: pwVersion });
+    try {
+      await pull.mutateAsync({ pw, version: pwVersion });
+    } catch (e) {
+      // The dialog shows it inline; once hidden, only a toast can.
+      if (!pwOpen) reportRestoreFailure(e);
+      throw e;
+    }
   }
 
-  const busy = $derived(push.isPending || pull.isPending);
+  const reportRestoreFailure = (e: unknown) =>
+    toast.error('Restore failed', getErrorMessage(e, String(e)));
+
+  // `restore.progress` also covers a restore started before this page was reopened.
+  const busy = $derived(push.isPending || restore.progress !== null);
 
   async function keepLocal() {
     try {
@@ -125,12 +133,10 @@
       toast.error(String(e));
     }
   }
-  async function takeCloud() {
-    try {
-      await pull.mutateAsync({ pw: password });
-    } catch (e) {
-      toast.error(String(e));
-    }
+  function takeCloud() {
+    // Close first so the page's progress bar is visible.
+    conflictOpen = false;
+    void pull.mutateAsync({ pw: password }).catch(reportRestoreFailure);
   }
 </script>
 
@@ -159,15 +165,25 @@
       </div>
     {:else if status.data}
       {@const s = status.data}
-      {#if restartRequired}
+      {#if restore.progress}
+        <Card class="border-primary">
+          <CardContent class="space-y-2 py-4">
+            <strong class="text-sm">Restoring from cloud</strong>
+            <RestoreProgressBar />
+            <p class="text-xs text-muted-foreground">
+              You can leave this page. Portal will tell you when to restart.
+            </p>
+          </CardContent>
+        </Card>
+      {:else if s.restorePending}
         <Card class="border-primary">
           <CardContent class="flex flex-wrap items-center justify-between gap-2 py-4 text-sm">
             <div>
               <strong>Restart Portal to finish restoring.</strong> Your current data is kept as
               portal_desktop.db.pre-restore.bak.
-              {#if restoredCount > 0}
-                {restoredCount} project{restoredCount === 1 ? ' has' : 's have'} no folder on this machine
-                yet; you can sort them out after the restart.
+              {#if restore.unresolved > 0}
+                {restore.unresolved} project{restore.unresolved === 1 ? ' has' : 's have'} no folder on
+                this machine yet; you can sort them out after the restart.
               {/if}
             </div>
             <Button size="sm" onclick={restartApp}>Restart now</Button>
@@ -219,7 +235,10 @@
             </div>
           </div>
           <div class="flex flex-wrap gap-2">
-            <Button disabled={busy} onclick={() => openPassword('backup')}>Back up to cloud</Button>
+            <!-- A backup is refused while a restore waits for its restart. -->
+            <Button disabled={busy || s.restorePending} onclick={() => openPassword('backup')}
+              >Back up to cloud</Button
+            >
             <Button
               variant="outline"
               disabled={busy || !s.cloud}
