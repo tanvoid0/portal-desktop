@@ -1,94 +1,63 @@
-# STATUS 2026-11-25 (later): sync P1 BUILT, not deployed
+# Handoff — Portal Desktop: sync restore shipped and verified; board reconciled; nothing in flight
 
-- Desktop: commit 73037061 (feat/agent-platform-sidecar). Server: portal_server `feat/sync-snapshot` (1074295, 1e0cb20). Nothing pushed/deployed.
-- Plan doc rewritten (docs/architecture/online-sync-plan.md). UI at /settings/sync.
-- USER TODO: deploy server (Cloud Run), paste server URL + token in sync settings (no desktop->server login exists), unlock vault with password once after each restore.
-- Not run end to end (no real server/Mongo/R2). First real push/pull is the test. Auto-resolve of project paths only keeps same-path-exists; no git-remote matching.
-- Still open: portal_os backup (big-ISO history), per-row multi-device (deferred).
+_Written 2026-12-02 (second pass). Replaces the earlier 2026-12-02 handoff ("4 unpushed commits; verify restore live, then push"), which was never committed and is gone. The last committed handoff is the 2026-11-25 sync-design one, at ff202db._
 
----
+## State
 
-# Handoff — holiday backup (done) + online-sync design (ready to build)
+- `origin/main` = `main` = `8a669a0` (pushed, 0 ahead / 0 behind). Five commits went up: `a398834` sync restore progress, `83f2558` `pnpm release:install`, `bb09889` agent-platformd open on loopback, `4caf6fe` drive unlock fix, `8a669a0` merge of `fix/drive-sync-lock-release`.
+- **Installed release is 0.26.1 from `8a669a06`** (`pnpm release:status`: not behind). The relaunched release's `agent-platformd` holds 18410 with `auth.required:false, mode:open_local`; a status call with no bearer returns 200. The old keyed daemon that made dev builds log "Port 18410 is held by an agent-platform server that rejects this install's key" is gone.
+- **Restore verified live** on a throwaway dev instance 2 against a fake sync server: bar steps connecting → downloading → preparing; leaving the Sync page mid-restore and returning keeps the progress card; restart toast; boot notice for applied / applied-with-problem / not-applied; `sync_boot_restore` answers once (a reload does not repeat it). No bugs found. Instance 2 data, credential entries and build dir were cleaned up.
+- Only local change: this file (uncommitted, tracked). Everything else is clean.
 
-_Written 2026-11-25 for a fresh session with no memory of the prior conversation._
+## Not verified
 
-## Goal
+- Restore against a **real sync server** or a snapshot from **another device**. The test blob was a copy of instance 2's own DB, so project path resolution and the unresolved-projects count came from seeded data. The two failing boots were induced by hand (corrupt `sync_state.json`, blocked `.pre-restore.bak` slot), not by natural faults.
+- Board steps #191, #192, #193 were closed from git history (code + review-fix commits on main). No live QA of them was found.
+- #502 P3 Mongo / P4 Redis have no live QA on the QA board (P0–P2 do).
 
-(1) Back everything up to GitHub before the user's holiday — **DONE**. (2) Design + build **quick, single-device** online sync for portal_desktop so the user can move their data to another machine — **DESIGNED, ready to build (not started).**
+## Known rough edges (not bugs, not fixed)
 
----
+- Each restore adds another persistent "Version N is downloaded" toast, so repeats stack (up to three seen).
+- After an applied restore a "Vault locked" dialog appears and returns on the next page load. Expected: the restored vault belongs to another device's key.
+- The preparing step took ~3.6 s in a debug build; the bar pulses.
 
-## Thread 1 — Backup (DONE)
+## Files that matter
 
-Pushed to GitHub: portal_desktop (`feat/agent-platform-sidecar`, HEAD has the sync plan doc), pocket_portal (3 branches), portal-remote (main+2), portal-media (1), portal-fitness (main + 462-file WIP, `mongodb_data/`+`*.tsbuildinfo` gitignored). New PRIVATE repos created+pushed: `portal_sdk`, `portal_plexus`, `ui-template`.
+- `src-tauri/portal-core/src/domains/sync/service.rs` — `pull()` takes `on_progress`; `RestoreProgress {stage: connecting|downloading|preparing, done, total}`; one event per percent; `SyncStatus.restore_pending`.
+- `src-tauri/portal-core/src/domains/sync/snapshot.rs` — `BootRestore` + `take_boot_restore()` (answers once), set in `apply_pending_restore`.
+- `src-tauri/src/domains/sync/commands.rs` — `sync_pull` emits `sync-restore://progress`; `local_only` RPC `sync_boot_restore`.
+- `src/lib/domains/sync/state/restore.svelte.ts` — `restore` state, `runRestore`, `announceBootRestore` (called from `src/routes/+layout.svelte`, desktop branch only).
+- `src/lib/domains/sync/components/{RestoreProgressBar,SyncPanel,PasswordDialog}.svelte` — bar, in-page progress card, Cancel→Hide while busy.
+- `scripts/release-install.mjs` + `.husky/post-commit|post-merge|post-rewrite` — install script and "behind" notice. Memory: `local-release-install.md`. The installer kills **every** `agent-platformd.exe`, a dev build's included.
+- `src-tauri/portal-core/src/domains/ai/platform_daemon.rs` — `daemon_env(data_dir, port, db_url)` sets `AGENT_PLATFORM_MASTER_KEY=""`. `src-tauri/portal-core/src/domains/ai/platform_admin.rs:215` `probe_port` attaches without a token only to an _open_ daemon; a keyed one is reported foreign (`:275`). `load_or_create_key` is still used at `platform_admin.rs:257`.
 
-- **portal_os — NOT backed up** (left local): history has a 2.05 GB ISO + a 244 MB ISO > GitHub's 100 MB limit. Empty `tanvoid0/portal_os` repo exists. To fix: `git filter-repo --strip-blobs-bigger-than 100M` then push.
-- **.env** = 2 Tauri signing keys, already GitHub Actions secrets (write-only). portal_desktop repo is PUBLIC so .env NOT pushed. User to copy the 2 values to their password manager.
-- Gotcha: portal_os/portal_plexus/ui-template `.git` owned by a different Windows SID + had stale Aug-2026 `index.lock`s → use `git -c safe.directory=<ABSPATH>`; locks removed.
+## Decisions already made
 
----
+- Restore progress is not forwarded to paired devices — `event_cap` in `src-tauri/src/daemon/mod.rs:462` fails closed and `sync-restore` is not a capability. Do not add one.
+- `sync_boot_restore` is `local_only` and one-shot, so a paired device cannot swallow the desktop's notice and a reload does not repeat it.
+- Daemon runs open on loopback with an empty (present, not unset) key — the daemon's `.env` loader only fills gaps; host stays pinned to 127.0.0.1.
+- No Portal MCP change — `portal.js` has no `sync_*` calls (grepped).
 
-## Thread 2 — Sync (FINAL DESIGN — build this)
+## Board (reconciled 2026-12-02 from git, short notes logged on each)
 
-**Server:** `D:/projects/production/portal/pocket_portal/server/portal_server` (NestJS+Mongo, Cloud Run, Cloudflare R2). **Plan doc:** `docs/architecture/online-sync-plan.md` (describes the older per-row design — REWRITE to the snapshot design below).
+- Closed: #190, #191, #192, #193 (epic #186), #216 and #325 (epic #197). #325 closed because `91f45d0` already preserves empty dirs.
+- #186 stays open: #194 is in-progress — Cursor adapter is on main (`34f3ee7`, `68d0b8c`), **transcript import is not built** and waits on the owner deciding to retire agent-monitor.
+- #197 stays open only for **#419**: fix `4206b39` is on main and in the installed build; BLOCKED on the owner's repro (real-sized move, single instance, disk headroom).
+- #502 stays in-progress: P0–P4 code is on main; needs live QA of P3/P4.
 
-### User's final requirements
+## Next (all optional; nothing is in flight)
 
-- **No multi-device now** (maybe future). **Single device at a time.**
-- **Quick** — user is switching off the desktop onto another machine imminently.
-- **Must SHOW conflicts + timestamps** so the right data is synced (PS+-style "cloud save is newer — keep which?").
-
-### THE DESIGN: whole-file encrypted snapshot → R2, metadata record in Mongo
-
-Chosen over per-row because the user is single-device + wants it quick; chosen file-sync because it matches "server just stores and syncs files", and the DB carrying the `vault` row makes credentials portable by password for free. Per-row is deferred to a future multi-device phase (additive; see "Future").
-
-**Server (new snapshot module, R2-backed):**
-
-- Encrypted DB snapshot **file → Cloudflare R2** (server already has private R2: `src/services/media/private-r2.storage.ts`, used by trips/finance docs).
-- **Metadata record in Mongo** per snapshot: `{ user_id, version (monotonic int), device_id, client_updated_at (ISO), size, content_hash, r2_key, created_at }`. Owner key `user_id` (so `src/common/users/account-deletion.service.ts` sweep covers the record — but **R2 objects need explicit delete**, the sweep is Mongo-only; add R2 cleanup on account delete + prune old versions).
-- Endpoints (auth = `@UseGuards(CommonAuthGuard)` + `@UserId()`, both global): `POST /api/sync/snapshot` (upload to R2 + create record, version++), `GET /api/sync/snapshot/latest` (record + download), `GET /api/sync/snapshot/versions` (list — powers the timestamp/conflict UI).
-- **Conflict detection:** client sends the `base_version` it last pulled. If server's current version > base_version → **conflict** (another machine uploaded since) → 409 + the current record. Client shows both timestamps/sizes and lets the user pick keep-local (force upload, version++) or take-cloud (download).
-
-**Desktop client P1:**
-
-- Backup: SQLite `VACUUM INTO` a temp copy (drop volatile/log tables — live DB is 24 MB, mostly logs) → encrypt with a **password-derived key** (PBKDF2, reuse `pocket_portal/packages/portal_crypto` format) → upload to R2 via the server → store new version+timestamp locally.
-- Restore: `GET latest` → show its timestamp vs local → if cloud newer than local base, prompt → download → decrypt → verify `content_hash` → **atomic swap** (close the SeaORM pool, replace the file, reopen) → **re-run project discovery** (machine-local fields `path`/`git_*`/`dev_port`/`discovery_path` point at the old machine's disk; discovery re-derives them).
-- Conflict UI: local-vs-cloud timestamps + sizes, "Keep this machine / Take cloud".
-- E2EE: password-derived key over the whole file → server + R2 see ciphertext only. The snapshot carries the `vault` row → credentials unlock by password on the new machine (no keychain needed — `unlock_with_password` re-derives MK from the DB row).
-
-**Build notes:** build + commit in portal_server, **do NOT push or deploy** (Cloud Run deploy stays the user's call). The old ~80%-built per-row module was **stashed** in portal_server (`git stash list` → "wip per-row sync module (superseded…)") — ignore it for snapshot P1; recover only if per-row is revived.
-
-### Future (not now): per-row multi-device
-
-When concurrent multi-device editing or a 2nd client (web/mobile) is real, add an **additive** generic per-row document store (per-user/namespace/doc_id, push/pull + cursor + tombstones — like pocket_portal's apps). Needs client-side outbox + SQLite triggers + `sync_map` (autoincrement PKs collide) + a separate portable DEK (the vault master key is keychain-bound, NOT password-derived). Full spec in the stashed module + `docs/architecture/online-sync-plan.md`.
-
-### Grounded facts (from a 3-agent code study)
-
-- **Server:** reuse `src/shared/sync/sync-batch.ts`; NoteSync at `src/apps/task/modules/notes/*` is the module template; `MongoRepository` base at `src/shared/mongoose/mongo.repository.ts`; mount via 1 line in `src/app.module.ts`; global prefix `api`; default body limit 100 kb (raise route-scoped); R2 at `src/services/media/private-r2.storage.ts`.
-- **Desktop:** migrations append to `get_migrations()` in `src-tauri/portal-core/src/migrations/mod.rs`; periodic-job precedent `spawn_expiry_sweep` at `src-tauri/src/daemon/pairing.rs:264`, spawned from `src-tauri/src/lib.rs` ~171; local DB `%APPDATA%\com.tanvoid0.portal-desktop\portal_desktop.db` ≈ 24 MB (dev uses the `.dev` dir); separate `disk_utility.db` ≈ 3 MB.
-- **Vault:** master key is random bytes in the OS keychain; password only _wraps_ it into the `vault` table row (`pw_wrapped_mk`, PBKDF2 600k). `unlock_with_password` re-derives MK from that row **without the keychain** — this is why a copied/synced DB decrypts by password. `.env` files are NOT stored by the app (read live from disk).
-
----
-
-## IMMEDIATE STOPGAP (tell the user — the sync feature isn't built yet)
-
-To move data to the new machine NOW, before any sync code exists:
-
-1. Close Portal Desktop on both machines.
-2. Copy the release data dir `%APPDATA%\com.tanvoid0.portal-desktop\` (contains `portal_desktop.db` + `disk_utility.db`) to the same path on the new machine.
-3. Open Portal there, **unlock the vault with the password** (the DB carries `pw_wrapped_mk`, so it works without the old machine's keychain).
-4. Re-run project discovery (project paths pointed at the old machine).
-   **Verify the vault unlocks on the new machine BEFORE wiping the old one.** This is the manual version of the restore flow above.
+1. Run a restore against a real sync server and a snapshot from a second device.
+2. QA #502 P3 Mongo and P4 Redis, and #191–#193 in the live app.
+3. The owner's #419 repro, then close #197.
+4. Offer to remove the merged worktree `.claude/worktrees/drive-sync-lock` and branch `fix/drive-sync-lock-release` — the user's call.
+5. Decide whether to commit this file.
 
 ## Gotchas
 
-- `| tail` on `git push` masks git's exit code (a 500'd push reported exit 0) — verify with `git ls-remote`.
-- portal_desktop pre-push husky hook = `pnpm check` + `pnpm lint` + 2× `cargo check`; `prettier --check` covers `docs/` → run `pnpm exec prettier --write` on new `.md` before pushing.
-- NO Claude attribution in commits/PRs (user global rule). crew:coder may auto-commit — brief it not to.
-- Cap: never more than 10 agents at once.
-
-## First moves next session
-
-1. Give the user the IMMEDIATE STOPGAP above if they still need to move data.
-2. Rewrite `docs/architecture/online-sync-plan.md` to the snapshot design.
-3. Build P1: server snapshot module (R2 + metadata + conflict 409) → desktop backup/restore + conflict UI. Commit in portal_server; do NOT push/deploy.
+- Cargo needs `CARGO_TARGET_DIR='D:/build/cargo/portal-desktop'` and `CARGO_BUILD_BUILD_DIR='D:/build/cargo/portal-desktop/build/{workspace-path-hash}'`; `src-tauri/.cargo/config.toml` points at a missing `I:`. The pre-push hook runs `cargo check` (~2 min), so set both before pushing.
+- The pre-push hook also runs `pnpm lint` → `prettier --check .`, which covers **this file**. After editing it run `pnpm exec prettier --write .claude/handoff.md`, or the push is rejected (it was, once).
+- `portal-core` is **not** a workspace member: run its tests and clippy from `src-tauri/portal-core`; `--workspace` from `src-tauri` skips it. `cargo test` takes one filter before `--`; extra filters go after it.
+- A hook blocks a bare `git diff`; use `--stat` or `| head -N`.
+- Portal MCP `update` with a long `note` fails with the wrong error ("title less than 200 characters", #50/#577) — keep notes short. Pass `by` or the note is attributed to the task's assignee (an owner-assigned task would show the owner as author).
+- This file is tracked in git; overwriting it shows as a modification.
