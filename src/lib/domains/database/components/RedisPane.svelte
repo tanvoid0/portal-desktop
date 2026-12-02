@@ -1,8 +1,11 @@
 <script lang="ts">
   import { createInfiniteQuery, createQuery, useQueryClient } from '@tanstack/svelte-query';
+  import { Alert, AlertDescription } from '$lib/components/ui/alert';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
+  import { Checkbox } from '$lib/components/ui/checkbox';
   import { Input } from '$lib/components/ui/input';
+  import { Label } from '$lib/components/ui/label';
   import { Textarea } from '$lib/components/ui/textarea';
   import * as Table from '$lib/components/ui/table';
   import { PageLoading, PageError } from '$lib/components/shell';
@@ -16,9 +19,17 @@
     AlertDialogTitle,
   } from '$lib/components/ui/alert-dialog';
   import { toast } from '$lib/utils/toast';
+  import { getErrorMessage } from '$lib/utils/errorMessage';
   import { queryKeys } from '$lib/domains/shared/query/keys';
-  import { redisGet, redisPreview, redisScan, redisWrite } from '../api/databaseApi';
-  import type { RedisWrite } from '../generated';
+  import {
+    isRedisConflict,
+    isRedisVanished,
+    redisGet,
+    redisPreview,
+    redisScan,
+    redisWrite,
+  } from '../api/databaseApi';
+  import type { RedisValue, RedisWrite } from '../generated';
 
   interface Props {
     sourceId: string;
@@ -30,13 +41,27 @@
 
   const client = useQueryClient();
 
+  /**
+   * Value editors keep a bounded height and scroll inside themselves. The vendored
+   * Textarea sizes to its content (`field-sizing-content`), which makes a large value
+   * thousands of px tall and pushes Save off screen; `field-sizing-fixed` wins in `cn()`.
+   */
+  const EDITOR_CLASS =
+    'field-sizing-fixed h-[clamp(12rem,calc(100vh-24rem),40rem)] overflow-auto font-mono text-xs';
+
   let patternText = $state('');
   let pattern = $state(''); // the applied pattern (set on Enter)
   let selected = $state<string | null>(null);
   let creating = $state(false); // the New key form (a separate flag: "new" is a legal key)
   let draft = $state('');
+  // New key: empty = no expiry. Edit: empty = keep the current TTL (KEEPTTL), a number
+  // = set it (EX n), "Remove expiry" = drop it.
   let ttlText = $state('');
+  let dropTtl = $state(false);
   let newKey = $state('');
+  // Set when a save / delete was refused because the key changed under the editor
+  // (`gone`: it no longer exists at all).
+  let conflict = $state<{ message: string; gone: boolean } | null>(null);
 
   const keys = createInfiniteQuery(() => ({
     queryKey: queryKeys.database.redisKeys(sourceId, db, pattern),
@@ -53,7 +78,7 @@
     queryFn: () => redisGet(sourceId, db, selected!),
     enabled: selected !== null,
     retry: false,
-    staleTime: 0, // a stale value/TTL would let SET XX overwrite outside edits
+    staleTime: 0, // refetch on open; a save is still checked against `version` in the backend
     refetchOnWindowFocus: false, // would clobber an unsaved draft
   }));
 
@@ -62,8 +87,9 @@
     const v = value.data;
     if (!v) return;
     draft = v.text ?? '';
-    // TTL 0 = under a second left; "empty" would mean no expiry, so floor at 1.
-    ttlText = v.ttl >= 0 ? String(Math.max(v.ttl, 1)) : '';
+    ttlText = '';
+    dropTtl = false;
+    conflict = null;
   });
 
   function applyPattern() {
@@ -73,15 +99,18 @@
 
   function pick(k: string) {
     creating = false;
+    conflict = null;
     selected = k;
   }
 
   function startCreate() {
     creating = true;
     selected = null;
+    conflict = null;
     newKey = '';
     draft = '';
     ttlText = '';
+    dropTtl = false;
   }
 
   // Own dialog (not confirmAction): the command text can be long, so it scrolls
@@ -92,13 +121,17 @@
     write: RedisWrite;
     done: string;
     destructive: boolean;
+    /** An edit / delete is version-checked by the backend; this says how far the check reaches. */
+    note: string | null;
   } | null>(null);
   let confirmOpen = $state(false);
 
   async function ask(write: RedisWrite, title: string, done: string, destructive = false) {
     try {
       const text = await redisPreview(sourceId, write);
-      confirm = { text, title: `${title} · db ${db}`, write, done, destructive };
+      const guarded = write.op === 'del' || !write.create;
+      const note = guarded ? guardNote(value.data) : null;
+      confirm = { text, title: `${title} · db ${db}`, write, done, destructive, note };
       confirmOpen = true;
     } catch (e) {
       toast.error(`${title} failed`, String(e));
@@ -123,15 +156,68 @@
       client.invalidateQueries({ queryKey: queryKeys.database.redisDb(sourceId, db) });
       client.invalidateQueries({ queryKey: queryKeys.database.redisDatabases(sourceId) });
     } catch (e) {
-      toast.error(`${c.title} failed`, String(e));
+      if (isRedisConflict(e)) onConflict(c, e);
+      else toast.error(`${c.title} failed`, String(e));
     } finally {
       busy = false;
     }
   }
 
-  /** Empty = no expiry; otherwise whole seconds (0 and junk are rejected by the backend). */
-  function ttl(): number | null | undefined {
-    const t = String(ttlText ?? '').trim();
+  /**
+   * The backend refused the write: the key is not what the editor loaded. The draft is
+   * kept so it can be copied out; the list and counts are refreshed (not the value, which
+   * would replace the draft) and the user chooses to reload.
+   */
+  function onConflict(c: { title: string; write: RedisWrite }, e: unknown) {
+    const message = getErrorMessage(e);
+    const gone = isRedisVanished(e);
+    toast.error(`${c.title} failed`, message);
+    client.invalidateQueries({ queryKey: queryKeys.database.redisKeys(sourceId, db, pattern) });
+    client.invalidateQueries({ queryKey: queryKeys.database.redisDatabases(sourceId) });
+    if (gone && c.write.op === 'del') {
+      selected = null; // deleted already: nothing left to show, and no draft to keep
+      creating = false;
+    } else {
+      conflict = { message, gone }; // an edit keeps its draft
+    }
+  }
+
+  function reloadKey() {
+    conflict = null;
+    value.refetch(); // the effect above then replaces the draft with the current value
+  }
+
+  /** The edited key is gone: keep the text and offer to put it back as a new key. */
+  function createFromDraft() {
+    if (selected === null) return;
+    newKey = selected;
+    selected = null;
+    conflict = null;
+    creating = true;
+    if (dropTtl) ttlText = ''; // "Remove expiry" has no meaning for a new key (it has none)
+    dropTtl = false;
+  }
+
+  /** How far the backend's version check reaches for the key on screen (see `redis.rs`). */
+  function guardNote(v: RedisValue | undefined): string {
+    const whole = 'Runs only if the key has not changed since you opened it.';
+    if (!v) return whole;
+    if (v.kind === 'string') {
+      return v.truncated
+        ? 'Checks only the first 1 MiB: changes after that are not detected.'
+        : whole;
+    }
+    if (HEADERS[v.kind]) {
+      return v.truncated
+        ? `Checks only the part shown (${v.items.length} of ${v.len} entries): changes elsewhere in this key are not detected.`
+        : whole;
+    }
+    return 'Checks only the key type: changes inside this key are not detected.';
+  }
+
+  /** New key: empty = no expiry, else whole seconds (0 and junk are rejected). */
+  function newTtl(): number | null | undefined {
+    const t = ttlText.trim();
     if (t === '') return null;
     if (!/^\d+$/.test(t)) {
       toast.error('Invalid TTL', 'Whole seconds, or empty for no expiry');
@@ -140,24 +226,83 @@
     return Number(t);
   }
 
+  /** The key had an expiry when it was loaded. */
+  const hadTtl = $derived((value.data?.ttl ?? -1) >= 0);
+
+  /**
+   * Edit: untouched box = keep the current TTL, a number = set it, "Remove expiry" = drop it.
+   * A key with no expiry has nothing to keep: plain `SET .. XX` (KEEPTTL needs Redis 6).
+   */
+  function editTtl(): { ttl: number | null; keepTtl: boolean } | undefined {
+    if (dropTtl) return { ttl: null, keepTtl: false };
+    const t = ttlText.trim();
+    if (t === '') return { ttl: null, keepTtl: hadTtl };
+    if (!/^\d+$/.test(t)) {
+      toast.error('Invalid TTL', 'Whole seconds, or empty to keep the current TTL');
+      return undefined;
+    }
+    return { ttl: Number(t), keepTtl: false };
+  }
+
   function save() {
-    const t = ttl();
-    if (t === undefined || (!creating && selected === null)) return;
-    const create = creating;
-    const key = create ? newKey : selected!;
+    if (!creating && selected === null) return;
+    if (creating) {
+      const t = newTtl();
+      if (t === undefined) return;
+      ask(
+        {
+          op: 'set',
+          key: newKey,
+          value: draft,
+          ttl: t,
+          create: true,
+          keepTtl: false,
+          version: null,
+        },
+        'New key',
+        'Key created'
+      );
+      return;
+    }
+    const t = editTtl();
+    if (t === undefined) return;
     ask(
-      { op: 'set', key, value: draft, ttl: t, create },
-      create ? 'New key' : 'Set key',
-      create ? 'Key created' : 'Key saved'
+      {
+        op: 'set',
+        key: selected!,
+        value: draft,
+        ttl: t.ttl,
+        create: false,
+        keepTtl: t.keepTtl,
+        version: value.data?.version ?? null,
+      },
+      'Set key',
+      'Key saved'
     );
   }
 
   function remove() {
     if (selected === null) return;
-    ask({ op: 'del', key: selected }, 'Delete key', 'Key deleted', true);
+    ask(
+      { op: 'del', key: selected, version: value.data?.version ?? null },
+      'Delete key',
+      'Key deleted',
+      true
+    );
   }
 
-  const TTL_HINT = 'TTL counts from Save; empty = no expiry.';
+  const ttlHint = $derived.by(() => {
+    if (creating) return 'TTL counts from creation; empty = no expiry.';
+    if (dropTtl) return 'Removes the key’s expiry.';
+    const t = ttlText.trim();
+    if (t === '')
+      return hadTtl
+        ? 'Keeps the current TTL (KEEPTTL).'
+        : 'The key has no expiry; it stays that way.';
+    return /^\d+$/.test(t)
+      ? `Sets the TTL to ${t} s, counted from Save.`
+      : 'TTL must be whole seconds.';
+  });
 
   const HEADERS: Record<string, string[]> = {
     hash: ['Field', 'Value'],
@@ -183,7 +328,11 @@
   {#if keys.isPending}
     <PageLoading message="Scanning keys..." />
   {:else if keys.isError}
-    <PageError title="Scan failed" message={String(keys.error)} onRetry={() => keys.refetch()} />
+    <PageError
+      title="Scan failed"
+      message={getErrorMessage(keys.error)}
+      onRetry={() => keys.refetch()}
+    />
   {:else}
     <div class="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
       <div class="max-h-[calc(100vh-18rem)] space-y-1 overflow-y-auto rounded-md border p-1">
@@ -217,12 +366,11 @@
           <Input bind:value={newKey} class="font-mono text-sm" placeholder="Key" />
           <Textarea
             bind:value={draft}
-            rows={10}
-            class="font-mono text-xs"
+            class={EDITOR_CLASS}
             spellcheck={false}
             placeholder="Value"
           />
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <Input
               inputmode="numeric"
               bind:value={ttlText}
@@ -231,7 +379,7 @@
             />
             <Button size="sm" onclick={save} disabled={!newKey}>Create</Button>
           </div>
-          <p class="text-xs text-muted-foreground">{TTL_HINT}</p>
+          <p class="text-xs text-muted-foreground">{ttlHint}</p>
         {:else if selected === null}
           <p class="text-sm text-muted-foreground">Select a key.</p>
         {:else if value.isPending}
@@ -239,7 +387,7 @@
         {:else if value.isError}
           <PageError
             title="Could not load key"
-            message={String(value.error)}
+            message={getErrorMessage(value.error)}
             onRetry={() => value.refetch()}
           />
         {:else}
@@ -256,12 +404,29 @@
           </div>
 
           {@const noEdit = v.binary || v.truncated || (v.text ?? '').includes('\r')}
+          {#if conflict}
+            <Alert variant="destructive">
+              <AlertDescription>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="min-w-0 flex-1">{conflict.message}</span>
+                  {#if conflict.gone}
+                    {#if editable && v.kind === 'string'}
+                      <Button variant="outline" size="sm" onclick={createFromDraft}>
+                        Create as new key
+                      </Button>
+                    {/if}
+                  {:else}
+                    <Button variant="outline" size="sm" onclick={reloadKey}>Reload key</Button>
+                  {/if}
+                </div>
+              </AlertDescription>
+            </Alert>
+          {/if}
           {#if v.kind === 'string'}
             <Textarea
               bind:value={draft}
-              rows={14}
               readonly={!editable || noEdit}
-              class="font-mono text-xs"
+              class={EDITOR_CLASS}
               spellcheck={false}
             />
             {#if v.binary}
@@ -309,15 +474,25 @@
                 <Input
                   inputmode="numeric"
                   bind:value={ttlText}
-                  class="w-40"
-                  placeholder="TTL (s), empty = none"
+                  disabled={dropTtl}
+                  class="w-56 max-w-full"
+                  aria-label="TTL in seconds"
+                  placeholder={v.ttl < 0
+                    ? 'Keep current (no expiry)'
+                    : `Keep current (${v.ttl}s left at load)`}
                 />
+                {#if v.ttl >= 0}
+                  <Checkbox id="{sourceId}-{db}-drop-ttl" bind:checked={dropTtl} />
+                  <Label for="{sourceId}-{db}-drop-ttl" class="text-xs font-normal">
+                    Remove expiry
+                  </Label>
+                {/if}
                 <Button size="sm" onclick={save}>Save</Button>
               {/if}
               <Button variant="destructive" size="sm" onclick={remove}>Delete</Button>
             </div>
             {#if v.kind === 'string' && !noEdit}
-              <p class="text-xs text-muted-foreground">{TTL_HINT}</p>
+              <p class="text-xs text-muted-foreground">{ttlHint}</p>
             {/if}
           {/if}
         {/if}
@@ -333,6 +508,9 @@
     </AlertDialogHeader>
     <pre
       class="max-h-[50vh] overflow-auto rounded-md border bg-muted p-2 text-xs break-all whitespace-pre-wrap">{confirm?.text}</pre>
+    {#if confirm?.note}
+      <p class="text-xs text-muted-foreground">{confirm.note}</p>
+    {/if}
     <AlertDialogFooter>
       <AlertDialogCancel>Cancel</AlertDialogCancel>
       <AlertDialogAction

@@ -57,7 +57,7 @@ async fn open_mongo(
     match source_or_err(state, source_id)? {
         dbx::Source::Server(s) if s.engine == "mongodb" => {
             let secret = password_of(s.password, db, session).await?;
-            dbx::MongoDriver::connect(&s.host, s.port, &s.user, &secret, &s.database).await
+            dbx::MongoDriver::connect(&s.host, s.port, &s.user, &secret, &s.database, s.tls).await
         }
         _ => Err("not a MongoDB source".to_string()),
     }
@@ -73,8 +73,14 @@ async fn open_redis(
 ) -> Result<dbx::RedisDriver, String> {
     match source_or_err(state, source_id)? {
         dbx::Source::Server(s) if s.engine == "redis" => {
+            // Where the credentials come from decides what an auth failure tells the user.
+            let origin = match s.password {
+                dbx::PasswordRef::Plain(_) => dbx::CredOrigin::Discovered,
+                dbx::PasswordRef::Vault(_) => dbx::CredOrigin::Vault,
+            };
             let secret = password_of(s.password, db, session).await?;
-            dbx::RedisDriver::connect(&s.host, s.port, &s.user, &secret, db_index, s.tls).await
+            dbx::RedisDriver::connect(&s.host, s.port, &s.user, &secret, db_index, s.tls, origin)
+                .await
         }
         _ => Err("not a Redis source".to_string()),
     }
@@ -104,6 +110,39 @@ fn source_or_err(
     state
         .source_of(source_id)
         .ok_or_else(|| format!("unknown source: {source_id}"))
+}
+
+/// `label (id)` for a log line. Never includes the host's credentials.
+fn source_name(state: &dbx::DbExplorerState, source_id: &str) -> String {
+    match state.source_of(source_id) {
+        Some(dbx::Source::Server(s)) => format!("{} ({source_id})", s.label),
+        Some(dbx::Source::Sqlite { label, .. }) => format!("{label} ({source_id})"),
+        None => source_id.to_string(),
+    }
+}
+
+/// True the first time `(source_id, note)` is seen in this process.
+fn first_time(source_id: &str, note: &str) -> bool {
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(Default::default);
+    SEEN.lock()
+        .map(|mut s| s.insert(format!("{source_id}\u{0}{note}")))
+        .unwrap_or(true)
+}
+
+/// Records a failed Redis call in the app log with the source's name and id.
+/// `invokeClient` already logs every rejected invoke, but only as
+/// "<command> failed: <message>" - with no way to tell which source it was.
+fn log_redis<T>(
+    state: &dbx::DbExplorerState,
+    source_id: &str,
+    op: &str,
+    r: Result<T, String>,
+) -> Result<T, String> {
+    if let Err(e) = &r {
+        crate::log_warn!("DbExplorer", "Redis {op} failed for {}: {e}", source_name(state, source_id));
+    }
+    r
 }
 
 /// Edit gate #1: read-only is the default, so every edit/preview command
@@ -440,10 +479,28 @@ pub async fn db_redis_list_databases(
     db: State<'_, Arc<DatabaseManager>>,
     session: State<'_, Arc<VaultSession>>,
 ) -> Result<Vec<dbx::RedisDb>, String> {
-    open_redis(&state, &source_id, 0, db.inner(), session.inner())
-        .await?
-        .list_databases()
-        .await
+    let r = async {
+        open_redis(&state, &source_id, 0, db.inner(), session.inner())
+            .await?
+            .list_databases()
+            .await
+    }
+    .await;
+    // Auth / network failures are errors (the source shows them); a user that may
+    // not run INFO / CONFIG still gets its databases, which is logged once per
+    // source (the sidebar refetches the listing).
+    if let Ok(listing) = &r {
+        for note in &listing.degraded {
+            if first_time(&source_id, note) {
+                crate::log_warn!(
+                    "DbExplorer",
+                    "Redis source {}: {note}",
+                    source_name(&state, &source_id)
+                );
+            }
+        }
+    }
+    log_redis(&state, &source_id, "list databases", r).map(|l| l.dbs)
 }
 
 #[portal_rpc_macro::rpc]
@@ -456,10 +513,14 @@ pub async fn db_redis_scan(
     db: State<'_, Arc<DatabaseManager>>,
     session: State<'_, Arc<VaultSession>>,
 ) -> Result<dbx::RedisScan, String> {
-    open_redis(&state, &source_id, db_index, db.inner(), session.inner())
-        .await?
-        .scan(&pattern, &cursor)
-        .await
+    let r = async {
+        open_redis(&state, &source_id, db_index, db.inner(), session.inner())
+            .await?
+            .scan(&pattern, &cursor)
+            .await
+    }
+    .await;
+    log_redis(&state, &source_id, "scan", r)
 }
 
 #[portal_rpc_macro::rpc]
@@ -471,10 +532,14 @@ pub async fn db_redis_get(
     db: State<'_, Arc<DatabaseManager>>,
     session: State<'_, Arc<VaultSession>>,
 ) -> Result<dbx::RedisValue, String> {
-    open_redis(&state, &source_id, db_index, db.inner(), session.inner())
-        .await?
-        .get(&key)
-        .await
+    let r = async {
+        open_redis(&state, &source_id, db_index, db.inner(), session.inner())
+            .await?
+            .get(&key)
+            .await
+    }
+    .await;
+    log_redis(&state, &source_id, "get key", r)
 }
 
 /// The exact command a write would run. No connection, so it works with the
@@ -499,8 +564,12 @@ pub async fn db_redis_write(
     session: State<'_, Arc<VaultSession>>,
 ) -> Result<(), String> {
     require_editable(&state, &source_id)?;
-    open_redis(&state, &source_id, db_index, db.inner(), session.inner())
-        .await?
-        .write(&write)
-        .await
+    let r = async {
+        open_redis(&state, &source_id, db_index, db.inner(), session.inner())
+            .await?
+            .write(&write)
+            .await
+    }
+    .await;
+    log_redis(&state, &source_id, "write", r)
 }

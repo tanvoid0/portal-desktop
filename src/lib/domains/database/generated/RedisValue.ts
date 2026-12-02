@@ -23,4 +23,9 @@ text: string | null,
 /**
  * String was not UTF-8: shown lossy, not editable.
  */
-binary: boolean, items: Array<Array<string>>, truncated: boolean, };
+binary: boolean, items: Array<Array<string>>, truncated: boolean, 
+/**
+ * Opaque token for what was read (see `redis.rs`, "Version token"). Echo it
+ * back on an edit / delete: the write is refused if the key has changed.
+ */
+version: string, };
