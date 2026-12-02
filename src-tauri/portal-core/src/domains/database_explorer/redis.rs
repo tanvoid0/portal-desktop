@@ -28,8 +28,8 @@
 
 use ::redis::aio::MultiplexedConnection;
 use ::redis::{
-    AsyncConnectionConfig, ConnectionAddr, ErrorKind, IntoConnectionInfo, RedisError,
-    ServerErrorKind, Value,
+    AsyncConnectionConfig, ConnectionAddr, ConnectionInfo, ErrorKind, IntoConnectionInfo,
+    RedisError, ServerErrorKind, Value,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -174,6 +174,47 @@ fn command(args: &[String]) -> ::redis::Cmd {
     cmd
 }
 
+/// A connection string that does not parse. Generic on purpose: the parser's own
+/// error can quote the URL (with its password).
+fn bad<E>(_: E) -> String {
+    "invalid Redis connection string".to_string()
+}
+
+/// The connection info for a `redis://` / `rediss://` secret. `tls` is the
+/// credential's `ssl` flag, and it only ever turns TLS *on*: a plaintext `redis://`
+/// address becomes TLS with certificate verification, and a `rediss://` one is left
+/// as written. The flag never relaxes anything: `insecure` (skip verification) is set
+/// only by the URL's own `rediss://...#insecure`, and a `#insecure` on a `redis://`
+/// URL, which redis-rs ignores, does not become one when the flag upgrades the
+/// address. Userinfo, db, query and everything else in the URL are untouched: only
+/// the address changes. A TLS handshake that fails fails the connect (never a
+/// plaintext retry).
+fn url_info(url: &str, tls: bool) -> Result<ConnectionInfo, String> {
+    let info = url.into_connection_info().map_err(bad)?;
+    if tls { with_tls(info) } else { Ok(info) }
+}
+
+/// `info` with its address on TLS: see `url_info`.
+fn with_tls(info: ConnectionInfo) -> Result<ConnectionInfo, String> {
+    let upgraded = match info.addr() {
+        ConnectionAddr::Tcp(host, port) => ConnectionAddr::TcpTls {
+            host: host.clone(),
+            port: *port,
+            insecure: false,
+            tls_params: None,
+        },
+        ConnectionAddr::TcpTls { .. } => return Ok(info),
+        // Not reachable from a `redis://` / `rediss://` URL; if it ever is, refuse
+        // rather than connect without the TLS the credential asked for.
+        _ => {
+            return Err("TLS is on for this credential, but its connection string is not a \
+                        TCP address"
+                .to_string())
+        }
+    };
+    Ok(info.set_addr(upgraded))
+}
+
 fn lossy(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
@@ -187,8 +228,11 @@ fn cell(b: &[u8], cut: &mut bool) -> String {
 impl RedisDriver {
     /// `secret` is the stored password; if it is a `redis://` / `rediss://` URL
     /// it is used as the whole connection string instead. `db` is the logical
-    /// database, selected on connect. `tls` is for host/port sources whose vault
-    /// connection string was `rediss://`. `origin`: where the credentials came from.
+    /// database, selected on connect. `tls` is the credential's `ssl` flag (or a
+    /// `rediss://` connection string in its metadata): it uses TLS for a host/port
+    /// source and upgrades a `redis://` URL secret to TLS (see `url_info`), so a
+    /// flagged credential connects over TLS or fails, never in plaintext.
+    /// `origin`: where the credentials came from.
     pub async fn connect(
         host: &str,
         port: u16,
@@ -198,13 +242,9 @@ impl RedisDriver {
         tls: bool,
         origin: CredOrigin,
     ) -> Result<Self, String> {
-        // Generic: parse errors can quote the URL (with its password).
-        fn bad<E>(_: E) -> String {
-            "invalid Redis connection string".to_string()
-        }
         let scheme = secret.get(..9).unwrap_or(secret).to_ascii_lowercase();
         let info = if scheme.starts_with("redis://") || scheme.starts_with("rediss://") {
-            secret.into_connection_info().map_err(bad)?
+            url_info(secret, tls)?
         } else {
             let mut r = ::redis::RedisConnectionInfo::default();
             if !user.is_empty() {
@@ -960,6 +1000,101 @@ mod tests {
         }
     }
 
+    // ---- the ssl flag over a redis:// URL secret (QA-267) ----
+
+    fn tcp(host: &str, port: u16) -> ConnectionAddr {
+        ConnectionAddr::Tcp(host.into(), port)
+    }
+
+    fn tls_addr(host: &str, port: u16, insecure: bool) -> ConnectionAddr {
+        ConnectionAddr::TcpTls { host: host.into(), port, insecure, tls_params: None }
+    }
+
+    fn addr_of(url: &str, tls: bool) -> ConnectionAddr {
+        url_info(url, tls).unwrap().addr().clone()
+    }
+
+    #[test]
+    fn ssl_flag_upgrades_a_redis_url_to_verified_tls_in_any_case() {
+        for url in ["redis://h:7000", "REDIS://h:7000", "Redis://h:7000", "rEdIs://h:7000"] {
+            assert_eq!(addr_of(url, true), tls_addr("h", 7000, false), "{url}");
+            // no flag: no behaviour change, still plaintext
+            assert_eq!(addr_of(url, false), tcp("h", 7000), "{url}");
+        }
+        // the default port is kept too
+        assert_eq!(addr_of("redis://h", true), tls_addr("h", 6379, false));
+    }
+
+    #[test]
+    fn a_rediss_url_is_left_as_written_flag_or_not() {
+        for url in ["rediss://h:7000", "REDISS://h:7000", "Rediss://h:7000"] {
+            for flag in [true, false] {
+                assert_eq!(addr_of(url, flag), tls_addr("h", 7000, false), "{url} {flag}");
+            }
+        }
+    }
+
+    #[test]
+    fn insecure_comes_only_from_a_rediss_url_that_says_so() {
+        // the URL's own #insecure is kept, with the flag or without it
+        for flag in [true, false] {
+            assert_eq!(addr_of("rediss://h:7000#insecure", flag), tls_addr("h", 7000, true));
+            assert_eq!(addr_of("rediss://h:7000/2#insecure", flag), tls_addr("h", 7000, true));
+        }
+        // the flag never adds it
+        assert_eq!(addr_of("redis://h:7000", true), tls_addr("h", 7000, false));
+        assert_eq!(addr_of("rediss://h:7000", true), tls_addr("h", 7000, false));
+        // `#insecure` on a plaintext URL is ignored by redis-rs; upgrading the address
+        // must not turn that ignored text into skipped certificate verification
+        assert_eq!(addr_of("redis://h:7000#insecure", false), tcp("h", 7000));
+        assert_eq!(addr_of("redis://h:7000#insecure", true), tls_addr("h", 7000, false));
+        assert_eq!(addr_of("REDIS://h:7000/1#insecure", true), tls_addr("h", 7000, false));
+    }
+
+    #[test]
+    fn the_upgrade_keeps_userinfo_db_and_query() {
+        let url = "redis://us%40er:p%3Ass%2Fw@h:7000/3?protocol=resp3";
+        let (plain, up) = (url_info(url, false).unwrap(), url_info(url, true).unwrap());
+        assert_eq!(*plain.addr(), tcp("h", 7000));
+        assert_eq!(*up.addr(), tls_addr("h", 7000, false));
+        for i in [&plain, &up] {
+            let r = i.redis_settings();
+            assert_eq!(r.username(), Some("us@er"));
+            assert_eq!(r.password(), Some("p:ss/w"));
+            assert_eq!(r.db(), 3);
+            assert_eq!(r.protocol(), ::redis::ProtocolVersion::RESP3);
+        }
+        // a password-only URL, an IPv6 host
+        let up = url_info("redis://:secret@[::1]:7000/0", true).unwrap();
+        assert_eq!(*up.addr(), tls_addr("::1", 7000, false));
+        assert_eq!((up.redis_settings().username(), up.redis_settings().password()), (None, Some("secret")));
+    }
+
+    #[test]
+    fn an_unparsable_url_is_a_generic_error_that_never_echoes_it() {
+        for url in [
+            "redis://user:s3cret@:notaport",
+            "redis://user:s3cret@h/notadb",
+            "rediss://user:s3cret@h#bogus",
+            "redis://user:s3cret@0.0.0.0:6379",
+            "redis://",
+        ] {
+            for flag in [true, false] {
+                let e = url_info(url, flag).map(|_| ()).unwrap_err();
+                assert_eq!(e, "invalid Redis connection string", "{url} {flag}");
+                assert!(!e.contains("s3cret") && !e.contains(url), "{e}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_unix_socket_address_is_refused_when_tls_is_asked_for() {
+        // Not reachable from a redis:// URL (connect() only sends those here); the
+        // function still must not hand a socket path back for a flagged credential.
+        let unix = ConnectionAddr::Unix("/tmp/redis.sock".into()).into_connection_info().unwrap();
+        assert!(with_tls(unix).is_err());
+    }
+
     // ---- a scripted RESP server, to run the real driver over a socket ----
 
     type Log = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
@@ -1030,6 +1165,12 @@ mod tests {
                         match s.read(&mut chunk).await {
                             Ok(0) | Err(_) => return,
                             Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                        // Not RESP (a TLS ClientHello opens with record type 0x16): log
+                        // that, as the first byte it sent, and hang up.
+                        if buf[0] != b'*' {
+                            log.lock().unwrap().push(format!("<non-RESP {:02x}>", buf[0]));
+                            return;
                         }
                     }
                 });
@@ -1451,6 +1592,48 @@ mod tests {
         assert!(log.lock().unwrap().iter().any(|c| c.starts_with("AUTH")));
     }
 
+    /// QA-267: `ssl: true` over a `redis://` URL secret must negotiate TLS. The server
+    /// here is plaintext RESP, so the connect fails, and what it received first proves
+    /// the client started a TLS handshake (record type 0x16) instead of sending RESP.
+    #[tokio::test]
+    async fn ssl_flag_over_a_redis_url_attempts_tls_and_fails_against_a_plaintext_server() {
+        let (port, log) = fake_redis(|_| "+OK\r\n".into()).await;
+        let url = format!("redis://user:pw@127.0.0.1:{port}/2");
+        let mut errs = Vec::new();
+        for secret in [url.clone(), url.replace("redis://", "REDIS://")] {
+            let e = RedisDriver::connect("ignored", 0, "", &secret, 0, true, CredOrigin::Vault)
+                .await
+                .map(|_| ())
+                .unwrap_err();
+            assert!(!e.contains("pw") && !e.contains(&secret), "{e}");
+            errs.push(e);
+        }
+        let seen = log.lock().unwrap().clone();
+        assert!(!seen.is_empty(), "the server was never reached");
+        assert!(
+            seen.iter().all(|c| c == "<non-RESP 16>"),
+            "expected only TLS handshakes (0x16), no RESP: {seen:?}"
+        );
+        // the host/port TLS branch reads the same way on the same server
+        let by_host = RedisDriver::connect("127.0.0.1", port, "", "", 0, true, CredOrigin::Vault)
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(errs, [by_host.clone(), by_host]);
+    }
+
+    #[tokio::test]
+    async fn a_redis_url_without_the_flag_still_connects_in_plaintext() {
+        let (port, log) = fake_redis(|_| "+OK\r\n".into()).await;
+        let url = format!("redis://127.0.0.1:{port}");
+        RedisDriver::connect("ignored", 0, "", &url, 0, false, CredOrigin::Vault)
+            .await
+            .map(|_| ())
+            .unwrap();
+        let seen = log.lock().unwrap().clone();
+        assert!(!seen.is_empty() && seen.iter().all(|c| !c.starts_with("<non-RESP")), "{seen:?}");
+    }
+
     /// READ-ONLY against a local Redis: list dbs, scan db0, get the first key.
     #[tokio::test]
     #[ignore = "needs redis on 127.0.0.1:6379"]
@@ -1463,5 +1646,24 @@ mod tests {
         if let Some(k) = s.keys.first() {
             d.get(k).await.unwrap();
         }
+    }
+
+    /// READ-ONLY, QA-267. `PORTAL_TEST_REDIS_URL` is a `redis://` URL of a Redis WITHOUT
+    /// TLS (e.g. `redis://127.0.0.1:6379`): `ssl: true` must fail to connect, never go
+    /// plaintext. A flag-less connect to the same URL is the control (the server is up).
+    #[tokio::test]
+    #[ignore = "needs PORTAL_TEST_REDIS_URL=redis://... of a Redis without TLS"]
+    async fn live_redis_url_with_ssl_flag_never_connects_in_plaintext() {
+        let url = std::env::var("PORTAL_TEST_REDIS_URL").expect("set PORTAL_TEST_REDIS_URL");
+        assert!(url.to_ascii_lowercase().starts_with("redis://"), "needs a redis:// URL");
+        let plain = RedisDriver::connect("ignored", 0, "", &url, 0, false, CredOrigin::Vault)
+            .await
+            .expect("control: the connect without the flag must work");
+        assert!(!plain.list_databases().await.unwrap().dbs.is_empty());
+        let e = RedisDriver::connect("ignored", 0, "", &url, 0, true, CredOrigin::Vault)
+            .await
+            .map(|_| ())
+            .expect_err("ssl: true over a plaintext server must not connect");
+        assert!(e.starts_with("cannot connect to Redis"), "{e}");
     }
 }

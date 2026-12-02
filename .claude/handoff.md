@@ -52,9 +52,9 @@ _Updated 2026-12-03 on top of the 2026-12-02 second-pass handoff (c16a491). New 
 
 **Verified fixed (live, 2026-12-03):** QA-244 Mongo `ssl:true` now connects with TLS or fails with a clear message (`ssl:true` over a URI saying `tls=false` is treated as TLS: fail closed, the coder's call). QA-241 Mongo/Redis editors are height-bounded (192–640 px) and scroll inside themselves. QA-255 Redis Save/Delete are compare-and-set (`WATCH` → re-read → compare version token → `MULTI … EXEC`, no `EVAL`); stale/vanished keys refuse with Reload / "Create as new key", an untouched TTL box sends `KEEPTTL` (or a plain `SET` if the key had none), values > 1 MiB, binary and non-string are not editable (Delete still works). QA-256 the Redis tree classifies INFO/CONFIG failures: auth → visible hint (wording depends on credential origin), permission denied → counts unknown ("—") and db0..db15 reachable, a missing database → "Database N is not available on this server", network errors shown and logged.
 
-**Open, fix next:**
+**Open (QA-267 is listed first because it was just fixed and awaits verification):**
 
-- **QA-267 (major):** a `redis://` URL-secret credential with `ssl:true` still connects in **plaintext** (same class as QA-244; `RedisDriver::connect` uses `tls` only in the host/port branch). Reproduced live.
+- **QA-267 (major) is FIXED, not yet QA-verified:** a `redis://` URL-secret credential with `ssl:true` used to connect in plaintext (`RedisDriver::connect` read `tls` only in the host/port branch). Now `url_info`/`with_tls` switch the parsed address to verified TLS through redis-rs's `set_addr`; the flag never sets `insecure` (only a `rediss://…#insecure` URL does), and a `redis://…#insecure` URL upgrades to verified TLS. Unit and scripted-server tests pass (`database_explorer` 85), and the ignored live test failed as required against a real plaintext Redis (the lead ran it, 2026-12-03). Left for the qa-tester: the `.mjs` repro against a built dev instance. Not covered: a successful TLS connect through the URL branch (no TLS Redis available). Seen, not fixed: `valkey://` / `valkeys://` URL secrets are treated as passwords.
 - **QA-249 (needs the owner):** one per-source "Enable editing" switch makes `admin`/`config`/`local` (Mongo) and all 16 DBs (Redis) writable. The backend gate itself is correct.
 - **QA-268 (needs-decision, code-read only):** Postgres and MySQL ignore the credential's `ssl:true` flag (sqlx defaults); not tested live.
 - **QA-269 (minor):** opening a Redis key after auth became required shows a raw `Pipeline failures: … "NOAUTH"` (`load()`'s pipe is not classified).
@@ -65,7 +65,7 @@ _Updated 2026-12-03 on top of the 2026-12-02 second-pass handoff (c16a491). New 
 
 ## Next (all optional; nothing is in flight)
 
-1. Fix QA-267 (small, same shape as the QA-244 fix), then QA-269/270; QA-249 and QA-268 need the owner first. The qa-tester re-verifies.
+1. Have the qa-tester verify QA-267 (dev instance + `.claude/qa/scripts/QA-267-redis-url-secret-ignores-ssl-flag.mjs`), then fix QA-269/270; QA-249 and QA-268 need the owner first.
 2. Push `main` once the owner wants it (pre-push runs `cargo check` + `pnpm lint`; see Gotchas for the cargo env vars). The other session's `feat/learning-loop-wired` is its own to merge.
 3. Run a restore against a real sync server and a snapshot from a second device.
 4. Live QA of #191–#193 (still unchecked).
