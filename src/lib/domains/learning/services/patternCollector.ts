@@ -3,10 +3,19 @@
  */
 
 import { learningService } from './learningService';
-import type { PatternType, EventType, EventOutcome } from '$lib/domains/learning/types';
+import type { LearnPatternRequest } from '$lib/domains/learning/types';
 import { logger } from '$lib/domains/shared/services/logger';
 
 const log = logger.createScoped('PatternCollector');
+
+/** The choices a user made when setting a project up, as recorded for later reuse. */
+export interface ProjectSetup {
+  framework: string | null;
+  packageManager: string | null;
+  buildCommand?: string | null;
+  startCommand?: string | null;
+  devPort?: number | null;
+}
 
 export class PatternCollector {
   private enabled = true;
@@ -38,6 +47,26 @@ export class PatternCollector {
    */
   private shouldCollect(): boolean {
     return this.enabled && this.mlEnabled;
+  }
+
+  /**
+   * learnPattern, tolerating the ML intensity gate. Richer pattern types are refused
+   * outright below "medium" intensity, which is the user's setting working as intended
+   * and not a failure — so it must not be logged as one, nor abort the writes after it.
+   */
+  private async tryLearn(request: LearnPatternRequest): Promise<void> {
+    try {
+      await learningService.learnPattern(request);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes('not analyzed at current intensity')) {
+        log.debug('Pattern skipped at current ML intensity', {
+          pattern_type: request.pattern_type,
+        });
+        return;
+      }
+      log.error('Failed to learn pattern', { pattern_type: request.pattern_type, error });
+    }
   }
 
   /**
@@ -74,18 +103,16 @@ export class PatternCollector {
   /**
    * Collect project setup pattern
    */
-  async collectProjectSetupPattern(
-    framework: string | null,
-    packageManager: string | null,
-    context?: string
-  ): Promise<void> {
+  async collectProjectSetupPattern(setup: ProjectSetup, context?: string): Promise<void> {
     if (!this.shouldCollect()) {
       await this.updateMLEnabledState();
       if (!this.shouldCollect()) return;
     }
 
+    const { framework, packageManager, buildCommand, startCommand, devPort } = setup;
+
     try {
-      await learningService.learnPattern({
+      await this.tryLearn({
         pattern_type: 'framework',
         pattern_data: {
           framework,
@@ -94,21 +121,35 @@ export class PatternCollector {
         context,
       });
 
+      // The config pattern is what the next project's form reads back to prefill its
+      // commands and port, so only record it when there is something to prefill.
+      if (buildCommand || startCommand || devPort) {
+        await this.tryLearn({
+          pattern_type: 'config',
+          pattern_data: {
+            package_manager: packageManager,
+            build_command: buildCommand ?? null,
+            start_command: startCommand ?? null,
+            dev_port: devPort ?? null,
+          },
+          context,
+        });
+      }
+
       await learningService.recordEvent({
         event_type: 'project_created',
         event_data: {
           framework,
           package_manager: packageManager,
+          build_command: buildCommand ?? null,
+          start_command: startCommand ?? null,
+          dev_port: devPort ?? null,
         },
         outcome: 'success',
         context,
       });
 
-      log.debug('Project setup pattern collected', {
-        framework,
-        packageManager,
-        context,
-      });
+      log.debug('Project setup pattern collected', { ...setup, context });
     } catch (error) {
       log.error('Failed to collect project setup pattern', error);
     }

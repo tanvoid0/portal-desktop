@@ -14,7 +14,6 @@ import type {
   LearnPatternRequest,
   LearnPreferenceRequest,
 } from '$lib/domains/learning/types';
-import { learningStore } from '$lib/domains/learning/stores/learningStore';
 import { logger } from '$lib/domains/shared/services/logger';
 import { cache } from '$lib/domains/shared/services/cache';
 import { memoryService } from './memoryService';
@@ -152,10 +151,21 @@ class LearningService {
       });
 
       log.info('Pattern learned', { pattern_id: patternId });
+      this.invalidateSuggestions();
       return patternId;
     } catch (error) {
       log.error('Failed to learn pattern', error);
       throw error;
+    }
+  }
+
+  /**
+   * Drop cached suggestions after a write. Without this a new pattern or a recorded
+   * outcome stays invisible for the cache TTL, so the loop looks like it does nothing.
+   */
+  private invalidateSuggestions(): void {
+    for (const key of cache.getKeys()) {
+      if (key.startsWith('suggestions:')) cache.delete(key);
     }
   }
 
@@ -172,6 +182,7 @@ class LearningService {
       });
 
       log.info('Pattern outcome recorded', { pattern_id: patternId });
+      this.invalidateSuggestions();
     } catch (error) {
       log.error('Failed to record pattern outcome', error);
       throw error;
@@ -305,7 +316,6 @@ class LearningService {
     try {
       log.info('Setting ML intensity', { intensity });
       await invoke('set_ml_intensity', { intensity });
-      learningStore.setMLIntensity(intensity);
       log.info('ML intensity updated successfully');
     } catch (error) {
       log.error('Failed to set ML intensity', error);

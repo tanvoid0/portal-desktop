@@ -1,4 +1,4 @@
-import { rankRecommendedNames, mergeRecommendedGroup } from './recommendations';
+import { rankRecommended, mergeRecommendedGroup, type Recommendation } from './recommendations';
 import { toast } from '$lib/utils/toast';
 import { confirmAction } from '$lib/utils/confirm';
 import { logger } from '$lib/domains/shared';
@@ -9,7 +9,9 @@ import type { BaseItem, BaseSuggestedItem, BaseItemGroup, SettingsComponentConfi
 export class ItemSettingsState<T extends BaseItem, TSuggested extends BaseSuggestedItem> {
   items = $state<T[]>([]);
   suggestedGroups = $state<BaseItemGroup<TSuggested>[]>([]);
-  recommendedNames = $state<string[]>([]);
+  /** Learned recommendations, each keeping the patterns it came from. */
+  recommended = $state<Recommendation[]>([]);
+  recommendedNames = $derived(this.recommended.map((r) => r.name));
   isLoading = $state(false);
   searchQuery = $state('');
   showAddDialog = $state(false);
@@ -110,12 +112,24 @@ export class ItemSettingsState<T extends BaseItem, TSuggested extends BaseSugges
       const suggestions = await suggestionEngine.getContextualSuggestions(
         config.recommendationPatternType
       );
-      this.recommendedNames = rankRecommendedNames(suggestions, config.recommendationDataKey);
+      this.recommended = rankRecommended(suggestions, config.recommendationDataKey);
       this.log.info(`Recommended ${config.itemNamePlural.toLowerCase()} loaded`, {
-        count: this.recommendedNames.length,
+        count: this.recommended.length,
       });
     } catch (error) {
       this.log.error(`Failed to load recommended ${config.itemNamePlural.toLowerCase()}`, error);
+    }
+  }
+
+  /**
+   * Adding something we recommended is the clearest signal the recommendation was
+   * right; credit the patterns behind it so repeat picks rise up the ranking.
+   */
+  private async creditRecommendation(name: string) {
+    const hit = this.recommended.find((r) => r.name.toLowerCase() === name.toLowerCase());
+    if (!hit) return;
+    for (const patternId of hit.patternIds) {
+      await suggestionEngine.recordSuggestionAccepted(patternId);
     }
   }
 
@@ -175,6 +189,8 @@ export class ItemSettingsState<T extends BaseItem, TSuggested extends BaseSugges
         );
         toast.success(`${config.itemName} added successfully`);
 
+        await this.creditRecommendation(created.name);
+
         if (config.onItemAdded) {
           await config.onItemAdded(created);
         }
@@ -229,6 +245,10 @@ export class ItemSettingsState<T extends BaseItem, TSuggested extends BaseSugges
         toast.success(
           `Successfully added ${result.success.length} ${config.itemName.toLowerCase()}${result.success.length > 1 ? 's' : ''}`
         );
+
+        for (const added of result.success) {
+          await this.creditRecommendation(added.name);
+        }
 
         if (config.onItemsBatchAdded) {
           await config.onItemsBatchAdded(result.success);

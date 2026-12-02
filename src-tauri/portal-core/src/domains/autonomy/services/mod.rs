@@ -4,6 +4,6 @@ pub mod autonomy_service;
 
 pub use approval_manager::ApprovalManager;
 pub use autonomy_service::AutonomyService;
-// FUTURE: ActionClassifier and ActionSafetyLevel will be used when implementing autonomous actions
-// pub use action_classifier::ActionClassifier;
-// pub use action_classifier::ActionSafetyLevel;
+// `action_classifier` is live: `approval_manager` and `autonomy_service` both reach
+// `ActionClassifier` / `ActionSafetyLevel` through its full path. It is simply not
+// re-exported here — do not read that as unused.

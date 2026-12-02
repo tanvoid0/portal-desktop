@@ -160,6 +160,87 @@
       </CardContent>
     </Card>
 
+    <!-- Commands & Ports -->
+    <Card>
+      <CardHeader>
+        <CardTitle>Commands & Ports</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div class="grid gap-6 sm:grid-cols-2">
+          <div class="space-y-2">
+            <Label for="build-command">Build Command</Label>
+            <Input
+              id="build-command"
+              bind:value={f.detectedCommands.build_command}
+              placeholder="npm run build"
+              disabled={isLoading || f.isAnalyzing}
+            />
+            {#if f.isLearned('build_command')}
+              <p class="text-xs text-muted-foreground">From a past project with this stack</p>
+            {/if}
+          </div>
+
+          <div class="space-y-2">
+            <Label for="start-command">Start Command</Label>
+            <Input
+              id="start-command"
+              bind:value={f.detectedCommands.start_command}
+              placeholder="npm run dev"
+              disabled={isLoading || f.isAnalyzing}
+            />
+            {#if f.isLearned('start_command')}
+              <p class="text-xs text-muted-foreground">From a past project with this stack</p>
+            {/if}
+          </div>
+
+          <div class="space-y-2">
+            <Label for="test-command">Test Command</Label>
+            <Input
+              id="test-command"
+              bind:value={f.detectedCommands.test_command}
+              placeholder="npm test"
+              disabled={isLoading || f.isAnalyzing}
+            />
+          </div>
+
+          <div class="space-y-2">
+            <Label for="output-directory">Output Directory</Label>
+            <Input
+              id="output-directory"
+              bind:value={f.detectedCommands.output_directory}
+              placeholder="dist"
+              disabled={isLoading || f.isAnalyzing}
+            />
+          </div>
+
+          <div class="space-y-2">
+            <Label for="dev-port">Dev Port</Label>
+            <Input
+              id="dev-port"
+              type="number"
+              bind:value={f.detectedCommands.dev_port}
+              placeholder="5173"
+              disabled={isLoading || f.isAnalyzing}
+            />
+            {#if f.isLearned('dev_port')}
+              <p class="text-xs text-muted-foreground">From a past project with this stack</p>
+            {/if}
+          </div>
+
+          <div class="space-y-2">
+            <Label for="prod-port">Prod Port</Label>
+            <Input
+              id="prod-port"
+              type="number"
+              bind:value={f.detectedCommands.prod_port}
+              placeholder="3000"
+              disabled={isLoading || f.isAnalyzing}
+            />
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+
     <!-- Form Actions -->
     <div class="flex justify-end space-x-4">
       <Button

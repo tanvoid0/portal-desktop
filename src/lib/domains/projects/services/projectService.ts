@@ -24,7 +24,6 @@ import {
   invalidateProjectsList,
   invalidateProjectDetail,
 } from '$lib/domains/shared/query';
-import { patternCollector, suggestionEngine } from '$lib/domains/learning';
 import {
   normalizeProject,
   toProjectInvokePayload,
@@ -350,73 +349,6 @@ class ProjectService {
 
   // Note: exportProject() and importProject() removed - no backend support
   // These features can be implemented when backend commands are added
-
-  /**
-   * Get intelligent suggestions for new project setup
-   * Based on learned patterns from previous projects
-   */
-  async getProjectSetupSuggestions(
-    framework?: string,
-    packageManager?: string
-  ): Promise<{
-    framework?: string;
-    packageManager?: string;
-    buildCommand?: string;
-    startCommand?: string;
-    devPort?: number;
-  }> {
-    try {
-      const context = extractContext(framework, packageManager);
-
-      // Get framework suggestions
-      const frameworkSuggestions = await suggestionEngine.getContextualSuggestions(
-        'framework',
-        context
-      );
-
-      // Get config suggestions
-      const configSuggestions = await suggestionEngine.getContextualSuggestions('config', context);
-
-      const suggestions: {
-        framework?: string;
-        packageManager?: string;
-        buildCommand?: string;
-        startCommand?: string;
-        devPort?: number;
-      } = {};
-
-      // Extract most common framework if suggested
-      if (frameworkSuggestions.length > 0) {
-        const topSuggestion = frameworkSuggestions[0];
-        if (topSuggestion.pattern_data.framework) {
-          suggestions.framework = topSuggestion.pattern_data.framework as string;
-        }
-      }
-
-      // Extract config suggestions
-      if (configSuggestions.length > 0) {
-        const topConfig = configSuggestions[0].pattern_data as Record<string, unknown>;
-        if (topConfig.package_manager) {
-          suggestions.packageManager = topConfig.package_manager as string;
-        }
-        if (topConfig.build_command) {
-          suggestions.buildCommand = topConfig.build_command as string;
-        }
-        if (topConfig.start_command) {
-          suggestions.startCommand = topConfig.start_command as string;
-        }
-        if (topConfig.dev_port) {
-          suggestions.devPort = topConfig.dev_port as number;
-        }
-      }
-
-      log.info('Project setup suggestions retrieved', { suggestions, context });
-      return suggestions;
-    } catch (error) {
-      log.error('Failed to get project setup suggestions', { error });
-      return {};
-    }
-  }
 }
 
 // Export singleton instance
