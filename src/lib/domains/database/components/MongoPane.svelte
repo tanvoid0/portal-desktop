@@ -29,6 +29,14 @@
   const PAGE_SIZE = 50;
   const client = useQueryClient();
 
+  /**
+   * The document editor keeps a bounded height and scrolls inside itself. The vendored
+   * Textarea sizes to its content (`field-sizing-content`), which makes a large document
+   * thousands of px tall and pushes Save / Delete off screen; `field-sizing-fixed` wins in `cn()`.
+   */
+  const EDITOR_CLASS =
+    'field-sizing-fixed h-[clamp(12rem,calc(100vh-24rem),40rem)] overflow-auto font-mono text-xs';
+
   let filterText = $state('');
   let filter = $state(''); // the applied filter (set on Enter)
   let page = $state(0);
@@ -187,9 +195,8 @@
         {:else}
           <Textarea
             bind:value={draft}
-            rows={18}
             readonly={!editable}
-            class="font-mono text-xs"
+            class={EDITOR_CLASS}
             spellcheck={false}
           />
           {#if editable}

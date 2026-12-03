@@ -41,10 +41,12 @@ export async function open(route = '/', { width = 1280, height = 800 } = {}) {
   const cdpPort = process.env.CDP_PORT ?? '9222';
   let browser, page, mode;
   try {
-    browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`, { timeout: 2000 });
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`, { timeout: Number(process.env.CDP_TIMEOUT ?? 2000) });
     page = browser.contexts()[0].pages()[0];
     mode = 'tauri';
-  } catch {
+  } catch (e) {
+    // An explicit CDP_PORT means "drive that instance": never silently fall back to browser mode (tested the wrong thing once).
+    if (process.env.CDP_PORT) throw new Error(`CDP :${cdpPort} did not answer within ${process.env.CDP_TIMEOUT ?? 2000} ms (${String(e.message).split('\n')[0]}); set CDP_TIMEOUT=20000 if the page is busy`);
     browser = await chromium.launch({ channel: 'msedge' }); // system Edge = WebView2's engine, no download
     page = await browser.newPage({ viewport: { width, height } });
     mode = 'browser (no backend: invoke returns empty values)';
