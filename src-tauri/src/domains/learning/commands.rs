@@ -27,7 +27,7 @@ pub async fn learn_pattern(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<i32, String> {
     let db = db_manager.get_connection();
-    let service = LearningService::with_default();
+    let service = LearningService::with_saved_intensity(&db).await;
     service
         .learn_pattern(&db, pattern_type, pattern_data, context)
         .await
@@ -40,6 +40,7 @@ pub async fn record_pattern_outcome(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<(), String> {
     let db = db_manager.get_connection();
+    // Outcome votes are not gated by intensity: no saved-intensity read needed.
     let service = LearningService::with_default();
     service
         .record_pattern_outcome(&db, pattern_id, success)
@@ -53,6 +54,9 @@ pub async fn get_suggestions(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<Vec<Value>, String> {
     let db = db_manager.get_connection();
+    // Reads are deliberately not intensity-scoped: the saved intensity would only
+    // shrink the candidate cap (10/25 vs 50) and silently drop existing suggestions.
+    // Intensity limits new learning only (learn_pattern).
     let service = LearningService::with_default();
     service
         .get_suggestions(&db, &pattern_type, context.as_deref())

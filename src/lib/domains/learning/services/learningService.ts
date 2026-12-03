@@ -20,6 +20,14 @@ import { memoryService } from './memoryService';
 
 const log = logger.createScoped('LearningService');
 
+/** The refusal `learn_pattern` returns when the ML intensity does not cover a pattern type. */
+const INTENSITY_SKIP_MESSAGE = 'not analyzed at current intensity';
+
+export function isIntensitySkip(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes(INTENSITY_SKIP_MESSAGE);
+}
+
 class LearningService {
   private initialized = false;
   private cleanupInterval: ReturnType<typeof setInterval> | null = null;
@@ -154,7 +162,15 @@ class LearningService {
       this.invalidateSuggestions();
       return patternId;
     } catch (error) {
-      log.error('Failed to learn pattern', error);
+      // The ML intensity gate refusing a pattern type is the setting working, not a
+      // failure. The text is matched on purpose: it is stable on the Rust side.
+      if (isIntensitySkip(error)) {
+        log.debug('Pattern skipped at current ML intensity', {
+          pattern_type: request.pattern_type,
+        });
+      } else {
+        log.error('Failed to learn pattern', error);
+      }
       throw error;
     }
   }

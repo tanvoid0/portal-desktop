@@ -25,6 +25,32 @@ impl LearningService {
         }
     }
 
+    /// Intensity encoded in the saved `ml_intensity` preference (`{"intensity": "light"}`).
+    /// Missing or malformed values fall back to the default.
+    pub fn intensity_from_preference(value: Option<&Value>) -> MLIntensity {
+        value
+            .and_then(|v| v.get("intensity"))
+            .and_then(|v| v.as_str())
+            .map(MLIntensity::from_str)
+            .unwrap_or_else(MLIntensity::default)
+    }
+
+    /// Build a service using the intensity the user saved in settings.
+    /// A read failure falls back to the default rather than blocking learning.
+    pub async fn with_saved_intensity(db: &DatabaseConnection) -> Self {
+        let saved = match UserPreferenceRepository::get_by_type_and_context(
+            db,
+            "ml_intensity",
+            Some("global"),
+        )
+        .await
+        {
+            Ok(Some(pref)) => serde_json::from_str::<Value>(&pref.preference_value).ok(),
+            _ => None,
+        };
+        Self::new(Self::intensity_from_preference(saved.as_ref()))
+    }
+
     fn should_analyze_pattern(&self, pattern_type: &str) -> bool {
         self.intensity_manager.should_analyze_pattern(pattern_type)
     }
@@ -67,6 +93,8 @@ impl LearningService {
         context: Option<String>,
     ) -> Result<i32, String> {
         if !self.should_analyze_pattern(&pattern_type) {
+            // The UI matches on this exact text to tell a deliberate skip from a
+            // real failure (like "Vault is locked"). Do not reword it.
             return Err("Pattern type not analyzed at current intensity level".to_string());
         }
 
@@ -249,5 +277,31 @@ impl LearningService {
         } else {
             Ok(None)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn analyzes(pref: Option<Value>, kind: &str) -> bool {
+        let svc = LearningService::new(LearningService::intensity_from_preference(pref.as_ref()));
+        svc.should_analyze_pattern(kind)
+    }
+
+    #[test]
+    fn saved_intensity_gates_patterns() {
+        assert!(!analyzes(Some(json!({"intensity": "light"})), "config"));
+        assert!(analyzes(Some(json!({"intensity": "light"})), "workflow"));
+        assert!(!analyzes(Some(json!({"intensity": "fast"})), "workflow"));
+        assert!(analyzes(Some(json!({"intensity": "deep"})), "code"));
+    }
+
+    #[test]
+    fn missing_or_bad_preference_is_medium() {
+        assert!(analyzes(None, "config"));
+        assert!(analyzes(Some(json!({"intensity": 5})), "config"));
+        assert!(!analyzes(None, "code"));
     }
 }

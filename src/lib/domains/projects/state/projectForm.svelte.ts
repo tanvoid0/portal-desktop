@@ -28,10 +28,31 @@ function formatList(items: string[]): string {
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
+/**
+ * The value a suggestion carries for `key`. New patterns are one field each
+ * (`{ field, value }`); older ones are a whole-setup blob (`{ build_command, ... }`).
+ * Both are read so history recorded before the per-field shape still prefills.
+ */
+function fieldValue(s: Suggestion, key: string): unknown {
+  if (s.pattern_data.field === key) return s.pattern_data.value;
+  if (typeof s.pattern_data.field === 'string') return undefined; // another field's pattern
+  return s.pattern_data[key];
+}
+
+/**
+ * Per-field patterns before whole-setup blobs. A new per-field pattern starts at
+ * frequency 1 and a legacy blob can sit far higher, so by score alone the blobs would
+ * win every prefill and the migration to per-field patterns could never complete.
+ */
+function perFieldFirst(suggestions: Suggestion[]): Suggestion[] {
+  const isPerField = (s: Suggestion) => typeof s.pattern_data.field === 'string';
+  return [...suggestions.filter(isPerField), ...suggestions.filter((s) => !isPerField(s))];
+}
+
 /** First suggestion carrying a usable string for `key`, in rank order. */
 function pickString(suggestions: Suggestion[], key: string): LearnedFill<string> | null {
-  for (const s of suggestions) {
-    const value = s.pattern_data[key];
+  for (const s of perFieldFirst(suggestions)) {
+    const value = fieldValue(s, key);
     if (typeof value === 'string' && value.trim()) {
       return { patternId: s.pattern_id, value };
     }
@@ -41,8 +62,8 @@ function pickString(suggestions: Suggestion[], key: string): LearnedFill<string>
 
 /** First suggestion carrying a usable number for `key`, in rank order. */
 function pickNumber(suggestions: Suggestion[], key: string): LearnedFill<number> | null {
-  for (const s of suggestions) {
-    const value = s.pattern_data[key];
+  for (const s of perFieldFirst(suggestions)) {
+    const value = fieldValue(s, key);
     if (typeof value === 'number' && Number.isFinite(value)) {
       return { patternId: s.pattern_id, value };
     }
@@ -103,6 +124,18 @@ export class ProjectFormState {
   languages = $state<Language[]>([]);
   isLoadingEntities = $state(false);
 
+  /** Chips (value strings) and name that came from directory detection, not from the user. */
+  private detectedChips = {
+    frameworks: [] as string[],
+    packageManagers: [] as string[],
+    languages: [] as string[],
+  };
+  private detectedName: string | null = null;
+
+  /** Resolves once the framework / package manager / language lists have loaded (or failed). */
+  private entitiesReady: Promise<void>;
+  private resolveEntitiesReady: () => void = () => {};
+
   error = $state('');
   success = $state('');
   isAnalyzing = $state(false);
@@ -127,6 +160,9 @@ export class ProjectFormState {
   learnedFields = $state<string[]>([]);
 
   constructor(private getProps: () => FormProps) {
+    this.entitiesReady = new Promise<void>((resolve) => {
+      this.resolveEntitiesReady = resolve;
+    });
     const initialData = getProps().initialData;
     this.name = initialData.name || '';
     this.description = initialData.description || '';
@@ -165,6 +201,7 @@ export class ProjectFormState {
       log.warn('Failed to load entities', { error });
     } finally {
       this.isLoadingEntities = false;
+      this.resolveEntitiesReady();
     }
   }
 
@@ -207,6 +244,9 @@ export class ProjectFormState {
 
       log.info('Analyzing project directory', { path: projectPath, forceSync });
 
+      // Matching names to ids needs the lists; an early path pick must wait for them.
+      await this.entitiesReady;
+
       const analysis: ProjectAnalysis = await invokeClient.post<ProjectAnalysis>(
         'analyze_project_directory',
         {
@@ -216,27 +256,31 @@ export class ProjectFormState {
 
       log.info('Project analysis completed', analysis);
 
-      // Auto-populate form fields
-      if (forceSync || !this.name.trim()) {
+      // The name follows the directory unless the user typed their own.
+      if (forceSync || !this.name.trim() || this.name === this.detectedName) {
         this.name = analysis.name;
+        this.detectedName = analysis.name;
       }
 
-      // Always update these fields when syncing; otherwise only fill the empty ones
-      if (forceSync || this.frameworkValueStrings.length === 0) {
-        if (forceSync || analysis.frameworks.length > 0)
-          this.frameworkValueStrings = matchIds(analysis.frameworks, this.frameworks);
-      }
-      if (forceSync || this.packageManagerValueStrings.length === 0) {
-        if (forceSync || analysis.package_managers.length > 0)
-          this.packageManagerValueStrings = matchIds(
-            analysis.package_managers,
-            this.packageManagers
-          );
-      }
-      if (forceSync || this.languageValueStrings.length === 0) {
-        if (forceSync || analysis.languages.length > 0)
-          this.languageValueStrings = matchIds(analysis.languages, this.languages);
-      }
+      // Detected chips follow the directory; chips the user picked are left alone.
+      this.frameworkValueStrings = this.mergeDetected(
+        'frameworks',
+        this.frameworkValueStrings,
+        matchIds(analysis.frameworks, this.frameworks),
+        forceSync
+      );
+      this.packageManagerValueStrings = this.mergeDetected(
+        'packageManagers',
+        this.packageManagerValueStrings,
+        matchIds(analysis.package_managers, this.packageManagers),
+        forceSync
+      );
+      this.languageValueStrings = this.mergeDetected(
+        'languages',
+        this.languageValueStrings,
+        matchIds(analysis.languages, this.languages),
+        forceSync
+      );
 
       const fromDisk = {
         build_command: analysis.build_command ?? undefined,
@@ -250,8 +294,11 @@ export class ProjectFormState {
       // A value borrowed from a past project is not the user's input, so drop it before
       // merging: this path's own detection, and a fresh lookup, should get to replace it.
       const kept: Partial<typeof fromDisk> = { ...this.detectedCommands };
+      // Only fields still showing the borrowed value: one the user typed over is theirs.
       for (const field of this.learnedFields) {
-        delete kept[field as keyof typeof kept];
+        if (this.isLearned(field as 'build_command' | 'start_command' | 'dev_port')) {
+          delete kept[field as keyof typeof kept];
+        }
       }
 
       // An explicit sync takes whatever disk says; otherwise detection only fills what is
@@ -290,6 +337,25 @@ export class ProjectFormState {
     }
   }
 
+  /** Replace the previously detected chips with `fresh`, keeping the user's own picks. */
+  private mergeDetected(
+    kind: keyof ProjectFormState['detectedChips'],
+    current: string[],
+    fresh: string[],
+    replaceAll: boolean
+  ): string[] {
+    // The edit form already carries the project's saved stack; repointing the path must
+    // not append another directory's detections to it.
+    if (this.getProps().projectId && current.length > 0) return current;
+    // Provenance is a value-set diff: a detected chip the user removed returns on the
+    // next detection, and a pick the old directory also detected counts as detected.
+    const previous = this.detectedChips[kind];
+    this.detectedChips[kind] = fresh;
+    if (replaceAll) return fresh;
+    const own = current.filter((v) => !previous.includes(v));
+    return [...new Set([...own, ...fresh])];
+  }
+
   handleSync = async () => {
     if (this.path.trim()) {
       await this.analyzeProject(this.path, true);
@@ -321,6 +387,9 @@ export class ProjectFormState {
 
     const { framework, packageManager } = this.selectedNames();
     const context = extractContext(framework, packageManager);
+    // No stack selected: setups are recorded under a shared `global` context, but that
+    // pools unrelated projects, so it is never a prefill source.
+    if (context === 'global') return [];
 
     let suggestions: Suggestion[];
     try {
@@ -391,12 +460,18 @@ export class ProjectFormState {
       dev_port: c.dev_port,
     };
 
+    // One vote per pattern: a legacy whole-setup blob can have supplied several fields,
+    // and it counts as kept only if every field taken from it survived.
+    const kept = new Map<number, boolean>();
     for (const [field, fill] of this.learnedFills) {
-      if (submitted[field] === fill.value) {
-        await suggestionEngine.recordSuggestionAccepted(fill.patternId);
-      } else {
-        await suggestionEngine.recordSuggestionRejected(fill.patternId);
-      }
+      kept.set(
+        fill.patternId,
+        (kept.get(fill.patternId) ?? true) && submitted[field] === fill.value
+      );
+    }
+    for (const [patternId, wasKept] of kept) {
+      if (wasKept) await suggestionEngine.recordSuggestionAccepted(patternId);
+      else await suggestionEngine.recordSuggestionRejected(patternId);
     }
     this.learnedFills.clear();
     this.learnedFields = [];

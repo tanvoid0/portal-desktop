@@ -90,7 +90,8 @@
             <div class="flex items-center gap-4 text-xs text-muted-foreground">
               <div class="flex items-center gap-1">
                 <TrendingUp class="h-3 w-3" />
-                Used {pattern.frequency} times
+                Used {pattern.frequency}
+                {pattern.frequency === 1 ? 'time' : 'times'}
               </div>
               <div class="flex items-center gap-1">
                 {#if pattern.success_rate >= 0.7}

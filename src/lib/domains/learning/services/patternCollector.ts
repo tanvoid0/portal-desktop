@@ -2,7 +2,9 @@
  * Pattern collector service for automatically recording learning events
  */
 
-import { learningService } from './learningService';
+import { learningService, isIntensitySkip } from './learningService';
+import { toast } from '$lib/utils/toast';
+import { goto } from '$app/navigation';
 import type { LearnPatternRequest } from '$lib/domains/learning/types';
 import { logger } from '$lib/domains/shared/services/logger';
 
@@ -51,21 +53,18 @@ export class PatternCollector {
 
   /**
    * learnPattern, tolerating the ML intensity gate. Richer pattern types are refused
-   * outright below "medium" intensity, which is the user's setting working as intended
-   * and not a failure — so it must not be logged as one, nor abort the writes after it.
+   * below "medium" intensity, which is the user's setting working as intended and not
+   * a failure (learningService already logs it at debug). Returns true when skipped so
+   * the caller can tell the user once; the write sequence carries on.
    */
-  private async tryLearn(request: LearnPatternRequest): Promise<void> {
+  private async tryLearn(request: LearnPatternRequest): Promise<boolean> {
     try {
       await learningService.learnPattern(request);
+      return false;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (message.includes('not analyzed at current intensity')) {
-        log.debug('Pattern skipped at current ML intensity', {
-          pattern_type: request.pattern_type,
-        });
-        return;
-      }
+      if (isIntensitySkip(error)) return true;
       log.error('Failed to learn pattern', { pattern_type: request.pattern_type, error });
+      return false;
     }
   }
 
@@ -111,8 +110,14 @@ export class PatternCollector {
 
     const { framework, packageManager, buildCommand, startCommand, devPort } = setup;
 
+    // One notice per submit, however many writes the intensity gate refused.
+    let skipped = false;
+    const learn = async (request: LearnPatternRequest) => {
+      if (await this.tryLearn(request)) skipped = true;
+    };
+
     try {
-      await this.tryLearn({
+      await learn({
         pattern_type: 'framework',
         pattern_data: {
           framework,
@@ -121,17 +126,31 @@ export class PatternCollector {
         context,
       });
 
-      // The config pattern is what the next project's form reads back to prefill its
-      // commands and port, so only record it when there is something to prefill.
-      if (buildCommand || startCommand || devPort) {
-        await this.tryLearn({
+      // One config pattern per field, so a vote only ever lands on the field it is about
+      // and each field competes only with alternatives for that same field. These are
+      // what the next project's form reads back to prefill its commands and port.
+      const fields: [string, string | number | null | undefined][] = [
+        ['build_command', buildCommand],
+        ['start_command', startCommand],
+        ['dev_port', devPort],
+      ];
+      // Also carries the `package_manager` key the settings page's "Recommended" list ranks on.
+      if (packageManager) {
+        await learn({
           pattern_type: 'config',
           pattern_data: {
+            field: 'package_manager',
+            value: packageManager,
             package_manager: packageManager,
-            build_command: buildCommand ?? null,
-            start_command: startCommand ?? null,
-            dev_port: devPort ?? null,
           },
+          context,
+        });
+      }
+      for (const [field, value] of fields) {
+        if (value === null || value === undefined || value === '') continue;
+        await learn({
+          pattern_type: 'config',
+          pattern_data: { field, value },
           context,
         });
       }
@@ -148,6 +167,14 @@ export class PatternCollector {
         outcome: 'success',
         context,
       });
+
+      if (skipped) {
+        toast.show('Learning is off for project setups at the current ML intensity', {
+          description:
+            'This project was saved, but its setup was not remembered. Raise the intensity to Medium or higher in Learning settings.',
+          action: { label: 'Open settings', onClick: () => void goto('/settings/learning') },
+        });
+      }
 
       log.debug('Project setup pattern collected', { ...setup, context });
     } catch (error) {
