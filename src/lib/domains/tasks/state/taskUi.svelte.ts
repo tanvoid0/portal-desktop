@@ -3,15 +3,16 @@
  * Server lists sync via setTasks() from TanStack Query in TaskManager.
  */
 
-import type {
-  Task,
-  TaskFilters,
-  TaskStats,
-  TaskTemplate,
-  SavedView,
-  TimeTrackingSession,
-  ProductivityMetrics,
-  CreateTaskRequest,
+import {
+  taskStatusLabel,
+  type Task,
+  type TaskFilters,
+  type TaskStats,
+  type TaskTemplate,
+  type SavedView,
+  type TimeTrackingSession,
+  type ProductivityMetrics,
+  type CreateTaskRequest,
 } from '../types';
 
 const DONE_VISIBLE_DAYS = 7;
@@ -151,22 +152,23 @@ export interface KanbanColumnDef {
   newestFirst?: boolean;
 }
 
+/** Column titles come from `taskStatusLabel`, so a status reads the same on the board as in the forms (QA-226). */
 export const DEFAULT_COLUMNS: KanbanColumnDef[] = [
   {
     id: 'pending',
-    title: 'Backlog',
+    title: taskStatusLabel('pending'),
     color: 'bg-gray-100 dark:bg-gray-800',
     match: (t) => t.status === 'pending',
   },
   {
     id: 'in-progress',
-    title: 'In Progress',
+    title: taskStatusLabel('in-progress'),
     color: 'bg-blue-100 dark:bg-blue-900/20',
     match: (t) => t.status === 'in-progress',
   },
   {
     id: 'completed',
-    title: 'Done',
+    title: taskStatusLabel('completed'),
     color: 'bg-green-100 dark:bg-green-900/20',
     match: (t) => t.status === 'completed',
     newestFirst: true,

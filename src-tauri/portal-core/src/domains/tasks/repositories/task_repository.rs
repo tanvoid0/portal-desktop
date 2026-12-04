@@ -41,6 +41,11 @@ pub struct UpdateTaskRequest {
     pub parent_id: Option<i32>,
     pub resource_id: Option<String>,
     pub resource_type: Option<String>,
+    /// Detaches the task from whatever `resource_*` points at. `None` on
+    /// `resource_*` means "leave unchanged", so they can only set a link;
+    /// this is how a project or document link is removed.
+    #[serde(default)]
+    pub clear_resource: bool,
     pub due_date: Option<chrono::DateTime<chrono::Utc>>,
     // New advanced fields
     pub estimated_time: Option<i32>,
@@ -139,6 +144,11 @@ impl TaskRepository {
         }
         if let Some(parent_id) = request.parent_id {
             active_model.parent_id = Set(Some(parent_id));
+        }
+        // Clear first, so a request that also names a new link replaces the old one.
+        if request.clear_resource {
+            active_model.resource_id = Set(None);
+            active_model.resource_type = Set(None);
         }
         if let Some(resource_id) = request.resource_id {
             active_model.resource_id = Set(Some(resource_id));
@@ -429,5 +439,45 @@ mod tests {
             reopened.completed_at.is_none(),
             "leaving completed must clear completed_at"
         );
+    }
+
+    /// `None` on resource_* means "leave unchanged", so a project link could be
+    /// set but never removed; `clear_resource` is how the edit forms remove it (QA-224).
+    #[tokio::test]
+    async fn clear_resource_detaches_the_link_and_nothing_else_does() {
+        let (repo, _dir) = repo().await;
+        let mut request = new_task("pending");
+        request.resource_type = Some("project".into());
+        request.resource_id = Some("7".into());
+        let task = repo.create(request).await.expect("create");
+        assert_eq!(task.resource_id.as_deref(), Some("7"));
+
+        let renamed = repo
+            .update(
+                task.id,
+                UpdateTaskRequest {
+                    title: Some("renamed".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("rename");
+        assert_eq!(
+            renamed.resource_type.as_deref(),
+            Some("project"),
+            "an edit that does not mention the link must keep it"
+        );
+
+        let cleared = repo
+            .update(
+                task.id,
+                UpdateTaskRequest {
+                    clear_resource: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("clear");
+        assert!(cleared.resource_id.is_none() && cleared.resource_type.is_none());
     }
 }

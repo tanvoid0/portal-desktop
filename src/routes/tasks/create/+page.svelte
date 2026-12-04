@@ -9,6 +9,8 @@
 
   // Get parentId from URL params
   const parentId = page.url.searchParams.get('parentId') || undefined;
+  // The board passes the project it is showing, so New task starts inside it.
+  const defaultProjectId = page.url.searchParams.get('project') || undefined;
 
   function handleSave(task: Task) {
     // Navigate to task details or back to task list
@@ -29,5 +31,5 @@
       </Button>
     {/snippet}
   </PageHeader>
-  <TaskForm {parentId} onSave={handleSave} onCancel={handleCancel} />
+  <TaskForm {parentId} {defaultProjectId} onSave={handleSave} onCancel={handleCancel} />
 </div>

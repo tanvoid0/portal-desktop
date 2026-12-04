@@ -108,6 +108,8 @@ pub struct UpdateTaskCommand {
     pub parent_id: Option<i32>,
     pub resource_id: Option<String>,
     pub resource_type: Option<String>,
+    /// `true` removes the task's project/document link (see `UpdateTaskRequest`).
+    pub clear_resource: Option<bool>,
     pub due_date: Option<chrono::DateTime<chrono::Utc>>,
     // New advanced fields
     pub estimated_time: Option<i32>,
@@ -293,6 +295,7 @@ pub async fn update_task(
             .resource_type
             .map(|r| r.trim().to_string())
             .filter(|r| !r.is_empty()),
+        clear_resource: command.clear_resource.unwrap_or(false),
         due_date: command.due_date,
         // New advanced fields
         estimated_time: command.estimated_time,

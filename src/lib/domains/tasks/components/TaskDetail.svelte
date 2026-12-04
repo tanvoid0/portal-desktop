@@ -9,6 +9,7 @@
   import { createProjectsQuery } from '$lib/domains/projects/queries/projectQueries';
   import { ResourceType } from '$lib/domains/shared/types/resourceType';
   import { openClaudeSession } from '../utils/openClaudeSession';
+  import { linkedDocumentId, linkedProjectId, taskLinkPatch } from '../utils/taskProject';
   import { createQuery } from '@tanstack/svelte-query';
   import { agentSessionsQuery } from '$lib/domains/agents/queries/agentsQueries';
   import { openAgentsSessionById } from '$lib/domains/agents/utils/launch';
@@ -85,6 +86,7 @@
   let editPriority = $state<TaskPriority>('medium');
   let editType = $state('');
   let editDueDate = $state('');
+  let editProjectId = $state('');
 
   let showAddSubtask = $state(false);
 
@@ -110,6 +112,7 @@
     editPriority = t.priority;
     editType = t.type || '';
     editDueDate = t.dueDate ? t.dueDate.toISOString().split('T')[0] : '';
+    editProjectId = linkedProjectId(t);
   }
 
   // Keep the edit form in step with the task being shown.
@@ -129,6 +132,7 @@
         priority: editPriority,
         type: editType.trim() || undefined,
         dueDate: editDueDate ? new Date(editDueDate) : undefined,
+        ...taskLinkPatch(task, { projectId: editProjectId, documentId: linkedDocumentId(task) }),
       };
 
       await taskActions.updateTask(task.id, updateData);
@@ -233,6 +237,8 @@
                   bind:priority={editPriority}
                   bind:type={editType}
                   bind:dueDate={editDueDate}
+                  bind:projectId={editProjectId}
+                  hasDocumentLink={!!linkedDocumentId(task)}
                 />
               {:else}
                 <TaskDetailReadView {task} />
