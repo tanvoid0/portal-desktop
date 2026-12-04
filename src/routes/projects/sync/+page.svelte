@@ -196,18 +196,20 @@
         placeholder="Search projects"
         aria-label="Search projects"
       />
-      <div class="ml-auto flex items-center gap-2">
+      <div class="ml-auto flex max-w-md items-start gap-2">
         <Switch
           id="auto-review"
+          class="mt-0.5"
           bind:checked={() => syncTriage.auto, (on) => syncTriage.setAuto(on)}
         />
-        <Label
-          for="auto-review"
-          class="text-xs"
-          title="Sends file names and diffs (likely secrets removed) to your configured AI provider"
-        >
-          Review changes with AI after a sync
-        </Label>
+        <div class="space-y-0.5">
+          <Label for="auto-review" class="text-xs">Review changes with AI after a sync</Label>
+          <p class="text-xs text-muted-foreground">
+            Off by default. When on, the changed file names and diffs of repos a sync could not
+            finish (files that look secret left out) go to the Agent Platform AI provider set in
+            Settings, AI. Nothing is committed until you press Apply.
+          </p>
+        </div>
       </div>
     </div>
 
