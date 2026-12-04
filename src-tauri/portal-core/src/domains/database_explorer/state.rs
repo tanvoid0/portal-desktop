@@ -55,7 +55,7 @@ pub enum Source {
 }
 
 impl Source {
-    fn descriptor(&self, id: &str, editable: bool) -> DbSource {
+    fn descriptor(&self, id: &str, editable: bool, editable_scopes: Vec<String>) -> DbSource {
         match self {
             Source::Sqlite { path, label } => DbSource {
                 id: id.to_string(),
@@ -63,6 +63,7 @@ impl Source {
                 engine: "sqlite".to_string(),
                 detail: path.display().to_string(),
                 editable,
+                editable_scopes,
             },
             Source::Server(s) => DbSource {
                 id: id.to_string(),
@@ -70,6 +71,7 @@ impl Source {
                 engine: s.engine.clone(),
                 detail: s.detail.clone(),
                 editable,
+                editable_scopes,
             },
         }
     }
@@ -79,6 +81,8 @@ pub struct DbExplorerState {
     manual: Mutex<HashMap<String, Source>>,
     discovered: Mutex<HashMap<String, Source>>,
     editable: Mutex<HashSet<String>>,
+    /// MongoDB / Redis: (source id, scope) pairs editing is switched on for.
+    scopes: Mutex<HashSet<(String, String)>>,
 }
 
 impl DbExplorerState {
@@ -96,6 +100,7 @@ impl DbExplorerState {
             manual: Mutex::new(manual),
             discovered: Mutex::new(HashMap::new()),
             editable: Mutex::new(HashSet::new()),
+            scopes: Mutex::new(HashSet::new()),
         }
     }
 
@@ -103,7 +108,7 @@ impl DbExplorerState {
     pub fn register_sqlite(&self, path: PathBuf, label: String) -> DbSource {
         let id = uuid::Uuid::new_v4().to_string();
         let src = Source::Sqlite { path, label };
-        let descriptor = src.descriptor(&id, false);
+        let descriptor = src.descriptor(&id, false, Vec::new());
         self.manual.lock().unwrap().insert(id, src);
         descriptor
     }
@@ -120,12 +125,22 @@ impl DbExplorerState {
     /// All sources (manual + discovered), sorted by label.
     pub fn sources(&self) -> Vec<DbSource> {
         let editable = self.editable.lock().unwrap();
+        let scopes = self.scopes.lock().unwrap();
+        let scopes_of = |id: &str| {
+            let mut v: Vec<String> = scopes
+                .iter()
+                .filter(|(sid, _)| sid == id)
+                .map(|(_, s)| s.clone())
+                .collect();
+            v.sort();
+            v
+        };
         let mut out: Vec<DbSource> = Vec::new();
         for (id, s) in self.manual.lock().unwrap().iter() {
-            out.push(s.descriptor(id, editable.contains(id)));
+            out.push(s.descriptor(id, editable.contains(id), scopes_of(id)));
         }
         for (id, s) in self.discovered.lock().unwrap().iter() {
-            out.push(s.descriptor(id, editable.contains(id)));
+            out.push(s.descriptor(id, editable.contains(id), scopes_of(id)));
         }
         out.sort_by(|a, b| a.label.cmp(&b.label));
         out
@@ -152,5 +167,97 @@ impl DbExplorerState {
 
     pub fn is_editable(&self, id: &str) -> bool {
         self.editable.lock().unwrap().contains(id)
+    }
+
+    /// Enables/disables editing for one database of a MongoDB / Redis source.
+    /// `scope` is a Mongo database name, a Redis index, or `<db>/system.*`.
+    pub fn set_scope_editable(&self, id: &str, scope: &str, editable: bool) {
+        let mut guard = self.scopes.lock().unwrap();
+        let key = (id.to_string(), scope.to_string());
+        if editable {
+            guard.insert(key);
+        } else {
+            guard.remove(&key);
+        }
+    }
+
+    pub fn is_scope_editable(&self, id: &str, scope: &str) -> bool {
+        self.scopes
+            .lock()
+            .unwrap()
+            .contains(&(id.to_string(), scope.to_string()))
+    }
+
+    /// Edit gate for a MongoDB write: the database must be switched on, and a
+    /// `system.*` collection also needs that database's separate system switch.
+    pub fn require_mongo_write(&self, id: &str, db: &str, collection: &str) -> Result<(), String> {
+        if !self.is_scope_editable(id, db) {
+            return Err(format!(
+                "editing is disabled for database '{db}' — enable it first"
+            ));
+        }
+        if collection.starts_with("system.") && !self.is_scope_editable(id, &format!("{db}/system.*")) {
+            return Err(format!(
+                "editing is disabled for system collections in '{db}' — enable them first"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Edit gate for a Redis write: the logical database must be switched on.
+    pub fn require_redis_write(&self, id: &str, db_index: u32) -> Result<(), String> {
+        if self.is_scope_editable(id, &db_index.to_string()) {
+            Ok(())
+        } else {
+            Err(format!("editing is disabled for db{db_index} — enable it first"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> DbExplorerState {
+        DbExplorerState::new(PathBuf::from("x.db"))
+    }
+
+    #[test]
+    fn mongo_user_db_allowed_system_db_refused() {
+        let st = state();
+        st.set_scope_editable("s", "app", true);
+        assert!(st.require_mongo_write("s", "app", "users").is_ok());
+        for sys in ["admin", "config", "local"] {
+            assert!(st.require_mongo_write("s", sys, "startup_log").is_err());
+        }
+        // Another source is unaffected.
+        assert!(st.require_mongo_write("other", "app", "users").is_err());
+    }
+
+    #[test]
+    fn mongo_system_collections_need_their_own_switch() {
+        let st = state();
+        st.set_scope_editable("s", "app", true);
+        assert!(st.require_mongo_write("s", "app", "system.views").is_err());
+        st.set_scope_editable("s", "app/system.*", true);
+        assert!(st.require_mongo_write("s", "app", "system.views").is_ok());
+        st.set_scope_editable("s", "app", false);
+        assert!(st.require_mongo_write("s", "app", "users").is_err());
+    }
+
+    #[test]
+    fn redis_only_enabled_db_is_writable() {
+        let st = state();
+        st.set_scope_editable("r", "4", true);
+        assert!(st.require_redis_write("r", 4).is_ok());
+        assert!(st.require_redis_write("r", 0).is_err());
+        assert!(st.require_redis_write("r", 14).is_err());
+    }
+
+    #[test]
+    fn sources_start_with_no_scopes() {
+        let st = state();
+        st.register_sqlite(PathBuf::from("y.db"), "y".into());
+        assert!(st.sources().iter().all(|s| s.editable_scopes.is_empty()));
     }
 }

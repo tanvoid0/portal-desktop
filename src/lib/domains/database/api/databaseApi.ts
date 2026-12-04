@@ -26,8 +26,9 @@ export const runQuery = (sourceId: string, sql: string) =>
   invokeClient.post<QueryResult>('db_run_query', { sourceId, sql });
 
 // Editing (P2) — read-only is the default, toggled per source.
-export const setEditable = (sourceId: string, editable: boolean) =>
-  invokeClient.post<void>('db_set_editable', { sourceId, editable });
+/** `scope` is set for MongoDB / Redis (per database); SQL sources omit it. */
+export const setEditable = (sourceId: string, editable: boolean, scope?: string) =>
+  invokeClient.post<void>('db_set_editable', { sourceId, editable, scope });
 
 export const previewUpdate = (
   sourceId: string,
@@ -118,8 +119,8 @@ export const redisScan = (sourceId: string, dbIndex: number, pattern: string, cu
 export const redisGet = (sourceId: string, dbIndex: number, key: string) =>
   invokeClient.post<RedisValue>('db_redis_get', { sourceId, dbIndex, key });
 /** The exact command a write would run (no connection). */
-export const redisPreview = (sourceId: string, write: RedisWrite) =>
-  invokeClient.post<string>('db_redis_preview', { sourceId, write });
+export const redisPreview = (sourceId: string, dbIndex: number, write: RedisWrite) =>
+  invokeClient.post<string>('db_redis_preview', { sourceId, dbIndex, write });
 export const redisWrite = (sourceId: string, dbIndex: number, write: RedisWrite) =>
   invokeClient.post<void>('db_redis_write', { sourceId, dbIndex, write });
 /**

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EditScopeSwitch from './EditScopeSwitch.svelte';
+  import { isSystemCollection, systemScope } from '../utils/editScope';
   import { createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
@@ -22,9 +24,14 @@
     sourceId: string;
     db: string;
     collection: string;
-    editable?: boolean;
+    /** Scopes the source has editing switched on for (`DbSource.editableScopes`). */
+    scopes?: string[];
   }
-  let { sourceId, db, collection, editable = false }: Props = $props();
+  let { sourceId, db, collection, scopes = [] }: Props = $props();
+  const dbEditable = $derived(scopes.includes(db));
+  const systemEditable = $derived(scopes.includes(systemScope(db)));
+  // A system.* collection also needs its own switch on top of the database's.
+  const editable = $derived(dbEditable && (!isSystemCollection(collection) || systemEditable));
 
   const PAGE_SIZE = 50;
   const client = useQueryClient();
@@ -153,6 +160,17 @@
 </script>
 
 <div class="space-y-3">
+  <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+    <EditScopeSwitch {sourceId} scope={db} target="database {db}" checked={dbEditable} />
+    {#if isSystemCollection(collection)}
+      <EditScopeSwitch
+        {sourceId}
+        scope={systemScope(db)}
+        target="system collections in {db}"
+        checked={systemEditable}
+      />
+    {/if}
+  </div>
   <div class="flex flex-wrap items-center gap-2">
     <Input
       bind:value={filterText}

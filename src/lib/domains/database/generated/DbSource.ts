@@ -14,6 +14,13 @@ engine: string,
  */
 detail: string, 
 /**
- * P0 is read-only everywhere; editing arrives in P2.
+ * Whole-source editing switch (SQL sources). MongoDB / Redis ignore it and use
+ * `editable_scopes`.
  */
-editable: boolean, };
+editable: boolean, 
+/**
+ * MongoDB / Redis: the databases editing is switched on for. A Mongo database name,
+ * a Redis logical index ("0".."15"), or `<db>/system.*` for a Mongo database's
+ * system collections.
+ */
+editableScopes: Array<string>, };

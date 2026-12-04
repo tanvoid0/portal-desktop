@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EditScopeSwitch from './EditScopeSwitch.svelte';
   import { createInfiniteQuery, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { Alert, AlertDescription } from '$lib/components/ui/alert';
   import { Button } from '$lib/components/ui/button';
@@ -128,7 +129,7 @@
 
   async function ask(write: RedisWrite, title: string, done: string, destructive = false) {
     try {
-      const text = await redisPreview(sourceId, write);
+      const text = await redisPreview(sourceId, db, write);
       const guarded = write.op === 'del' || !write.create;
       const note = guarded ? guardNote(value.data) : null;
       confirm = { text, title: `${title} · db ${db}`, write, done, destructive, note };
@@ -313,6 +314,7 @@
 </script>
 
 <div class="space-y-3">
+  <EditScopeSwitch {sourceId} scope={String(db)} target="db{db}" checked={editable} />
   <div class="flex flex-wrap items-center gap-2">
     <Input
       bind:value={patternText}

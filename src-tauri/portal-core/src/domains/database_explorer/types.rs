@@ -18,8 +18,13 @@ pub struct DbSource {
     pub engine: String,
     /// Human detail, e.g. the file path.
     pub detail: String,
-    /// P0 is read-only everywhere; editing arrives in P2.
+    /// Whole-source editing switch (SQL sources). MongoDB / Redis ignore it and use
+    /// `editable_scopes`.
     pub editable: bool,
+    /// MongoDB / Redis: the databases editing is switched on for. A Mongo database name,
+    /// a Redis logical index ("0".."15"), or `<db>/system.*` for a Mongo database's
+    /// system collections.
+    pub editable_scopes: Vec<String>,
 }
 
 /// A table or view in a SQL source.

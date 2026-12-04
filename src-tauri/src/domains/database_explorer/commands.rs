@@ -6,8 +6,9 @@
 //! read-only by default) and, for update/delete, `require_pk` (the given
 //! column must really be the table's primary key) before anything executes.
 //! The `db_mongo_*` commands (P3) go to `open_mongo` instead; writes there are
-//! gated by the same `require_editable`. So are the `db_redis_*` commands (P4),
-//! which go to `open_redis`.
+//! gated per database by `require_mongo_write` (admin / config / local and
+//! `system.*` stay off until switched on separately). So are the `db_redis_*`
+//! commands (P4), which go to `open_redis`, by `require_redis_write` per logical db.
 //! Preview commands never open a connection — they just build the SQL text.
 
 use std::sync::Arc;
@@ -267,10 +268,18 @@ pub async fn db_run_query(
 pub async fn db_set_editable(
     source_id: String,
     editable: bool,
+    scope: Option<String>,
     state: State<'_, Arc<dbx::DbExplorerState>>,
 ) -> Result<(), String> {
-    source_or_err(&state, &source_id)?;
-    state.set_editable(&source_id, editable);
+    let src = source_or_err(&state, &source_id)?;
+    let scoped = matches!(&src, dbx::Source::Server(s) if s.engine == "mongodb" || s.engine == "redis");
+    match scope {
+        // MongoDB / Redis are switched on per database (QA-249).
+        Some(scope) if scoped => state.set_scope_editable(&source_id, &scope, editable),
+        None if !scoped => state.set_editable(&source_id, editable),
+        Some(_) => return Err("this source has no per-database editing".to_string()),
+        None => return Err("choose a database to enable editing for".to_string()),
+    }
     Ok(())
 }
 
@@ -429,7 +438,7 @@ pub async fn db_mongo_insert(
     db: State<'_, Arc<DatabaseManager>>,
     session: State<'_, Arc<VaultSession>>,
 ) -> Result<String, String> {
-    require_editable(&state, &source_id)?;
+    state.require_mongo_write(&source_id, &database, &collection)?;
     open_mongo(&state, &source_id, db.inner(), session.inner())
         .await?
         .insert(&database, &collection, &doc)
@@ -448,7 +457,7 @@ pub async fn db_mongo_replace(
     db: State<'_, Arc<DatabaseManager>>,
     session: State<'_, Arc<VaultSession>>,
 ) -> Result<(), String> {
-    require_editable(&state, &source_id)?;
+    state.require_mongo_write(&source_id, &database, &collection)?;
     open_mongo(&state, &source_id, db.inner(), session.inner())
         .await?
         .replace(&database, &collection, &id, &doc)
@@ -465,7 +474,7 @@ pub async fn db_mongo_delete(
     db: State<'_, Arc<DatabaseManager>>,
     session: State<'_, Arc<VaultSession>>,
 ) -> Result<(), String> {
-    require_editable(&state, &source_id)?;
+    state.require_mongo_write(&source_id, &database, &collection)?;
     open_mongo(&state, &source_id, db.inner(), session.inner())
         .await?
         .delete(&database, &collection, &id)
@@ -547,10 +556,11 @@ pub async fn db_redis_get(
 #[portal_rpc_macro::rpc]
 pub async fn db_redis_preview(
     source_id: String,
+    db_index: u32,
     write: dbx::RedisWrite,
     state: State<'_, Arc<dbx::DbExplorerState>>,
 ) -> Result<String, String> {
-    require_editable(&state, &source_id)?;
+    state.require_redis_write(&source_id, db_index)?;
     Ok(dbx::redis::command_text(&write.args()?))
 }
 
@@ -563,7 +573,7 @@ pub async fn db_redis_write(
     db: State<'_, Arc<DatabaseManager>>,
     session: State<'_, Arc<VaultSession>>,
 ) -> Result<(), String> {
-    require_editable(&state, &source_id)?;
+    state.require_redis_write(&source_id, db_index)?;
     let r = async {
         open_redis(&state, &source_id, db_index, db.inner(), session.inner())
             .await?
