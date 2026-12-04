@@ -99,7 +99,19 @@ enum Failure {
     Other,
 }
 
+/// A failed pipeline (`TYPE` + `TTL` in `load`) reaches us as one error that has
+/// lost the server's code (`kind()` is `Extension` for NOAUTH, `code()` is `None`).
+/// The first server error inside it is what to classify and word; any other
+/// error is returned as is.
+fn unpack(e: &RedisError) -> RedisError {
+    match e.clone().into_server_errors().and_then(|items| items.first().map(|(_, s)| s.clone())) {
+        Some(first) => RedisError::from(first),
+        None => e.clone(),
+    }
+}
+
 fn classify(e: &RedisError) -> Failure {
+    let e = &unpack(e);
     match (e.code(), e.kind()) {
         (Some("NOAUTH" | "WRONGPASS"), _) | (_, ErrorKind::AuthenticationFailed) => Failure::Auth,
         (_, ErrorKind::Server(ServerErrorKind::NoPerm | ServerErrorKind::ResponseError)) => {
@@ -113,6 +125,7 @@ fn classify(e: &RedisError) -> Failure {
 /// do instead of the driver's `"NOAUTH": Authentication required.`; the rest
 /// keeps the driver's text.
 fn describe(e: &RedisError, creds: Creds) -> String {
+    let e = &unpack(e);
     match classify(e) {
         Failure::Auth => auth_message(creds),
         Failure::Refused if e.code() == Some("NOPERM") => format!(
@@ -384,6 +397,10 @@ impl RedisDriver {
         let mut cut = false;
         let mut h = Sha256::new();
         feed(&mut h, kind.as_bytes());
+        // Whether the key expires (not when: the seconds change on every read). An
+        // expiry added or removed elsewhere is a change: the editor showed "no
+        // expiry", and a plain `SET` would silently clear the one added since.
+        h.update([u8::from(ttl >= 0)]);
         match kind.as_str() {
             "none" => return Ok(v),
             "string" => {
@@ -1460,6 +1477,63 @@ mod tests {
         d.write(&del).await.unwrap();
         let got = log.lock().unwrap().clone();
         assert_eq!(&got[got.len() - 3..], ["MULTI", "DEL k", "EXEC"]);
+    }
+
+    #[tokio::test]
+    async fn an_unauthenticated_get_and_compare_read_are_worded_not_dumped() {
+        // TYPE / TTL (the pipeline in `load`) both answer NOAUTH; WATCH is let through
+        let (port, log) = fake_redis(|n| match n {
+            "WATCH" => "+OK\r\n".into(),
+            _ => "-NOAUTH Authentication required.\r\n".into(),
+        })
+        .await;
+        let d = driver(port).await;
+        let e = d.get("k").await.err().unwrap();
+        assert!(e.starts_with("Redis requires authentication"), "{e}");
+        assert!(!e.contains("Pipeline") && !e.contains("NOAUTH"), "{e}");
+        // the compare read inside a guarded edit / delete goes through the same read
+        let e = d.write(&edit("0123456789abcdef0123456789abcdef")).await.unwrap_err();
+        assert!(e.starts_with("Redis requires authentication"), "{e}");
+        let got = log.lock().unwrap().clone();
+        assert!(got.iter().all(|c| !c.starts_with("SET") && c != "EXEC"), "{got:?}");
+    }
+
+    #[test]
+    fn describe_leaves_errors_that_are_not_server_errors_alone() {
+        let io = RedisError::from(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        assert_eq!(classify(&io), Failure::Other);
+        assert_eq!(describe(&io, DISCOVERED), io.to_string());
+    }
+
+    #[tokio::test]
+    async fn an_expiry_added_or_removed_elsewhere_is_a_conflict() {
+        use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
+        let ttl = std::sync::Arc::new(AtomicI64::new(-1));
+        let t = ttl.clone();
+        let (port, log) = fake_redis(move |n| match n {
+            "TTL" => format!(":{}\r\n", t.load(SeqCst)),
+            "EXEC" => "*1\r\n+OK\r\n".into(),
+            n => string_k(n).unwrap_or("+OK\r\n").into(),
+        })
+        .await;
+        let d = driver(port).await;
+        let none = token_of(&d).await;
+        // the seconds counting down are not a change
+        ttl.store(300, SeqCst);
+        let with = token_of(&d).await;
+        ttl.store(120, SeqCst);
+        assert_eq!(with, token_of(&d).await);
+        assert_ne!(none, with, "gaining an expiry changes the token");
+        // the editor loaded "no expiry"; someone then set one: the save is refused, nothing written
+        log.lock().unwrap().clear();
+        assert_eq!(d.write(&edit(&none)).await.unwrap_err(), CHANGED);
+        let got = log.lock().unwrap().clone();
+        assert!(got.iter().all(|c| !c.starts_with("SET") && c != "MULTI" && c != "EXEC"), "{got:?}");
+        // an editor that did see the expiry still saves (with KEEPTTL)
+        d.write(&edit(&with)).await.unwrap();
+        // and an expiry removed elsewhere is refused too
+        ttl.store(-1, SeqCst);
+        assert_eq!(d.write(&edit(&with)).await.unwrap_err(), CHANGED);
     }
 
     /// The token as `get` returns it, so these go through the real hashing in `load`.
