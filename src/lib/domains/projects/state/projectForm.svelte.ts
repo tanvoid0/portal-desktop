@@ -149,6 +149,22 @@ export class ProjectFormState {
     prod_port?: number;
   }>({});
 
+  /** Bumped by every path change; a slower, older analysis must not write to the form. */
+  private analysisRun = 0;
+
+  /** Set when the typed path is not an existing folder; shown beside the Path field. */
+  pathError = $state('');
+
+  /** True once a folder has been read; lets the form say "nothing detected" truthfully. */
+  analyzed = $state(false);
+
+  /** How many framework / package manager / language chips came from the folder. */
+  detectedChipCount = $state(0);
+
+  /** Command fields the folder supplied, and what it supplied (for the "Detected" hints). */
+  detectedFields = $state<string[]>([]);
+  private fromDisk: Record<string, string | number | undefined> = {};
+
   /**
    * Fields filled from past projects rather than from disk, keyed by field name.
    * handleSubmit reads this to tell the learning store whether each guess survived
@@ -234,13 +250,21 @@ export class ProjectFormState {
 
     if (newPath.trim()) {
       await this.analyzeProject(newPath);
+    } else {
+      // Nothing to analyse, and an analysis still in flight is for a path no longer shown.
+      this.analysisRun++;
+      this.isAnalyzing = false;
+      this.pathError = '';
     }
   };
 
   async analyzeProject(projectPath: string, forceSync = false) {
+    // Typing fires one analysis per keystroke; only the latest may write to the form.
+    const run = ++this.analysisRun;
     try {
       this.isAnalyzing = true;
       this.error = '';
+      this.pathError = '';
 
       log.info('Analyzing project directory', { path: projectPath, forceSync });
 
@@ -254,6 +278,7 @@ export class ProjectFormState {
         }
       );
 
+      if (run !== this.analysisRun) return;
       log.info('Project analysis completed', analysis);
 
       // The name follows the directory unless the user typed their own.
@@ -291,6 +316,12 @@ export class ProjectFormState {
         prod_port: analysis.prod_port ?? undefined,
       };
 
+      this.fromDisk = fromDisk;
+      this.detectedFields = Object.entries(fromDisk)
+        .filter(([, v]) => v !== undefined)
+        .map(([k]) => k);
+      this.analyzed = true;
+
       // A value borrowed from a past project is not the user's input, so drop it before
       // merging: this path's own detection, and a fresh lookup, should get to replace it.
       const kept: Partial<typeof fromDisk> = { ...this.detectedCommands };
@@ -315,7 +346,8 @@ export class ProjectFormState {
           };
 
       // What the directory could not tell us, past projects sometimes can.
-      const learned = await this.applyLearnedDefaults();
+      const learned = await this.applyLearnedDefaults(run);
+      if (run !== this.analysisRun) return;
 
       const detected = forceSync
         ? 'Project properties synced successfully!'
@@ -330,11 +362,62 @@ export class ProjectFormState {
         this.success = '';
       }, 3000);
     } catch (err) {
-      log.error('Failed to analyze project', err);
-      this.error = 'Failed to analyze project directory. Please check the path and try again.';
+      if (run !== this.analysisRun) return;
+      const reason = err instanceof Error ? err.message : String(err);
+      if (/does not exist|not a directory/i.test(reason)) {
+        // Not a failure of the app: the path is wrong. Say so beside the field and drop
+        // what the previous path auto-filled, so correcting it starts clean.
+        log.warn('Project path is not a folder', { path: projectPath, reason });
+        this.pathError = reason;
+        this.clearDetected();
+      } else {
+        log.error('Failed to analyze project', err);
+        this.error = 'Failed to analyze project directory. Please check the path and try again.';
+      }
     } finally {
-      this.isAnalyzing = false;
+      if (run === this.analysisRun) this.isAnalyzing = false;
     }
+  }
+
+  /**
+   * The path is not a folder: drop what the previous path supplied (name, chips, commands,
+   * ports, borrowed values) so none of it is saved against the wrong folder. Only values
+   * still marked as detected go; what the user typed or picked stays.
+   */
+  private clearDetected() {
+    if (this.getProps().projectId) return;
+    if (this.name === this.detectedName) this.name = '';
+    this.detectedName = null;
+    this.frameworkValueStrings = this.mergeDetected(
+      'frameworks',
+      this.frameworkValueStrings,
+      [],
+      false
+    );
+    this.packageManagerValueStrings = this.mergeDetected(
+      'packageManagers',
+      this.packageManagerValueStrings,
+      [],
+      false
+    );
+    this.languageValueStrings = this.mergeDetected(
+      'languages',
+      this.languageValueStrings,
+      [],
+      false
+    );
+    const next: Record<string, string | number | undefined> = { ...this.detectedCommands };
+    for (const field of Object.keys(next)) {
+      const still = next[field] !== undefined && next[field] === this.fromDisk[field];
+      const learned = this.isLearned(field as 'build_command' | 'start_command' | 'dev_port');
+      if (still || learned) delete next[field];
+    }
+    this.detectedCommands = next;
+    this.fromDisk = {};
+    this.detectedFields = [];
+    this.learnedFills.clear();
+    this.learnedFields = [];
+    this.analyzed = false;
   }
 
   /** Replace the previously detected chips with `fresh`, keeping the user's own picks. */
@@ -351,6 +434,7 @@ export class ProjectFormState {
     // next detection, and a pick the old directory also detected counts as detected.
     const previous = this.detectedChips[kind];
     this.detectedChips[kind] = fresh;
+    this.detectedChipCount = Object.values(this.detectedChips).reduce((n, v) => n + v.length, 0);
     if (replaceAll) return fresh;
     const own = current.filter((v) => !previous.includes(v));
     return [...new Set([...own, ...fresh])];
@@ -378,7 +462,7 @@ export class ProjectFormState {
    * overwrites a detected or hand-entered value — disk beats history. Returns the
    * human-readable names of the fields it filled, for the notice.
    */
-  private async applyLearnedDefaults(): Promise<string[]> {
+  private async applyLearnedDefaults(run: number): Promise<string[]> {
     // The update form already carries the project's own values; nothing to guess.
     if (this.getProps().projectId) return [];
 
@@ -398,6 +482,8 @@ export class ProjectFormState {
       log.warn('Could not read learned project defaults', { error });
       return [];
     }
+    // A newer path took over while the lookup ran; its own run fills the form.
+    if (run !== this.analysisRun) return [];
     if (suggestions.length === 0) return [];
 
     const next = { ...this.detectedCommands };
@@ -443,6 +529,18 @@ export class ProjectFormState {
   isLearned = (field: 'build_command' | 'start_command' | 'dev_port') => {
     if (!this.learnedFields.includes(field)) return false;
     return this.detectedCommands[field] === this.learnedFills.get(field)?.value;
+  };
+
+  /** True while this field still shows what the folder supplied (not edited, not borrowed). */
+  isDetected = (field: string) =>
+    this.detectedFields.includes(field) &&
+    (this.detectedCommands as Record<string, unknown>)[field] === this.fromDisk[field];
+
+  /** Empty a prefilled field: the way to reject a suggestion. */
+  clearField = (field: string) => {
+    const next: Record<string, unknown> = { ...this.detectedCommands };
+    delete next[field];
+    this.detectedCommands = next;
   };
 
   /**

@@ -1,6 +1,5 @@
 use crate::process_ext::NoWindowExt;
 use chrono::Utc;
-use regex::Regex;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -12,6 +11,7 @@ use crate::domains::projects::modules::stack::{self, Stack};
 use crate::domains::projects::move_lock;
 use crate::domains::projects::repositories::project_repository::ProjectRepository;
 use crate::error::{AppError, AppResult};
+use crate::log_warn;
 use std::sync::Arc;
 
 /// [`stack::detect`] off the async runtime: it reads the disk.
@@ -89,9 +89,78 @@ impl ProjectService {
         dev_port: Option<i32>,
         prod_port: Option<i32>,
     ) -> Result<ProjectResponse, String> {
-        // Validate project path
-        self.validate_project_path(&path).await?;
+        let created = self
+            .insert_project(
+                name,
+                description,
+                path.clone(),
+                framework_ids,
+                package_manager_ids,
+                language_ids,
+                build_command,
+                start_command,
+                test_command,
+                output_directory,
+                dev_port,
+                prod_port,
+            )
+            .await?;
 
+        // The row starts with no git details, which the project page reads as "not a git
+        // repository". Read them now; the stack the user confirmed is left as submitted.
+        let Ok(git) = self.get_git_info(&path).await else {
+            return Ok(created);
+        };
+        let id = created.id;
+        let updated = self
+            .repository
+            .update(
+                id, None, None, None, None, None, None, None, None, None, None, None, None, None,
+                None, // starred
+                None, // open_count
+                None, // last_opened
+                None, // size
+                None, // file_count
+                git.repository.clone(),
+                git.branch.clone(),
+                git.commit.clone(),
+                Some(git.has_uncommitted_changes),
+                git.last_commit,
+            )
+            .await;
+        match updated {
+            Ok(Some(p)) => Ok(p),
+            Ok(None) => Ok(created),
+            Err(e) => {
+                // The project is saved; its Git card falls back to "not a git repository -
+                // or out of date" with a Re-detect button, so this is visible, not silent.
+                log_warn!(
+                    "Projects",
+                    "Saved project {id} but could not store its git details: {e}"
+                );
+                Ok(created)
+            }
+        }
+    }
+
+    /// Validates the path and inserts the row, nothing more. Callers that refresh the
+    /// project's metadata straight after (the GitHub link) use this so git is read once.
+    pub async fn insert_project(
+        &self,
+        name: String,
+        description: Option<String>,
+        path: String,
+        framework_ids: Vec<i32>,
+        package_manager_ids: Vec<i32>,
+        language_ids: Vec<i32>,
+        build_command: Option<String>,
+        start_command: Option<String>,
+        test_command: Option<String>,
+        output_directory: Option<String>,
+        dev_port: Option<i32>,
+        prod_port: Option<i32>,
+    ) -> Result<ProjectResponse, String> {
+        self.validate_project_path(&path).await?;
         self.repository
             .create(
                 name,
@@ -420,6 +489,8 @@ impl ProjectService {
     }
 
     pub async fn analyze_project_directory(&self, path: &str) -> Result<ProjectAnalysis, String> {
+        // A missing folder has nothing to detect; saying so beats an empty "success".
+        self.validate_project_path(path).await?;
         let name = Path::new(path)
             .file_name()
             .and_then(|n| n.to_str())
@@ -431,7 +502,7 @@ impl ProjectService {
         let (dev_port, prod_port) = self.detect_ports(path, &primary_framework).await;
 
         Ok(ProjectAnalysis {
-            name: self.format_project_name(&name),
+            name: Self::analysis_name(path, &name),
             frameworks: stack.frameworks,
             languages: stack.languages,
             package_managers: stack.package_managers,
@@ -595,33 +666,15 @@ impl ProjectService {
         Ok(name)
     }
 
-    fn format_project_name(&self, name: &str) -> String {
-        // Convert kebab-case, snake_case, or camelCase to Title Case
-        let formatted = name
-            .replace('-', " ")
-            .replace('_', " ")
-            .chars()
-            .enumerate()
-            .map(|(i, c)| {
-                if i == 0
-                    || (i > 0
-                        && name
-                            .chars()
-                            .nth(i - 1)
-                            .map_or(false, |prev| prev == ' ' || prev == '-' || prev == '_'))
-                {
-                    c.to_uppercase().collect::<String>()
-                } else {
-                    c.to_lowercase().collect::<String>()
-                }
-            })
-            .collect::<String>();
-
-        // Clean up multiple spaces
-        Regex::new(r"\s+")
-            .unwrap()
-            .replace_all(&formatted, " ")
-            .to_string()
+    /// What a new project is called by default: the `package.json` name, else the folder
+    /// name as it is on disk (not re-cased, so it matches what the user sees in Explorer).
+    fn analysis_name(path: &str, folder: &str) -> String {
+        let package_name = fs::read_to_string(Path::new(path).join("package.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|v| v.get("name")?.as_str().map(|s| s.trim().to_string()))
+            .filter(|n| !n.is_empty());
+        package_name.unwrap_or_else(|| folder.to_string())
     }
 
     async fn detect_output_directory(
@@ -795,6 +848,14 @@ impl ProjectService {
     }
 
     async fn get_git_info(&self, project_path: &str) -> Result<GitInfo, String> {
+        let path = project_path.to_string();
+        tokio::task::spawn_blocking(move || Self::read_git_info(&path))
+            .await
+            .map_err(|e| format!("Git probe failed: {e}"))?
+    }
+
+    /// Blocking: runs several `git` processes, so callers go through [`Self::get_git_info`].
+    fn read_git_info(project_path: &str) -> Result<GitInfo, String> {
         let git_dir = Path::new(project_path).join(".git");
         if !git_dir.exists() {
             return Err("Not a git repository".to_string());
@@ -851,12 +912,30 @@ impl ProjectService {
             false
         };
 
+        let git_text = |args: &[&str]| {
+            Command::new("git")
+                .no_window()
+                .args(args)
+                .current_dir(project_path)
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        let repository = git_text(&["remote", "get-url", "origin"]);
+        let last_commit = git_text(&["log", "-1", "--format=%cI"])
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+            .map(|d| d.with_timezone(&Utc));
+
+        // A detached HEAD prints an empty branch name; that is "no branch", not "".
         Ok(GitInfo {
-            repository: None, // Could be extracted from git remote
-            branch,
-            commit,
+            repository,
+            branch: branch.filter(|b| !b.is_empty()),
+            commit: commit.filter(|c| !c.is_empty()),
             has_uncommitted_changes,
-            last_commit: None, // Could be extracted from git log
+            last_commit,
         })
     }
 }
