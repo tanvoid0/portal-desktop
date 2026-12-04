@@ -12,6 +12,7 @@
   import { Progress } from '$lib/components/ui/progress';
   import { confirmAction } from '$lib/utils/confirm';
   import { backgroundJobs } from '$lib/domains/shared/jobs/backgroundJobs.svelte';
+  import { jobLabel, stopPrompt } from '$lib/domains/shared/jobs/jobText';
 
   onMount(() => backgroundJobs.start());
 
@@ -21,15 +22,11 @@
 
   // The button ends the process (it is not a dismiss), so say what dies before it does.
   async function stop(job: (typeof jobs)[number]) {
-    const what = job.detail ? `${job.title} (${job.detail})` : job.title;
-    const ok = await confirmAction(
-      `This ends ${what}. It cannot be resumed.`,
-      `Stop ${job.title}?`,
-      {
-        confirmLabel: 'Stop',
-        destructive: true,
-      }
-    );
+    const { title, message } = stopPrompt(job);
+    const ok = await confirmAction(message, title, {
+      confirmLabel: 'Stop',
+      destructive: true,
+    });
     if (ok) await job.cancel?.();
   }
 </script>
@@ -74,8 +71,8 @@
             variant="ghost"
             size="icon"
             class="size-6 shrink-0"
-            aria-label="Stop {job.title}"
-            title="Stop {job.title}"
+            aria-label="Stop {jobLabel(job)}"
+            title="Stop {jobLabel(job)}"
             onclick={() => stop(job)}
           >
             <Stop class="size-3 text-destructive" />

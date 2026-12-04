@@ -160,7 +160,8 @@ impl SqlServerDriver {
 
 fn tls_failure_message(host: &str, port: u16) -> String {
     format!(
-        "Could not connect to {host}:{port} over TLS. The server may not accept TLS (this          credential has SSL turned on), or it may be unreachable."
+        "Could not connect to {host}:{port} over TLS. The server may not accept TLS (this \
+         credential has SSL turned on), or it may be unreachable."
     )
 }
 
@@ -914,6 +915,14 @@ mod tests {
         let e = || sqlx::Error::Tls("server does not support TLS".into());
         assert_eq!(driver("postgres", true).connect_error(e()), tls_failure_message("h", 1));
         assert_ne!(driver("postgres", false).connect_error(e()), tls_failure_message("h", 1));
+    }
+
+    #[test]
+    fn tls_failure_message_reads_as_one_clean_sentence() {
+        // QA-281: a literal run of spaces once sat inside "(this credential ...)".
+        let msg = tls_failure_message("db.example", 5432);
+        assert!(!msg.contains("  "), "double space in: {msg}");
+        assert!(msg.contains("(this credential has SSL turned on)"), "{msg}");
     }
 
     #[test]

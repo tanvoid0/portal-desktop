@@ -8,12 +8,18 @@ import { getRunningRuns, onRunUpdates } from '$lib/domains/actions/runsService';
 import { stopRun } from '$lib/domains/actions/runActions';
 import type { RunSummary } from '$lib/domains/actions/types';
 import type { ScanProgress } from '$lib/domains/disk/types';
+import { fetchAllProjects } from '$lib/domains/projects/api/projectApi';
+import { queryClient } from '$lib/domains/shared/query/queryClient';
+import { queryKeys } from '$lib/domains/shared/query/keys';
+import { runProjectName } from './jobText';
 
 export interface BackgroundJob {
   id: string;
   kind: 'scan' | 'run' | 'download' | 'sync';
   title: string;
   detail?: string;
+  /** The project a `run` job belongs to, when it can be told. */
+  projectName?: string;
   /** 0-100; null/undefined = indeterminate */
   percent?: number | null;
   href?: string;
@@ -45,14 +51,23 @@ class BackgroundJobs {
     const sync = async () => {
       try {
         const runs = await getRunningRuns();
+        // An action run records its folder, not its project: look the folder up, but only
+        // when a run needs it, and a failed lookup must not hide the runs themselves.
+        const projects = runs.some((r) => !r.projectName && r.workingDirectory)
+          ? await queryClient
+              .fetchQuery({ queryKey: queryKeys.projects.all, queryFn: fetchAllProjects })
+              .catch(() => [])
+          : [];
         const ids = new Set(runs.map((r) => `run:${r.id}`));
         for (const j of this.items) if (j.kind === 'run' && !ids.has(j.id)) this.remove(j.id);
         for (const r of runs) {
+          const projectName = runProjectName(r, projects);
           this.upsert({
             id: `run:${r.id}`,
             kind: 'run',
             title: r.title,
-            detail: r.projectName ?? r.kind,
+            projectName,
+            detail: projectName,
             // A plain action (dev server, test) has no measurable progress; 0% reads as stuck.
             percent: r.kind === 'action' ? null : (r.progress?.percent ?? null),
             // The run's own page (live output + Stop), for every kind.
