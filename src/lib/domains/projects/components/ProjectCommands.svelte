@@ -10,16 +10,24 @@
   import Plus from '~icons/fa6-solid/plus';
   import RefreshCw from '~icons/fa6-solid/rotate';
   import Terminal from '~icons/fa6-solid/terminal';
+  import Stop from '~icons/fa6-solid/stop';
   import X from '~icons/fa6-solid/xmark';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
   import { Input } from '$lib/components/ui/input';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
+  import { goto } from '$app/navigation';
+  import { confirmAction } from '$lib/utils/confirm';
+  import { backgroundJobs } from '$lib/domains/shared/jobs/backgroundJobs.svelte';
+  import { actions } from '$lib/domains/actions/actionsService';
   import { projectService } from '$lib/domains/projects';
   import { logger } from '$lib/domains/shared/services/logger';
   import { toast } from '$lib/utils/toast';
   import type { Project } from '$lib/domains/projects/types';
-  import type { ProjectCommandKind } from '$lib/domains/projects/utils/projectCommandRunner';
+  import {
+    getProjectCommand,
+    type ProjectCommandKind,
+  } from '$lib/domains/projects/utils/projectCommandRunner';
 
   type Field = 'start_command' | 'build_command' | 'test_command' | 'output_directory';
 
@@ -75,6 +83,65 @@
   let editingField = $state<Field | null>(null);
   let editValue = $state('');
   let saving = $state(false);
+
+  // The backend's running runs outlive this page, so a dev server started here is still
+  // found (with its Stop and output link) after navigating away and back (QA-211).
+  // Windows paths are case-insensitive; elsewhere two folders may differ only in case.
+  const isWindows = typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent);
+  const norm = (p?: string | null) => {
+    const v = (p ?? '').replaceAll('\\', '/').replace(/\/+$/, '');
+    return isWindows ? v.toLowerCase() : v;
+  };
+
+  // The run's title is the command the catalog action ran (dev/build/test), which can differ
+  // from the saved command (e.g. `pnpm dev` vs `npm run dev`), so match on that too.
+  const ACTION_IDS: Record<ProjectCommandKind, string> = {
+    start: 'dev',
+    build: 'build',
+    test: 'test',
+  };
+  let catalogCommands = $state<Partial<Record<ProjectCommandKind, string>>>({});
+  $effect(() => {
+    const p = project;
+    let cancelled = false;
+    actions
+      .forProject(p)
+      .list()
+      .then((list) => {
+        if (cancelled) return;
+        const next: Partial<Record<ProjectCommandKind, string>> = {};
+        for (const k of Object.keys(ACTION_IDS) as ProjectCommandKind[]) {
+          const c = list.find((a) => a.id === ACTION_IDS[k])?.command?.trim();
+          if (c) next[k] = c;
+        }
+        catalogCommands = next;
+      })
+      .catch((err) => log.warn('Could not resolve run commands', err));
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  function activeJob(kind: ProjectCommandKind) {
+    const commands = new Set(
+      [catalogCommands[kind], getProjectCommand(project, kind)].filter((c): c is string => !!c)
+    );
+    if (commands.size === 0) return undefined;
+    return backgroundJobs.items.find(
+      (j) =>
+        j.kind === 'run' &&
+        commands.has(j.run?.title.trim() ?? '') &&
+        norm(j.run?.workingDirectory) === norm(project.path)
+    );
+  }
+
+  async function stopJob(label: string, job: { cancel?: () => void | Promise<void> }) {
+    const ok = await confirmAction(`This ends the running ${label} command.`, `Stop ${label}?`, {
+      confirmLabel: 'Stop',
+      destructive: true,
+    });
+    if (ok) await job.cancel?.();
+  }
 
   const hasRunnable = $derived(
     Boolean(project.start_command || project.build_command || project.test_command)
@@ -151,10 +218,37 @@
               <div class="flex shrink-0 items-center gap-1">
                 {#if row.kind && value}
                   {@const kind = row.kind}
+                  {@const job = activeJob(kind)}
+                  {#if job}
+                    <Badge variant="secondary" class="gap-1">
+                      <Loader2 class="h-3 w-3 animate-spin" />
+                      Running
+                    </Badge>
+                    {#if job.href}
+                      {@const href = job.href}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        class="h-7 px-2"
+                        onclick={() => goto(href)}
+                      >
+                        View output
+                      </Button>
+                    {/if}
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      class="h-7 gap-1 px-2"
+                      onclick={() => stopJob(row.label, job)}
+                    >
+                      <Stop class="h-3 w-3" />
+                      Stop
+                    </Button>
+                  {/if}
                   <Button
                     size="sm"
                     onclick={() => onRun(kind)}
-                    disabled={runningCommand !== null}
+                    disabled={runningCommand !== null || Boolean(job)}
                     class="h-7 gap-1 px-2"
                   >
                     {#if runningCommand === kind}

@@ -6,6 +6,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { getRunningRuns, onRunUpdates } from '$lib/domains/actions/runsService';
 import { stopRun } from '$lib/domains/actions/runActions';
+import type { RunSummary } from '$lib/domains/actions/types';
 import type { ScanProgress } from '$lib/domains/disk/types';
 
 export interface BackgroundJob {
@@ -16,6 +17,8 @@ export interface BackgroundJob {
   /** 0-100; null/undefined = indeterminate */
   percent?: number | null;
   href?: string;
+  /** The backend run behind a `run` job, so a page can tell whether its command is running. */
+  run?: RunSummary;
   cancel?: () => void | Promise<void>;
 }
 
@@ -50,9 +53,16 @@ class BackgroundJobs {
             kind: 'run',
             title: r.title,
             detail: r.projectName ?? r.kind,
-            percent: r.progress?.percent ?? null,
-            href: r.kind === 'action' ? '/automation' : `/pipeline-runs/${r.id}`,
-            cancel: () => void stopRun(r).then(sync),
+            // A plain action (dev server, test) has no measurable progress; 0% reads as stuck.
+            percent: r.kind === 'action' ? null : (r.progress?.percent ?? null),
+            // The run's own page (live output + Stop), for every kind.
+            href: `/pipeline-runs/${r.id}`,
+            run: r,
+            // Callers (tray, project row) have already confirmed; return the promise so they can wait.
+            cancel: async () => {
+              await stopRun(r, { confirmed: true });
+              await sync();
+            },
           });
         }
       } catch {

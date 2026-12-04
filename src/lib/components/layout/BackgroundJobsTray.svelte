@@ -6,10 +6,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import XMark from '~icons/fa6-solid/xmark';
+  import Stop from '~icons/fa6-solid/stop';
   import ChevronDown from '~icons/fa6-solid/chevron-down';
   import { Button } from '$lib/components/ui/button';
   import { Progress } from '$lib/components/ui/progress';
+  import { confirmAction } from '$lib/utils/confirm';
   import { backgroundJobs } from '$lib/domains/shared/jobs/backgroundJobs.svelte';
 
   onMount(() => backgroundJobs.start());
@@ -17,6 +18,20 @@
   let open = $state(false);
   const jobs = $derived(backgroundJobs.items);
   const shown = $derived(open ? jobs : jobs.slice(0, 1));
+
+  // The button ends the process (it is not a dismiss), so say what dies before it does.
+  async function stop(job: (typeof jobs)[number]) {
+    const what = job.detail ? `${job.title} (${job.detail})` : job.title;
+    const ok = await confirmAction(
+      `This ends ${what}. It cannot be resumed.`,
+      `Stop ${job.title}?`,
+      {
+        confirmLabel: 'Stop',
+        destructive: true,
+      }
+    );
+    if (ok) await job.cancel?.();
+  }
 </script>
 
 {#if jobs.length > 0}
@@ -60,9 +75,10 @@
             size="icon"
             class="size-6 shrink-0"
             aria-label="Stop {job.title}"
-            onclick={() => job.cancel?.()}
+            title="Stop {job.title}"
+            onclick={() => stop(job)}
           >
-            <XMark class="size-3" />
+            <Stop class="size-3 text-destructive" />
           </Button>
         {/if}
       </div>
