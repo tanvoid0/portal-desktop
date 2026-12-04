@@ -252,6 +252,12 @@ export function groupSessionsByProject(
   const seen = new Set<string>();
 
   for (const p of projects) {
+    // One row per folder. The row key, the expanded / order / active state and the session
+    // buckets above are all by path, and the list resolves a row back to its project by path,
+    // so a second project at the same path (the database does not forbid it) was never
+    // separately reachable. It only added a row with the same key, which crashed the keyed
+    // `{#each}` with each_key_duplicate, and showed the same sessions twice.
+    if (seen.has(p.path)) continue;
     seen.add(p.path);
     result.push({
       path: p.path,

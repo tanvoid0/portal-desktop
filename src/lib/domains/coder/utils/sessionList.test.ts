@@ -78,6 +78,45 @@ describe('groupSessionsByProject', () => {
   it('defaults to recent-first when no sort is given', () => {
     expect(labels(groupSessionsByProject(THREADS, PROJECTS))[0]).toBe('zeta');
   });
+
+  // QA-280: the sidebar keys its rows by path, so a repeated path crashed the page with
+  // each_key_duplicate. Paths are not unique in the projects table.
+  describe('repeated projects', () => {
+    const paths = (ws: { path: string }[]) => ws.map((w) => w.path);
+    const SORTS = ['updated_desc', 'title_asc', 'project_asc'] as const;
+
+    it('lists a folder once when two projects share its path, with its sessions once', () => {
+      const shared = [project('1', 'apps', '/w/apps'), project('2', 'apps', '/w/apps')];
+      const threads = [thread('p1', '/w/apps', '2026-11-01T00:00:00Z')];
+      for (const sort of SORTS) {
+        const out = groupSessionsByProject(threads, shared, sort);
+        expect(paths(out)).toEqual(['/w/apps']);
+        expect(out[0].projectId).toBe('1');
+        expect(out[0].threads.map((t) => t.id)).toEqual(['p1']);
+      }
+    });
+
+    it('collapses projects with no path into one row', () => {
+      const out = groupSessionsByProject([], [project('1', 'a', ''), project('2', 'b', '')]);
+      expect(out).toHaveLength(1);
+    });
+
+    it('keeps projects that only share a name', () => {
+      const same = [project('1', 'apps', '/w/one/apps'), project('2', 'apps', '/w/two/apps')];
+      for (const sort of SORTS) {
+        const out = groupSessionsByProject([], same, sort);
+        expect(paths(out).sort()).toEqual(['/w/one/apps', '/w/two/apps']);
+      }
+    });
+
+    it('gives every row a distinct path, orphan folders included', () => {
+      const projects = [...PROJECTS, project('9', 'alpha', '/w/alpha')];
+      const threads = [...THREADS, thread('o1', '/w/orphan', '2026-11-06T00:00:00Z')];
+      const out = groupSessionsByProject(threads, projects);
+      expect(new Set(paths(out)).size).toBe(out.length);
+      expect(paths(out)).toContain('/w/orphan');
+    });
+  });
 });
 
 describe('arrangeWorkspaces', () => {
