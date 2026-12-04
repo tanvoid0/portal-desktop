@@ -18,14 +18,18 @@ export const isActive = (run: { status: string }) =>
 
 /** Stop the run and its process tree. A run an MCP client asked for confirms
  *  first: that client reads the run back as stopped, not failed. */
-export async function stopRun(exec: {
-  id: string;
-  triggeredBy: string;
-  kind?: 'action' | 'pipeline' | 'release';
-}): Promise<boolean> {
+export async function stopRun(
+  exec: {
+    id: string;
+    triggeredBy: string;
+    kind?: 'action' | 'pipeline' | 'release';
+  },
+  opts: { confirmed?: boolean } = {}
+): Promise<boolean> {
   const by = runRequester(exec.triggeredBy);
   if (
     by &&
+    !opts.confirmed &&
     !(await confirmAction(
       `${by} started this run. Stopping it reports the run to that client as stopped by you.`,
       'Stop run?',

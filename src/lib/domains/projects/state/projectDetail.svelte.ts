@@ -335,6 +335,9 @@ export class ProjectDetailState {
       const result = await actions.forProject(project).run(actionId);
       if (result.success) {
         toast.success(`${commandKindLabel(kind)} completed`);
+      } else if (result.steps.some((s) => s.status === 'cancelled')) {
+        // A Stop is not a failure; the stopper already said "Run stopped".
+        log.info(`${commandKindLabel(kind)} stopped`);
       } else {
         const err = result.steps.find((s) => s.error)?.error ?? `${commandKindLabel(kind)} failed`;
         toast.error(err);
