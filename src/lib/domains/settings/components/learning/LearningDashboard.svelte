@@ -1,4 +1,4 @@
-<!-- Learning dashboard: tabs for learned patterns, events and preferences. -->
+<!-- Learning dashboard: what Portal learned, the activity it noted, and stored preferences. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Separator } from '$lib/components/ui/separator';
@@ -25,6 +25,10 @@
 
   const log = logger.createScoped('LearningDashboard');
 
+  // The on/off switch and level on this page are stored as preferences too; they are
+  // the user's own settings, not something Portal learned.
+  const SETTING_PREFERENCES = new Set(['ml_enabled', 'ml_intensity']);
+
   let patterns = $state<LearnedPattern[]>([]);
   let events = $state<LearningEvent[]>([]);
   let preferences = $state<UserPreference[]>([]);
@@ -36,7 +40,8 @@
   async function loadDashboardData() {
     isLoadingDashboard = true;
     try {
-      [patterns, events, preferences] = await Promise.all([
+      let allPreferences: UserPreference[];
+      [patterns, events, allPreferences] = await Promise.all([
         learningService
           .getAllPatterns(100)
           .catch(warnAndUse('Could not load learned patterns', [])),
@@ -45,6 +50,7 @@
           .getAllPreferences()
           .catch(warnAndUse('Could not load learned preferences', [])),
       ]);
+      preferences = allPreferences.filter((p) => !SETTING_PREFERENCES.has(p.preference_type));
       log.info('Dashboard data loaded', {
         patterns: patterns.length,
         events: events.length,
@@ -84,32 +90,39 @@
 {/snippet}
 
 <SettingsSection
-  title="Learning Dashboard"
-  description="View learned patterns, events, and preferences"
+  title="What Portal has learned"
+  description="Choices Portal remembered so it can fill things in for you next time"
   icon={Eye}
   contentClass=""
 >
+  <p class="mb-4 text-sm text-muted-foreground">
+    Learned is what Portal can reuse, like the commands you usually start a project with. Activity
+    is a short history of what it noticed and is not used for suggestions. Choose &ldquo;Show
+    raw&rdquo; on a row to see exactly what is stored.
+  </p>
   <Tabs bind:value={activeTab}>
     <TabsList>
       <TabsTrigger value="patterns">
         <Sparkles class="mr-2 h-4 w-4" />
-        Patterns ({patterns.length})
+        Learned ({patterns.length})
       </TabsTrigger>
       <TabsTrigger value="events">
         <Activity class="mr-2 h-4 w-4" />
-        Events ({events.length})
+        Activity ({events.length})
       </TabsTrigger>
-      <TabsTrigger value="preferences">
-        <Star class="mr-2 h-4 w-4" />
-        Preferences ({preferences.length})
-      </TabsTrigger>
+      {#if preferences.length > 0}
+        <TabsTrigger value="preferences">
+          <Star class="mr-2 h-4 w-4" />
+          Preferences ({preferences.length})
+        </TabsTrigger>
+      {/if}
     </TabsList>
 
     <TabsContent value="patterns" class="mt-4 space-y-4">
       {@render placeholder(
-        'Loading patterns...',
-        'No patterns learned yet.',
-        'Patterns will appear here as you use the application.',
+        'Loading what Portal learned...',
+        'Nothing learned yet.',
+        'Save a project from New Project and its setup will show up here.',
         patterns.length
       )}
       {#if !isLoadingDashboard && patterns.length > 0}
@@ -119,25 +132,21 @@
 
     <TabsContent value="events" class="mt-4 space-y-4">
       {@render placeholder(
-        'Loading events...',
-        'No events recorded yet.',
-        'Events will appear here as the system learns from your actions.',
+        'Loading activity...',
+        'No activity recorded yet.',
+        'Projects you create and Terminal commands you run will be noted here.',
         events.length
       )}
       {#if !isLoadingDashboard && events.length > 0}<LearningEventsTab {events} />{/if}
     </TabsContent>
 
-    <TabsContent value="preferences" class="mt-4 space-y-4">
-      {@render placeholder(
-        'Loading preferences...',
-        'No preferences learned yet.',
-        'Preferences will appear here as the system learns your preferences.',
-        preferences.length
-      )}
-      {#if !isLoadingDashboard && preferences.length > 0}
-        <LearningPreferencesTab {preferences} />
-      {/if}
-    </TabsContent>
+    {#if preferences.length > 0}
+      <TabsContent value="preferences" class="mt-4 space-y-4">
+        {#if !isLoadingDashboard}
+          <LearningPreferencesTab {preferences} />
+        {/if}
+      </TabsContent>
+    {/if}
   </Tabs>
 
   <Separator class="my-4" />
@@ -145,7 +154,7 @@
   <div class="flex justify-end">
     <Button variant="ghost" size="sm" onclick={loadDashboardData} disabled={isLoadingDashboard}>
       <RefreshCw class="mr-2 h-4 w-4 {isLoadingDashboard ? 'animate-spin' : ''}" />
-      Refresh Dashboard
+      Refresh
     </Button>
   </div>
 </SettingsSection>

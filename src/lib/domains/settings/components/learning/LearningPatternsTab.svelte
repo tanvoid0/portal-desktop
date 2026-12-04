@@ -1,4 +1,4 @@
-<!-- Learned patterns list with search, type filter and important toggle. -->
+<!-- What Portal has learned, as readable rows with search, a kind filter and a keep toggle. -->
 <script lang="ts">
   import { Card } from '$lib/components/ui/card';
   import { Input } from '$lib/components/ui/input';
@@ -12,7 +12,9 @@
   import CheckCircle2 from '~icons/fa6-solid/circle-check';
   import XCircle from '~icons/fa6-solid/circle-xmark';
   import Search from '~icons/fa6-solid/magnifying-glass';
-  import { formatDate, formatPatternData, getPatternTypeLabel } from './format';
+  import { formatDate } from './format';
+  import { confidenceLabel, confidenceLevel, describePattern, timesSeen } from './describe';
+  import RawData from './RawData.svelte';
 
   interface Props {
     patterns: LearnedPattern[];
@@ -21,23 +23,45 @@
 
   let { patterns, onToggleImportant }: Props = $props();
 
-  let patternsFilter = $state<'all' | 'command' | 'framework' | 'workflow' | 'code'>('all');
+  const KIND_LABELS: Record<string, string> = {
+    config: 'Project setup',
+    framework: 'Frameworks',
+    command: 'Terminal commands',
+    workflow: 'Workflows',
+    code: 'Code',
+  };
+  const kindLabel = (type: string) => KIND_LABELS[type] ?? type;
+
+  let kind = $state('all');
   let searchQuery = $state('');
 
-  const filteredPatterns = $derived.by(() => {
-    let filtered = patterns;
+  // Only offer kinds that exist, so a filter never leads to an empty list by design.
+  const kindOptions = $derived([
+    { value: 'all', label: 'All kinds' },
+    ...[...new Set(patterns.map((p) => p.pattern_type))].map((t) => ({
+      value: t,
+      label: kindLabel(t),
+    })),
+  ]);
 
-    if (patternsFilter !== 'all') {
-      filtered = filtered.filter((p) => p.pattern_type === patternsFilter);
+  const rows = $derived(patterns.map((pattern) => ({ pattern, view: describePattern(pattern) })));
+
+  const filteredRows = $derived.by(() => {
+    let filtered = rows;
+
+    if (kind !== 'all') {
+      filtered = filtered.filter((r) => r.pattern.pattern_type === kind);
     }
 
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter((p) => {
-        const dataStr = JSON.stringify(p.pattern_data).toLowerCase();
-        const contextStr = (p.context || '').toLowerCase();
-        return dataStr.includes(query) || contextStr.includes(query);
-      });
+    const query = searchQuery.trim().toLowerCase();
+    if (query) {
+      filtered = filtered.filter((r) =>
+        [r.view.summary, r.view.appliesTo, r.view.usedFor]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(query)
+      );
     }
 
     return filtered;
@@ -45,75 +69,80 @@
 </script>
 
 <div class="space-y-2">
-  <div class="flex items-center gap-2">
-    <div class="flex flex-1 items-center gap-2">
-      <Search class="h-4 w-4 text-muted-foreground" />
-      <Input bind:value={searchQuery} placeholder="Search patterns..." class="max-w-sm flex-1" />
+  <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+    <div class="relative flex-1 sm:max-w-sm">
+      <Search
+        class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+      />
+      <Input
+        bind:value={searchQuery}
+        placeholder="Search what Portal learned..."
+        aria-label="Search learned patterns"
+        class="pl-9"
+      />
     </div>
     <Select
-      options={[
-        { value: 'all', label: 'All Types' },
-        { value: 'command', label: 'Commands' },
-        { value: 'framework', label: 'Frameworks' },
-        { value: 'workflow', label: 'Workflows' },
-        { value: 'code', label: 'Code' },
-      ]}
-      defaultValue={patternsFilter}
-      onSelect={(value) => (patternsFilter = (value || 'all') as typeof patternsFilter)}
+      options={kindOptions}
+      bind:value={kind}
+      aria-label="Filter by kind"
+      class="sm:w-52 sm:shrink-0"
     />
   </div>
 
   <div class="max-h-[600px] space-y-2 overflow-y-auto">
-    {#each filteredPatterns as pattern (pattern.id)}
+    {#each filteredRows as { pattern, view } (pattern.id)}
       <Card class="p-4">
         <div class="flex items-start justify-between gap-4">
-          <div class="flex-1 space-y-2">
-            <div class="flex items-center gap-2">
-              <Badge variant="outline">
-                {getPatternTypeLabel(pattern.pattern_type)}
-              </Badge>
+          <div class="min-w-0 flex-1 space-y-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <Badge variant="outline">{kindLabel(pattern.pattern_type)}</Badge>
               {#if pattern.is_important}
                 <Badge variant="default" class="bg-yellow-500">
                   <Star class="mr-1 h-3 w-3" />
-                  Important
-                </Badge>
-              {/if}
-              {#if pattern.context}
-                <Badge variant="secondary">
-                  {pattern.context}
+                  Protected from cleanup
                 </Badge>
               {/if}
             </div>
-            <div class="max-h-32 overflow-y-auto rounded bg-muted p-2 font-mono text-sm text-xs">
-              {formatPatternData(pattern.pattern_data)}
-            </div>
-            <div class="flex items-center gap-4 text-xs text-muted-foreground">
+            <p class="text-sm font-medium break-words">{view.summary}</p>
+            <p class="text-xs text-muted-foreground">
+              {#if view.appliesTo}{view.appliesTo} &middot;
+              {/if}
+              {#if view.usedFor}
+                Used for: {view.usedFor}
+              {:else}
+                Recorded only: not used for suggestions yet
+              {/if}
+            </p>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
               <div class="flex items-center gap-1">
                 <TrendingUp class="h-3 w-3" />
-                Used {pattern.frequency}
-                {pattern.frequency === 1 ? 'time' : 'times'}
+                {timesSeen(pattern.frequency)}
               </div>
               <div class="flex items-center gap-1">
-                {#if pattern.success_rate >= 0.7}
-                  <CheckCircle2 class="h-3 w-3 text-green-500" />
-                {:else}
+                {#if confidenceLevel(pattern.success_rate) === 'low'}
                   <XCircle class="h-3 w-3 text-red-500" />
+                {:else}
+                  <CheckCircle2 class="h-3 w-3 text-green-500" />
                 {/if}
-                {(pattern.success_rate * 100).toFixed(0)}% success
+                {confidenceLabel(pattern.success_rate)}
               </div>
               {#if pattern.last_used}
                 <div class="flex items-center gap-1">
                   <Clock class="h-3 w-3" />
-                  {formatDate(pattern.last_used)}
+                  Last used {formatDate(pattern.last_used)}
                 </div>
               {/if}
             </div>
+            <RawData data={pattern.pattern_data} />
           </div>
           <Button
             variant="ghost"
             size="sm"
             onclick={() => onToggleImportant(pattern.id, !pattern.is_important)}
-            title={pattern.is_important ? 'Mark as not important' : 'Mark as important'}
+            title={pattern.is_important ? 'Allow cleanup to remove this' : 'Protect from cleanup'}
+            aria-label={pattern.is_important
+              ? 'Allow cleanup to remove this'
+              : 'Protect from cleanup'}
           >
             <Star class="h-4 w-4" fill={pattern.is_important ? 'currentColor' : 'none'} />
           </Button>
@@ -122,7 +151,7 @@
     {/each}
   </div>
 
-  {#if filteredPatterns.length === 0 && patterns.length > 0}
-    <div class="py-4 text-center text-sm text-muted-foreground">No patterns match your filter</div>
+  {#if filteredRows.length === 0 && patterns.length > 0}
+    <div class="py-4 text-center text-sm text-muted-foreground">Nothing matches your search</div>
   {/if}
 </div>

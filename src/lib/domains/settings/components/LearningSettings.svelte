@@ -1,5 +1,5 @@
 <!--
-	Learning Settings - ML Learning System Configuration
+	Learning Settings - what Portal remembers about your projects, and how much
 -->
 
 <script lang="ts">
@@ -71,10 +71,10 @@
   async function handleToggleEnabled() {
     try {
       await learningService.setMLEnabled(mlEnabled);
-      toast.success(`ML Learning ${mlEnabled ? 'enabled' : 'disabled'}`);
+      toast.success(`Learning turned ${mlEnabled ? 'on' : 'off'}`);
     } catch (error) {
       log.error('Failed to toggle ML enabled state', error);
-      toast.error('Failed to update ML enabled state');
+      toast.error('Could not change the learning setting');
       mlEnabled = !mlEnabled; // Revert
     }
   }
@@ -84,11 +84,11 @@
       mlIntensity = newIntensity;
       await learningService.setMLIntensity(newIntensity);
       toast.success(
-        `ML Intensity set to ${intensityOptions.find((o) => o.value === newIntensity)?.label}`
+        `Learning level set to ${intensityOptions.find((o) => o.value === newIntensity)?.label}`
       );
     } catch (error) {
       log.error('Failed to set ML intensity', error);
-      toast.error('Failed to update ML intensity');
+      toast.error('Could not change the learning level');
       await loadSettings(); // Reload to revert
     }
   }
@@ -139,36 +139,50 @@
 
 <div class="space-y-6">
   <SettingsSection
-    title="AI Provider Configuration"
-    description="AI provider settings have been moved to the dedicated AI page"
-    icon={Sparkles}
-    contentClass=""
+    title="How learning works"
+    description="Portal remembers how you set projects up so it can fill things in next time"
+    icon={Brain}
   >
-    <Button onclick={() => goto('/settings/ai')}>
-      <Sparkles class="mr-2 h-4 w-4" />
-      Go to AI Providers
-    </Button>
+    <ul class="list-disc space-y-2 pl-5 text-sm text-muted-foreground">
+      <li>
+        <span class="font-medium text-foreground">What it records:</span>
+        the framework, package manager, build and start commands and dev port you save on a project, the
+        frameworks, languages and package managers you add in Settings, and the commands you run in the
+        Terminal.
+      </li>
+      <li>
+        <span class="font-medium text-foreground">Where it shows up:</span>
+        New Project pre-fills commands and the port from past projects with the same stack, and the Frameworks,
+        Languages and Package Managers settings list the ones you use most under Recommended.
+      </li>
+      <li>
+        <span class="font-medium text-foreground">Where it is kept:</span>
+        in Portal's database on this computer. If you use Online sync, the things it learned go with that
+        backup (the activity history does not). Turn learning off below to stop it recording your project
+        setups and Terminal commands.
+      </li>
+    </ul>
   </SettingsSection>
 
   <Separator />
 
   <SettingsSection
-    title="Learning System Status"
-    description="Current state and activity of the ML learning system"
+    title="Status"
+    description="Whether Portal is recording, and at what level"
     icon={Activity}
   >
     <div class="flex items-center justify-between">
       <div class="flex items-center gap-2">
-        <Label for="ml-enabled" class="text-base font-medium">ML Learning Enabled</Label>
+        <Label for="ml-enabled" class="text-base font-medium">Learning</Label>
         {#if mlEnabled}
           <Badge variant="default" class="bg-green-500">
             <CheckCircle2 class="mr-1 h-3 w-3" />
-            Active
+            On
           </Badge>
         {:else}
           <Badge variant="secondary">
             <XCircle class="mr-1 h-3 w-3" />
-            Disabled
+            Off
           </Badge>
         {/if}
       </div>
@@ -182,25 +196,17 @@
 
     <Separator />
 
-    <div class="grid grid-cols-2 gap-4">
-      <div>
-        <Label class="text-sm text-muted-foreground">Current Intensity</Label>
-        {#if mlIntensity === null}
-          <Skeleton class="mt-1 h-6 rounded bg-muted" />
-        {:else}
-          {@const Icon = intensityIcons[mlIntensity]}
-          <div class="mt-1 flex items-center gap-2">
-            <Icon class="h-4 w-4" />
-            <span class="font-medium capitalize">{mlIntensity}</span>
-          </div>
-        {/if}
-      </div>
-      <div>
-        <Label class="text-sm text-muted-foreground">Initialized</Label>
-        <div class="mt-1">
-          <Badge variant="outline">Yes</Badge>
+    <div>
+      <Label class="text-sm text-muted-foreground">Level</Label>
+      {#if mlIntensity === null}
+        <Skeleton class="mt-1 h-6 rounded bg-muted" />
+      {:else}
+        {@const Icon = intensityIcons[mlIntensity]}
+        <div class="mt-1 flex items-center gap-2">
+          <Icon class="h-4 w-4" />
+          <span class="font-medium capitalize">{mlIntensity}</span>
         </div>
-      </div>
+      {/if}
     </div>
 
     {#if lastUpdate}
@@ -211,14 +217,15 @@
   </SettingsSection>
 
   <SettingsSection
-    title="Resource Usage Control"
-    description="Balance between learning intelligence and system performance"
+    title="What Portal remembers"
+    description="Pick how much Portal may record. Changes apply as soon as you pick one."
     icon={Settings}
   >
     <div class="space-y-2">
-      <Label>ML Intensity Level</Label>
+      <Label for="learning-level">Level</Label>
       {#if mlIntensity !== null}
         <Select
+          id="learning-level"
           options={intensityOptions.map((o) => ({
             value: o.value,
             label: `${o.label} - ${o.description}`,
@@ -239,7 +246,7 @@
 
     {#if !mlEnabled}
       <div class="rounded-md bg-muted p-3 text-sm text-muted-foreground">
-        Enable ML Learning above to adjust intensity settings.
+        Turn learning on above to change the level.
       </div>
     {/if}
   </SettingsSection>
@@ -254,4 +261,18 @@
   />
 
   <LearningDashboard />
+
+  <Separator />
+
+  <SettingsSection
+    title="AI Provider Configuration"
+    description="AI provider settings have been moved to the dedicated AI page"
+    icon={Sparkles}
+    contentClass=""
+  >
+    <Button onclick={() => goto('/settings/ai')}>
+      <Sparkles class="mr-2 h-4 w-4" />
+      Go to AI Providers
+    </Button>
+  </SettingsSection>
 </div>

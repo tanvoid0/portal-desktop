@@ -49,7 +49,7 @@
   import { toast } from '$lib/utils/toast';
   import { projectIconRegistry } from '$lib/domains/projects/utils/iconRegistry';
   import { logger } from '$lib/domains/shared/services/logger';
-  import { confirmAction } from '$lib/utils/confirm';
+  import { confirmDeleteProject } from '$lib/domains/projects/utils/deleteProject';
   import { breadcrumbActions } from '$lib/domains/shared/stores/breadcrumbStore';
   import RefreshCw from '~icons/fa6-solid/rotate';
   import { syncAll } from '$lib/domains/projects/state/syncAll.svelte';
@@ -292,17 +292,14 @@
   };
 
   const handleProjectDelete = async (project: Project) => {
-    const confirmed = await confirmAction(
-      `Are you sure you want to delete "${project.name}"?`,
-      'Delete project'
-    );
-    if (confirmed) {
-      try {
-        await projectService.deleteProject(project.id);
-        log.info('Project deleted', { id: project.id, name: project.name });
-      } catch (error) {
-        log.error('Failed to delete project', error);
-      }
+    if (!(await confirmDeleteProject(project))) return;
+    try {
+      await projectService.deleteProject(project.id);
+      log.info('Project deleted', { id: project.id, name: project.name });
+      toast.success(`Deleted ${project.name} from Portal`, 'The folder on disk was not touched.');
+    } catch (error) {
+      log.error('Failed to delete project', error);
+      toast.error(`Could not delete ${project.name}`, error);
     }
   };
 </script>

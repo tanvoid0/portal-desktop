@@ -23,14 +23,3 @@ export function formatPatternData(data: Record<string, unknown>): string {
     return String(data);
   }
 }
-
-export function getPatternTypeLabel(type: string): string {
-  return type.charAt(0).toUpperCase() + type.slice(1);
-}
-
-export function getEventTypeLabel(type: string): string {
-  return type
-    .split('_')
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(' ');
-}

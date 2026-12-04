@@ -24,47 +24,40 @@
 </script>
 
 <SettingsSection
-  title="Memory Usage"
-  description="Storage and retention statistics"
+  title="Stored data"
+  description="How much Portal has stored, and what can be cleaned up"
   icon={Database}
 >
   {#if memoryStats}
-    <div class="grid grid-cols-3 gap-4">
+    <div class="grid grid-cols-2 gap-4">
       <div>
-        <Label class="text-sm text-muted-foreground">Learning Events</Label>
+        <Label class="text-sm text-muted-foreground">Activity entries</Label>
         <div class="mt-1 text-2xl font-bold">
           {formatNumber(memoryStats.total_events)}
         </div>
         <div class="text-xs text-muted-foreground">
-          Retention: {memoryStats.events_retention_days} days
+          Kept for {memoryStats.events_retention_days} days
         </div>
       </div>
       <div>
-        <Label class="text-sm text-muted-foreground">Patterns Learned</Label>
+        <Label class="text-sm text-muted-foreground">Things learned</Label>
         <div class="mt-1 text-2xl font-bold">
           {formatNumber(memoryStats.total_patterns)}
         </div>
         <div class="text-xs text-muted-foreground">
-          Max: {formatNumber(memoryStats.max_patterns_per_type)} per type
+          Up to {formatNumber(memoryStats.max_patterns_per_type)} of each kind
         </div>
-      </div>
-      <div>
-        <Label class="text-sm text-muted-foreground">Preferences</Label>
-        <div class="mt-1 text-2xl font-bold">
-          {formatNumber(memoryStats.total_preferences)}
-        </div>
-        <div class="text-xs text-muted-foreground">User preferences stored</div>
       </div>
     </div>
 
     {#if cleanupPreview}
       <Separator />
       <div class="space-y-2">
-        <Label class="text-sm">Pending Cleanup</Label>
+        <Label class="text-sm">Ready to clean up</Label>
         <div class="flex items-center justify-between text-sm">
           <span class="text-muted-foreground">
-            {cleanupPreview.events_to_delete} events, {cleanupPreview.patterns_to_delete}
-            patterns
+            {cleanupPreview.events_to_delete} activity entries and {cleanupPreview.patterns_to_delete}
+            learned items are old or rarely useful
           </span>
           <Button
             variant="outline"

@@ -43,7 +43,9 @@
 </svelte:head>
 
 <div class="space-y-6">
-  {#if d.loading}
+  {#if d.removing}
+    <PageLoading message="Deleting project..." />
+  {:else if d.loading}
     <PageLoading message="Loading project details..." />
   {:else if d.error}
     <PageError title="Failed to load project" message={d.error} onRetry={d.reloadProject} />
@@ -78,6 +80,7 @@
           onDeploy={d.handleDeploy}
           onToggleStar={d.handleToggleStar}
           onRedetect={d.handleRedetect}
+          onDelete={d.handleDelete}
         />
       {/snippet}
     </PageHeader>
