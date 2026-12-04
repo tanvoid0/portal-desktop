@@ -42,11 +42,12 @@ const AUTO_KEY = 'portal.syncAll.autoReview';
 const JOB_ID = 'sync-review';
 const log = logger.createScoped('SyncTriage');
 
+/** Off until chosen. A saved 'on' or 'off' is a choice and is kept as is. */
 function readAuto(): boolean {
   try {
-    return localStorage.getItem(AUTO_KEY) !== 'off';
+    return localStorage.getItem(AUTO_KEY) === 'on';
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -87,7 +88,7 @@ class SyncTriageState {
     }
   }
 
-  /** A full sync, then (by default) a review of whatever is left over. */
+  /** A full sync, then (if switched on) a review of whatever is left over. */
   async run(snapshotPassword: string | null) {
     if (syncAll.running) return;
     // A refused or failed sync leaves the reviews as they were.
