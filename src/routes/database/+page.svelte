@@ -17,6 +17,7 @@
   import ResultGrid from '$lib/domains/database/components/ResultGrid.svelte';
   import MongoPane from '$lib/domains/database/components/MongoPane.svelte';
   import RedisPane from '$lib/domains/database/components/RedisPane.svelte';
+  import { redisEditable } from '$lib/domains/database/utils/editScope';
   import SourceNode from '$lib/domains/database/components/SourceNode.svelte';
 
   const PAGE_SIZE = 100;
@@ -143,7 +144,7 @@
                 <RedisPane
                   sourceId={sel.sourceId}
                   db={Number(sel.db)}
-                  editable={selectedSource.editable}
+                  editable={redisEditable(selectedSource, sel.db ?? '')}
                 />
               {/key}
             {:else if sel.db}
@@ -152,7 +153,7 @@
                   sourceId={sel.sourceId}
                   db={sel.db}
                   collection={sel.table}
-                  editable={selectedSource?.editable}
+                  scopes={selectedSource?.editableScopes}
                 />
               {/key}
             {:else if rows.isPending}

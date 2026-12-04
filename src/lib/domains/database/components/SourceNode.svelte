@@ -110,19 +110,21 @@
     <span class="min-w-0 flex-1 break-words">{source.label}</span>
     <Badge variant="outline" class="shrink-0 text-[10px] font-normal">{engine.label}</Badge>
   </div>
-  <div class="flex items-center gap-2 px-2 text-xs text-muted-foreground">
-    <Switch
-      id="{uid}-edit"
-      checked={source.editable}
-      onCheckedChange={(v) => toggleEdit.mutate(v)}
-      disabled={toggleEdit.isPending}
-      aria-label="Enable editing for {source.label}"
-      class="shrink-0"
-    />
-    <Label for="{uid}-edit" class="text-xs font-normal">
-      {source.editable ? 'Editing enabled' : 'Enable editing'}
-    </Label>
-  </div>
+  {#if isSql}
+    <div class="flex items-center gap-2 px-2 text-xs text-muted-foreground">
+      <Switch
+        id="{uid}-edit"
+        checked={source.editable}
+        onCheckedChange={(v) => toggleEdit.mutate(v)}
+        disabled={toggleEdit.isPending}
+        aria-label="Enable editing for {source.label}"
+        class="shrink-0"
+      />
+      <Label for="{uid}-edit" class="text-xs font-normal">
+        {source.editable ? 'Editing enabled' : 'Enable editing'}
+      </Label>
+    </div>
+  {/if}
   {#if isRedis}
     {#if redisDbs.isPending}
       <p class="px-6 text-xs text-muted-foreground">Loading...</p>
