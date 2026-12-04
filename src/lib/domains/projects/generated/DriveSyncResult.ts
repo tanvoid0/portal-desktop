@@ -9,4 +9,10 @@ conflicts: Array<string>,
 /**
  * Files that could not be read or written.
  */
-failures: Array<string>, filesCopied: number, bytesCopied: number, };
+failures: Array<string>, 
+/**
+ * Git data that exists only on the drive copy (refs, notes, remotes). When
+ * not empty nothing was copied: the update waits for the user to confirm
+ * that these are deleted.
+ */
+pendingRemovals: Array<string>, filesCopied: number, bytesCopied: number, };

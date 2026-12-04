@@ -154,6 +154,7 @@ pub async fn drive_sync_apply(
     project_id: i32,
     direction: DriveSyncDirection,
     force: bool,
+    confirm_removal: Option<bool>,
     db: State<'_, Arc<DatabaseManager>>,
 ) -> Result<DriveSyncResult, String> {
     let subject = Subject::load(db.inner(), project_id).await?;
@@ -168,11 +169,12 @@ pub async fn drive_sync_apply(
         }
         let mount = Path::new(&volume.mount_point);
         match direction {
-            DriveSyncDirection::ToDrive => drive_sync::to_drive(
+            DriveSyncDirection::ToDrive => drive_sync::to_drive_confirmed(
                 &subject.path,
                 mount,
                 &subject.name,
                 force,
+                confirm_removal.unwrap_or(false),
                 volume.available_bytes,
             ),
             DriveSyncDirection::ToLocal => drive_sync::to_local(&subject.path, mount),

@@ -16,12 +16,14 @@ export function applyDriveSync(
   drive: string,
   projectId: number,
   direction: DriveSyncDirection,
-  force: boolean
+  force: boolean,
+  confirmRemoval = false
 ): Promise<DriveSyncResult> {
   return invokeClient.post<DriveSyncResult>('drive_sync_apply', {
     drive,
     projectId,
     direction,
     force,
+    confirmRemoval,
   });
 }
