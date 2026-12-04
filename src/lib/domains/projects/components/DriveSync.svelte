@@ -6,6 +6,7 @@
   import { toast } from '$lib/utils/toast';
   import { getErrorMessage } from '$lib/utils/errorMessage';
   import { formatFileSize } from '$lib/utils/fileSize';
+  import { confirmAction } from '$lib/utils/confirm';
   import { applyDriveSync } from '../api/driveSyncApi';
   import type { DriveSyncDirection } from '../generated/DriveSyncDirection';
 
@@ -53,7 +54,26 @@
     job.busy = id;
     const status = queryKeys.driveSync.status(drive, id);
     try {
-      const result = await applyDriveSync(drive, id, direction, force);
+      let result = await applyDriveSync(drive, id, direction, force);
+      if (result.pendingRemovals.length > 0) {
+        // Nothing was copied. Show exactly what would be deleted and ask first.
+        const ok = await confirmAction(
+          `Updating the drive copy deletes this git data that exists only on the drive:\n\n${result.pendingRemovals.join('\n')}\n\nContinue?`,
+          'Delete drive-only git data',
+          { destructive: true, confirmLabel: 'Update and delete' }
+        );
+        if (!ok) {
+          outcomes[outcomeKey(drive, id)] = {
+            lines: [
+              'Not updated: drive-only git data would be deleted.',
+              ...result.pendingRemovals,
+            ],
+            problem: true,
+          };
+          return { ok: false };
+        }
+        result = await applyDriveSync(drive, id, direction, force, true);
+      }
       queryClient.setQueryData(status, result.status);
       const problems = [...result.failures, ...result.conflicts];
       outcomes[outcomeKey(drive, id)] = {
@@ -104,7 +124,6 @@
   import { Input } from '$lib/components/ui/input';
   import Select from '$lib/components/ui/select.svelte';
   import { PageEmpty, PageError, PageLoading } from '$lib/components/shell';
-  import { confirmAction } from '$lib/utils/confirm';
   import HardDrive from '~icons/fa6-solid/hard-drive';
   import RefreshCw from '~icons/fa6-solid/rotate';
   import { fetchDriveStatus, fetchSyncDrives } from '../api/driveSyncApi';

@@ -11,8 +11,9 @@
 //! inside a project (root, nested, submodule) is tracked on its own: a commit
 //! that exists only on the drive is never mirrored over.
 //!
-//! ponytail: drive-only tags are not carried to the PC, and the next copy to the
-//! drive removes them. Carry `refs/tags` next to branches if that matters.
+//! Drive-only tags, custom refs, notes and remotes are not carried to the PC and
+//! the next copy to the drive removes them, so `to_drive` lists them and does
+//! nothing until the caller confirms (`drive_only_git`).
 //! ponytail: a rebased / amended / reset commit on the PC still counts as
 //! "only on the drive" (tips are compared, not history of syncs).
 //! ponytail: a run with failures deletes nothing, so a project holding a file
@@ -180,6 +181,11 @@ pub struct DriveSyncResult {
     pub conflicts: Vec<String>,
     /// Files that could not be read or written.
     pub failures: Vec<String>,
+    /// Git data that exists only on the drive copy (refs, notes, remotes). When
+    /// not empty nothing was copied: the update waits for the user to confirm
+    /// that these are deleted.
+    #[serde(default)]
+    pub pending_removals: Vec<String>,
     #[ts(type = "number")]
     pub files_copied: u64,
     #[ts(type = "number")]
@@ -212,7 +218,12 @@ fn join(root: &Path, rel: &str) -> PathBuf {
 /// `nul`, `con.txt`, `com1`...: Windows opens a plain path to one as a device,
 /// so a file really named that (git and Unix tools make them) cannot be read.
 fn is_device_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
     matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || matches!(stem.as_bytes(), [b'C', b'O', b'M', n] | [b'L', b'P', b'T', n] if (b'1'..=b'9').contains(n))
 }
@@ -1758,13 +1769,72 @@ thread_local! {
     static AFTER_WALK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = Default::default();
 }
 
+/// Git data a copy to the drive would delete: refs other than branches and the
+/// stash, and remotes, that the drive repo has and this PC's lacks. Notes are
+/// refs under `refs/notes`. Branches are guarded by the state check instead.
+fn drive_only_git(local: &Path, replica: &Path, rel: &str) -> Vec<String> {
+    let (here, there) = (join(local, rel), join(replica, rel));
+    if !is_repo(&here) || !is_repo(&there) {
+        return Vec::new();
+    }
+    let refs = |repo: &Path| -> BTreeSet<String> {
+        git_at(repo, None, &["for-each-ref", "--format=%(refname)"])
+            .unwrap_or_default()
+            .lines()
+            .filter(|r| !r.starts_with("refs/heads/") && *r != "refs/stash")
+            .map(str::to_string)
+            .collect()
+    };
+    let remotes = |repo: &Path| -> BTreeSet<String> {
+        git_at(repo, None, &["remote"])
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    };
+    let label = if rel.is_empty() {
+        String::new()
+    } else {
+        format!("{rel}: ")
+    };
+    let mut out = Vec::new();
+    let mine = refs(&here);
+    for r in refs(&there).difference(&mine) {
+        let kind = if r.starts_with("refs/notes/") {
+            "note"
+        } else {
+            "ref"
+        };
+        out.push(format!("{label}{kind} {r}"));
+    }
+    let mine = remotes(&here);
+    for r in remotes(&there).difference(&mine) {
+        out.push(format!("{label}remote {r}"));
+    }
+    out
+}
+
 /// Mirrors the project onto the drive. Refuses to run over changes this PC does
-/// not have unless `force`. `free` is the space left on the drive.
+/// not have unless `force`. `free` is the space left on the drive. Without
+/// `force` it also does nothing, and lists them in `pending_removals`, while the
+/// drive holds git data this PC lacks; use `to_drive_confirmed` after asking.
 pub fn to_drive(
     local: &Path,
     mount: &Path,
     name: &str,
     force: bool,
+    free: u64,
+) -> Result<DriveSyncResult, String> {
+    to_drive_confirmed(local, mount, name, force, false, free)
+}
+
+/// `to_drive`; `confirmed` means the user has seen `pending_removals` and agreed.
+pub fn to_drive_confirmed(
+    local: &Path,
+    mount: &Path,
+    name: &str,
+    force: bool,
+    confirmed: bool,
     free: u64,
 ) -> Result<DriveSyncResult, String> {
     precheck(local, mount)?;
@@ -1820,6 +1890,27 @@ pub fn to_drive(
     prune(&mut dst, &foreign, &src);
     if src.files.is_empty() && !dst.files.is_empty() {
         return Err("The folder on this PC is empty; not clearing the drive copy".into());
+    }
+    if !force && !confirmed {
+        let lost: Vec<String> = dst
+            .repos
+            .iter()
+            .flat_map(|rel| drive_only_git(local, &replica, rel))
+            .collect();
+        if !lost.is_empty() {
+            // Nothing has been written yet.
+            return Ok(DriveSyncResult {
+                status: final_status(local, mount),
+                notes: vec![
+                    "Not updated: these exist only on the drive and would be deleted.".into(),
+                ],
+                conflicts: Vec::new(),
+                failures: Vec::new(),
+                pending_removals: cap(lost),
+                files_copied: 0,
+                bytes_copied: 0,
+            });
+        }
     }
     let me = owner(local);
     let mut state = load_state(mount, &t.key);
@@ -2096,6 +2187,7 @@ pub fn to_drive(
         notes,
         conflicts: Vec::new(),
         failures,
+        pending_removals: Vec::new(),
         files_copied,
         bytes_copied,
     })
@@ -2614,6 +2706,7 @@ pub fn to_local(local: &Path, mount: &Path) -> Result<DriveSyncResult, String> {
         notes: cap(log.notes),
         conflicts: cap(log.conflicts),
         failures: cap(log.failures),
+        pending_removals: Vec::new(),
         files_copied,
         bytes_copied,
     })

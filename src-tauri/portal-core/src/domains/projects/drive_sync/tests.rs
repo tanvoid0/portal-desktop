@@ -108,7 +108,10 @@ fn a_file_with_a_device_name_is_copied() {
     let f = Fx::plain();
     fs::write(verbatim(&f.local.join("nul")), "data").unwrap();
     f.push();
-    assert_eq!(fs::read_to_string(join(&f.replica(), "nul")).unwrap(), "data");
+    assert_eq!(
+        fs::read_to_string(join(&f.replica(), "nul")).unwrap(),
+        "data"
+    );
     assert_eq!(f.state().state, S::InSync);
 }
 
@@ -966,4 +969,36 @@ fn failed_fast_forward_leaves_the_index_as_it_was() {
     let before = index();
     assert!(fast_forward(&f.local, "next").is_err());
     assert_eq!(index(), before);
+}
+
+/// QA-239: git data made only on the drive is listed, and nothing is touched,
+/// until the update is confirmed.
+#[test]
+fn drive_only_git_data_needs_confirmation() {
+    let f = Fx::git();
+    f.push();
+    let rep = f.replica();
+    sh(&rep, &["notes", "add", "-m", "drive note", "HEAD"]);
+    sh(&rep, &["update-ref", "refs/keep/wip", "HEAD"]);
+    sh(
+        &rep,
+        &["remote", "add", "other", "https://example.invalid/r.git"],
+    );
+    write(&f.local, "b.txt", "two");
+
+    let r = to_drive(&f.local, f.drive.path(), "proj", false, u64::MAX).unwrap();
+    let all = r.pending_removals.join("\n");
+    assert!(all.contains("note refs/notes/commits"), "{all}");
+    assert!(all.contains("ref refs/keep/wip"), "{all}");
+    assert!(all.contains("remote other"), "{all}");
+    assert_eq!(r.files_copied, 0);
+    assert!(!rep.join("b.txt").exists());
+    assert!(!sh(&rep, &["remote"]).is_empty());
+    assert!(!sh(&rep, &["for-each-ref", "refs/keep"]).is_empty());
+
+    let r = to_drive_confirmed(&f.local, f.drive.path(), "proj", false, true, u64::MAX).unwrap();
+    assert!(r.pending_removals.is_empty());
+    assert!(rep.join("b.txt").exists());
+    assert!(sh(&rep, &["remote"]).is_empty());
+    assert!(sh(&rep, &["for-each-ref", "refs/keep", "refs/notes"]).is_empty());
 }
