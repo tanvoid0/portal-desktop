@@ -16,7 +16,7 @@
     checked: boolean;
   }
   const uid = $props.id();
-  let { sourceId, scope, target, checked }: Props = $props();
+  const { sourceId, scope, target, checked }: Props = $props();
 
   const client = useQueryClient();
   const toggle = createMutation(() => ({
