@@ -3,6 +3,7 @@
   import { Input } from '$lib/components/ui/input';
   import { Label } from '$lib/components/ui/label';
   import Select from '$lib/components/ui/select.svelte';
+  import TaskProjectSelect from './TaskProjectSelect.svelte';
   import {
     TASK_STATUS_OPTIONS,
     TASK_PRIORITY_OPTIONS,
@@ -17,6 +18,10 @@
     priority: TaskPriority;
     type: string;
     dueDate: string;
+    /** Linked project id; '' = no project. */
+    projectId: string;
+    /** The task is linked to a document, which picking a project replaces. */
+    hasDocumentLink?: boolean;
   }
   let {
     title = $bindable(),
@@ -25,6 +30,8 @@
     priority = $bindable(),
     type = $bindable(),
     dueDate = $bindable(),
+    projectId = $bindable(),
+    hasDocumentLink = false,
   }: Props = $props();
 </script>
 
@@ -40,6 +47,14 @@
       bind:value={description}
       placeholder="Enter task description..."
       rows={4}
+    />
+  </div>
+  <div>
+    <Label for="edit-project">Project</Label>
+    <TaskProjectSelect
+      id="edit-project"
+      bind:value={projectId}
+      replacesDocument={hasDocumentLink}
     />
   </div>
   <div class="grid grid-cols-1 gap-4 @md:grid-cols-2">

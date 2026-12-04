@@ -119,6 +119,8 @@ export interface UpdateTaskRequest {
   parentId?: string;
   resourceId?: string;
   resourceType?: string;
+  /** Removes the project/document link. resourceId/resourceType alone can only set one. */
+  clearResource?: boolean;
   dueDate?: Date;
   // New practical fields
   estimatedTime?: number;

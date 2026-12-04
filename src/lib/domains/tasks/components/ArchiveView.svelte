@@ -34,7 +34,10 @@
   async function restore(task: Task) {
     try {
       await taskActions.updateTask(task.id, { status: 'pending' });
-      toastActions.success('Task restored', `"${task.title}" is back in Backlog`);
+      toastActions.success(
+        'Task restored',
+        `"${task.title}" is back in ${taskStatusLabel('pending')}`
+      );
     } catch (err) {
       toastActions.error(
         'Failed to restore task',

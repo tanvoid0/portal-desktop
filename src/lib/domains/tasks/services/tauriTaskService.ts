@@ -60,6 +60,8 @@ export interface TauriUpdateTaskCommand {
   parent_id: number | null;
   resource_id: string | null;
   resource_type: string | null;
+  /** true removes the project/document link; null leaves it alone. */
+  clear_resource: boolean | null;
   due_date: string | null;
   // New advanced fields
   estimated_time: number | null;
@@ -162,6 +164,7 @@ function convertTaskToTauriUpdateCommand(task: UpdateTaskRequest): TauriUpdateTa
     parent_id: task.parentId ? parseInt(task.parentId) : null,
     resource_id: task.resourceId || null,
     resource_type: task.resourceType || null,
+    clear_resource: task.clearResource ? true : null,
     due_date: task.dueDate ? task.dueDate.toISOString() : null,
     // New advanced fields
     estimated_time: task.estimatedTime || null,

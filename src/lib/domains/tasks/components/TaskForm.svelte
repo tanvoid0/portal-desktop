@@ -21,15 +21,19 @@
   import TaskFormField from './TaskFormField.svelte';
   import TaskTagInput from './TaskTagInput.svelte';
   import TaskFormAdvanced from './TaskFormAdvanced.svelte';
+  import TaskProjectSelect from './TaskProjectSelect.svelte';
+  import { linkedProjectId, taskLinkPatch } from '../utils/taskProject';
 
   interface Props {
     task?: Task;
     onSave?: (task: Task) => void;
     onCancel?: () => void;
     parentId?: string;
+    /** Project to start a new task in (e.g. the board's current project). Ignored when editing. */
+    defaultProjectId?: string;
   }
 
-  let { task, onSave, onCancel, parentId }: Props = $props();
+  let { task, onSave, onCancel, parentId, defaultProjectId }: Props = $props();
 
   // Form state
   let title = $state(task?.title || '');
@@ -52,7 +56,8 @@
   let blockedBy = $state<string[]>(task?.blockedBy || []);
   let blocks = $state<string[]>(task?.blocks || []);
 
-  // Document linking
+  // The task's one link slot holds a project or a document, so choosing one drops the other.
+  let projectId = $state(task ? linkedProjectId(task) : (defaultProjectId ?? ''));
   let linkedDocumentId = $state<number | null>(
     task?.resourceType === ResourceType.DOCUMENT && task?.resourceId
       ? parseInt(task.resourceId)
@@ -113,9 +118,11 @@
         type: type.trim() || undefined,
         ...(dueDate ? { dueDate: new Date(dueDate) } : {}),
         ...(parentId ? { parentId } : {}),
-        // Document linking
-        resourceId: linkedDocumentId ? linkedDocumentId.toString() : undefined,
-        resourceType: linkedDocumentId ? ResourceType.DOCUMENT : undefined,
+        // Project / document link (only what changed; clearResource removes one)
+        ...taskLinkPatch(task, {
+          projectId,
+          documentId: linkedDocumentId ? linkedDocumentId.toString() : '',
+        }),
         // New advanced fields
         estimatedTime: estimatedTime || undefined,
         actualTime: actualTime || undefined,
@@ -184,6 +191,17 @@
         placeholder="Enter task description..."
         rows={3}
         class={errors.description ? 'border-destructive' : ''}
+      />
+    </TaskFormField>
+
+    <TaskFormField label="Project" for="project">
+      <TaskProjectSelect
+        id="project"
+        bind:value={projectId}
+        replacesDocument={!!linkedDocumentId}
+        onSelect={(id) => {
+          if (id) linkedDocumentId = null;
+        }}
       />
     </TaskFormField>
 
@@ -260,6 +278,7 @@
         selectedDocumentId={linkedDocumentId}
         onSelect={(doc) => {
           linkedDocumentId = doc?.id || null;
+          if (linkedDocumentId) projectId = '';
         }}
         onCreateNew={() => {
           // Create new document and link it

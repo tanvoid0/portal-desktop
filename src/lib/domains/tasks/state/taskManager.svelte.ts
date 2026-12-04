@@ -166,7 +166,9 @@ export class TaskManagerState {
   };
 
   handleTaskCreate = () => {
-    goto('/tasks/create');
+    const project = this.selectedProject;
+    const inProject = project !== 'all' && project !== 'none';
+    goto(inProject ? `/tasks/create?project=${encodeURIComponent(project)}` : '/tasks/create');
   };
 
   toggleStatusFilter = (status: TaskStatus) => {
