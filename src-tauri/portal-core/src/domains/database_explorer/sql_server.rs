@@ -23,8 +23,8 @@
 
 use async_trait::async_trait;
 use serde_json::Value;
-use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlRow};
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow};
+use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlRow, MySqlSslMode};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow, PgSslMode};
 use sqlx::{Column, MySqlPool, PgPool, Row, TypeInfo};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -60,6 +60,9 @@ pub struct SqlServerDriver {
     user: String,
     password: String,
     database: String,
+    /// The credential's `ssl` flag: require TLS (no plaintext fallback, no
+    /// certificate verification). Off keeps sqlx's opportunistic default.
+    tls: bool,
 }
 
 impl SqlServerDriver {
@@ -71,6 +74,7 @@ impl SqlServerDriver {
         user: String,
         password: String,
         database: String,
+        tls: bool,
     ) -> Result<Self, String> {
         Ok(Self {
             engine: Engine::parse(engine)?,
@@ -79,10 +83,11 @@ impl SqlServerDriver {
             user,
             password,
             database,
+            tls,
         })
     }
 
-    async fn pg_pool(&self) -> Result<PgPool, String> {
+    fn pg_options(&self) -> PgConnectOptions {
         let mut opts = PgConnectOptions::new()
             .host(&self.host)
             .port(self.port)
@@ -93,15 +98,13 @@ impl SqlServerDriver {
         if !self.database.is_empty() {
             opts = opts.database(&self.database);
         }
-        PgPoolOptions::new()
-            .max_connections(2)
-            .acquire_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
-            .connect_with(opts)
-            .await
-            .map_err(|e| friendly_connect_error(e.to_string()))
+        if self.tls {
+            opts = opts.ssl_mode(PgSslMode::Require);
+        }
+        opts
     }
 
-    async fn my_pool(&self) -> Result<MySqlPool, String> {
+    fn my_options(&self) -> MySqlConnectOptions {
         let mut opts = MySqlConnectOptions::new()
             .host(&self.host)
             .port(self.port)
@@ -112,13 +115,60 @@ impl SqlServerDriver {
         if !self.database.is_empty() {
             opts = opts.database(&self.database);
         }
+        if self.tls {
+            opts = opts.ssl_mode(MySqlSslMode::Required);
+        }
+        opts
+    }
+
+    /// Connect error as text. With TLS required, a refusal by a server that has
+    /// none is spelled out instead of sqlx's terse text.
+    fn connect_error(&self, e: sqlx::Error) -> String {
+        let raw = e.to_string();
+        if self.tls && is_tls_refusal(&raw) {
+            crate::log_warn!(
+                "DbExplorer",
+                "SQL TLS connection to {}:{} failed: {raw}",
+                self.host,
+                self.port
+            );
+            return tls_failure_message(&self.host, self.port);
+        }
+        friendly_connect_error(raw)
+    }
+
+    async fn pg_pool(&self) -> Result<PgPool, String> {
+        let opts = self.pg_options();
+        PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
+            .connect_with(opts)
+            .await
+            .map_err(|e| self.connect_error(e))
+    }
+
+    async fn my_pool(&self) -> Result<MySqlPool, String> {
+        let opts = self.my_options();
         MySqlPoolOptions::new()
             .max_connections(2)
             .acquire_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
             .connect_with(opts)
             .await
-            .map_err(|e| friendly_connect_error(e.to_string()))
+            .map_err(|e| self.connect_error(e))
     }
+}
+
+fn tls_failure_message(host: &str, port: u16) -> String {
+    format!(
+        "Could not connect to {host}:{port} over TLS. The server may not accept TLS (this          credential has SSL turned on), or it may be unreachable."
+    )
+}
+
+/// sqlx's wording when TLS is required but the server has none (or the handshake
+/// failed). Auth and refused-connection errors keep their own hints.
+fn is_tls_refusal(raw: &str) -> bool {
+    let l = raw.to_lowercase();
+    l.contains("tls") || l.contains("ssl")
 }
 
 /// What to tell the user when a source that guessed default credentials (SDK /
@@ -846,6 +896,25 @@ fn my_column(r: &MySqlRow, pk_names: &HashSet<String>) -> ColumnInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn driver(engine: &str, tls: bool) -> SqlServerDriver {
+        SqlServerDriver::new(engine, "h".into(), 1, "u".into(), "p".into(), "d".into(), tls).unwrap()
+    }
+
+    #[test]
+    fn ssl_flag_requires_tls_and_off_keeps_the_default() {
+        assert!(matches!(driver("postgres", true).pg_options().get_ssl_mode(), PgSslMode::Require));
+        assert!(matches!(driver("postgres", false).pg_options().get_ssl_mode(), PgSslMode::Prefer));
+        assert!(matches!(driver("mysql", true).my_options().get_ssl_mode(), MySqlSslMode::Required));
+        assert!(matches!(driver("mysql", false).my_options().get_ssl_mode(), MySqlSslMode::Preferred));
+    }
+
+    #[test]
+    fn tls_refusal_gets_a_plain_message_only_when_tls_is_required() {
+        let e = || sqlx::Error::Tls("server does not support TLS".into());
+        assert_eq!(driver("postgres", true).connect_error(e()), tls_failure_message("h", 1));
+        assert_ne!(driver("postgres", false).connect_error(e()), tls_failure_message("h", 1));
+    }
 
     #[test]
     fn quotes_identifiers_per_engine() {

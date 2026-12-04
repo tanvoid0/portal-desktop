@@ -39,8 +39,9 @@ pub struct ServerConn {
     pub database: String,
     pub password: PasswordRef,
     /// Connect over TLS: the vault credential's `ssl` flag, or (Redis) a `rediss://`
-    /// connection string. Read by the MongoDB and Redis drivers; the SQL drivers
-    /// leave TLS to sqlx's defaults.
+    /// connection string. Read by every driver. For Postgres and MySQL it means
+    /// "require TLS" (fails against a server without it; the certificate is not
+    /// verified). Without it sqlx's opportunistic default applies.
     pub tls: bool,
     pub label: String,
     /// Human detail shown in the UI — never includes the password.

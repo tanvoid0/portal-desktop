@@ -28,8 +28,9 @@ async fn open_driver(
         dbx::Source::Sqlite { path, .. } => Ok(Box::new(dbx::SqliteDriver { path })),
         dbx::Source::Server(s) => {
             let password = password_of(s.password, db, session).await?;
-            let driver =
-                dbx::SqlServerDriver::new(&s.engine, s.host, s.port, s.user, password, s.database)?;
+            let driver = dbx::SqlServerDriver::new(
+                &s.engine, s.host, s.port, s.user, password, s.database, s.tls,
+            )?;
             Ok(Box::new(driver))
         }
     }
