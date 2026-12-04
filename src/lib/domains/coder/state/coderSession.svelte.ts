@@ -935,6 +935,9 @@ class CoderSessionState {
       await this.setMultitaskMode(true);
     } else if (this.thread?.thread_kind === 'coordinator') {
       await this.setMultitaskMode(false);
+    } else {
+      // No coordinator thread (e.g. New session): still drop the session flag (QA-135).
+      this.multitaskMode = false;
     }
   }
 
