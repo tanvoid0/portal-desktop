@@ -1,0 +1,191 @@
+import { describe, expect, it } from 'vitest';
+import type { LearnedPattern, LearningEvent } from '$lib/domains/learning';
+import {
+  confidenceLabel,
+  confidenceLevel,
+  describeEvent,
+  describePattern,
+  parseContext,
+  timesSeen,
+} from './describe';
+
+function pattern(over: Partial<LearnedPattern>): LearnedPattern {
+  return {
+    id: 1,
+    pattern_type: 'config',
+    pattern_data: {},
+    context: null,
+    frequency: 1,
+    last_used: null,
+    success_rate: 1,
+    created_at: '2026-12-01T00:00:00Z',
+    ...over,
+  };
+}
+
+describe('parseContext', () => {
+  it('reads framework and package manager', () => {
+    expect(parseContext('fw_next.js_pm_pnpm')).toMatchObject({
+      framework: 'next.js',
+      packageManager: 'pnpm',
+    });
+  });
+
+  it('keeps multi-word frameworks together', () => {
+    expect(parseContext('fw_react_native_pm_npm')).toMatchObject({
+      framework: 'react native',
+      packageManager: 'npm',
+    });
+  });
+
+  it('reads a package manager on its own', () => {
+    expect(parseContext('pm_npm')).toMatchObject({ framework: null, packageManager: 'npm' });
+  });
+
+  it('reads a settings category', () => {
+    expect(parseContext('category_build_tools').category).toBe('build tools');
+  });
+
+  it('treats global and empty as no scope', () => {
+    expect(parseContext('global')).toEqual(parseContext(null));
+    expect(parseContext('global').packageManager).toBeNull();
+  });
+
+  it('reads a trailing project', () => {
+    expect(parseContext('fw_react_pm_npm_proj_my_app')).toMatchObject({
+      framework: 'react',
+      packageManager: 'npm',
+      project: 'my app',
+    });
+  });
+});
+
+describe('describePattern', () => {
+  it('says what a start command setting means', () => {
+    const v = describePattern(
+      pattern({ pattern_data: { field: 'start_command', value: 'npm run dev' }, context: 'pm_npm' })
+    );
+    expect(v.summary).toBe('Projects using npm usually start with “npm run dev”');
+    expect(v.usedFor).toBe('Pre-fills the New Project form');
+  });
+
+  it('says what a dev port setting means', () => {
+    const v = describePattern(
+      pattern({
+        pattern_data: { field: 'dev_port', value: 5173 },
+        context: 'fw_svelte_pm_pnpm',
+      })
+    );
+    expect(v.summary).toBe(
+      'Projects built with svelte and pnpm usually run the dev server on port 5173'
+    );
+  });
+
+  it('describes a legacy whole-setup entry without JSON', () => {
+    const v = describePattern(
+      pattern({
+        pattern_data: { framework: 'react', package_manager: 'npm', start_command: 'npm start' },
+        context: 'fw_react_pm_npm',
+      })
+    );
+    expect(v.summary).toContain('react');
+    expect(v.summary).toContain('start “npm start”');
+    expect(v.summary).not.toContain('{');
+  });
+
+  it('tells a package manager added in settings from a legacy setup', () => {
+    const added = describePattern(
+      pattern({
+        pattern_data: { package_manager: 'pnpm', category: 'Node' },
+        context: 'category_node',
+      })
+    );
+    expect(added.summary).toBe('You added the pnpm package manager');
+    expect(added.usedFor).toContain('Package Managers');
+  });
+
+  it('describes a framework added in settings and where it is used', () => {
+    const v = describePattern(
+      pattern({
+        pattern_type: 'framework',
+        pattern_data: { framework: 'Svelte', category: 'Web' },
+        context: 'category_web',
+      })
+    );
+    expect(v.summary).toBe('You added the Svelte framework');
+    expect(v.appliesTo).toBe('Category: web');
+    expect(v.usedFor).toContain('Recommended');
+  });
+
+  it('says a setup with no framework is not used for suggestions', () => {
+    const v = describePattern(
+      pattern({
+        pattern_type: 'framework',
+        pattern_data: { framework: null, package_manager: 'npm' },
+        context: 'pm_npm',
+      })
+    );
+    expect(v.summary).toBe('A project was created with no detected framework and npm');
+    expect(v.usedFor).toBeNull();
+  });
+
+  it('describes a Terminal command and says nothing reads it back', () => {
+    const v = describePattern(
+      pattern({ pattern_type: 'command', pattern_data: { command: 'tell me a joke' } })
+    );
+    expect(v.summary).toBe('You ran “tell me a joke” in the Terminal');
+    expect(v.usedFor).toBeNull();
+  });
+
+  it('never throws on an unknown shape', () => {
+    expect(describePattern(pattern({ pattern_data: { whatever: 1 } })).summary).toBe(
+      'A project setting'
+    );
+  });
+});
+
+describe('describeEvent', () => {
+  const event = (over: Partial<LearningEvent>): LearningEvent => ({
+    id: 1,
+    event_type: 'command_executed',
+    event_data: {},
+    outcome: null,
+    context: null,
+    created_at: '2026-12-01T00:00:00Z',
+    ...over,
+  });
+
+  it('describes a created project', () => {
+    expect(
+      describeEvent(
+        event({
+          event_type: 'project_created',
+          event_data: { framework: null, package_manager: 'npm' },
+        })
+      ).summary
+    ).toBe('Created a project with no detected framework and npm');
+  });
+
+  it('describes a Terminal command', () => {
+    expect(describeEvent(event({ event_data: { command: 'ls' } })).summary).toBe(
+      'Ran “ls” in the Terminal'
+    );
+  });
+});
+
+describe('confidence', () => {
+  it('buckets the success rate', () => {
+    expect(confidenceLevel(1)).toBe('high');
+    expect(confidenceLevel(0.6)).toBe('medium');
+    expect(confidenceLevel(0.2)).toBe('low');
+  });
+
+  it('labels with a rounded percentage', () => {
+    expect(confidenceLabel(0.666)).toBe('Medium confidence (67%)');
+  });
+
+  it('pluralises times seen', () => {
+    expect(timesSeen(1)).toBe('Seen once');
+    expect(timesSeen(3)).toBe('Seen 3 times');
+  });
+});

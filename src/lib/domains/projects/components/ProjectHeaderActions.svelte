@@ -11,10 +11,12 @@
   import Loader2 from '~icons/fa6-solid/spinner';
   import Rocket from '~icons/fa6-solid/rocket';
   import Code from '~icons/fa6-solid/code';
+  import Trash2 from '~icons/fa6-solid/trash';
   import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
   } from '$lib/components/ui/dropdown-menu';
 
@@ -33,6 +35,7 @@
     onDeploy: () => void;
     onToggleStar: () => void;
     onRedetect: () => void;
+    onDelete: () => void;
   }
   let {
     starred,
@@ -48,6 +51,7 @@
     onDeploy,
     onToggleStar,
     onRedetect,
+    onDelete,
   }: Props = $props();
 </script>
 
@@ -109,5 +113,10 @@
         {/snippet}
       </DropdownMenuItem>
     {/if}
+    <DropdownMenuSeparator />
+    <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+      <Trash2 class="h-4 w-4" />
+      Delete project
+    </DropdownMenuItem>
   </DropdownMenuContent>
 </DropdownMenu>

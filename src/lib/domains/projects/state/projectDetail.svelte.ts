@@ -20,6 +20,7 @@ import { logger } from '$lib/domains/shared/services/logger';
 import type { Project } from '$lib/domains/projects/types';
 import { readableDescription } from '$lib/domains/projects/utils/display';
 import { projectIconRegistry } from '$lib/domains/projects/utils/iconRegistry';
+import { confirmDeleteProject } from '$lib/domains/projects/utils/deleteProject';
 import {
   getProjectCommand,
   commandKindLabel,
@@ -93,6 +94,9 @@ export class ProjectDetailState {
   refreshing = $state(false);
   runningCommand = $state<ProjectCommandKind | null>(null);
   isDeploying = $state(false);
+  // True from the confirmed delete until we leave the page; the page shows a loader meanwhile,
+  // so the detail query refetching a row that no longer exists never flashes "Project not found".
+  removing = $state(false);
   rescanningModules = $state(false);
   // Below md the facts rail is a Sheet, opened from the header's "Details" button.
   factsOpen = $state(false);
@@ -322,6 +326,26 @@ export class ProjectDetailState {
       log.error('Failed to toggle star', err);
       toast.error('Could not update the star');
     }
+  };
+
+  // Removes Portal's record only (see deleteProject.ts); the folder on disk is never touched.
+  handleDelete = async () => {
+    const project = this.project;
+    if (!project || this.removing) return;
+    if (!(await confirmDeleteProject(project))) return;
+
+    this.removing = true;
+    try {
+      await projectService.deleteProject(project.id);
+    } catch (err) {
+      this.removing = false;
+      log.error('Failed to delete project', err);
+      toast.error(`Could not delete ${project.name}`, err);
+      return;
+    }
+    log.info('Project deleted', { id: project.id, name: project.name });
+    toast.success(`Deleted ${project.name} from Portal`, 'The folder on disk was not touched.');
+    await goto('/projects');
   };
 
   handleRunCommand = async (kind: ProjectCommandKind) => {
