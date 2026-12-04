@@ -866,8 +866,9 @@ impl GitHubService {
             });
         }
 
+        // insert only: the refresh below reads git, so create_project's own read would double it.
         let created = service
-            .create_project(
+            .insert_project(
                 repo.name.clone(),
                 repo.description.clone(),
                 path.to_string_lossy().to_string(),

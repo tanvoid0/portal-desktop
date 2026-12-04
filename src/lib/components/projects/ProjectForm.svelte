@@ -34,7 +34,30 @@
   let { projectId, initialData = {}, onSubmit, onCancel, isLoading = false }: Props = $props();
 
   const f = new ProjectFormState(() => ({ projectId, initialData, onSubmit }));
+  const isWindows = typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent);
 </script>
+
+{#snippet hint(field: string)}
+  {@const learned = f.isLearned(field as 'build_command' | 'start_command' | 'dev_port')}
+  {#if learned || f.isDetected(field)}
+    <p class="flex items-center gap-2 text-xs text-muted-foreground">
+      <span>
+        {learned
+          ? 'Suggested from your past projects with this stack'
+          : 'Detected from the project folder'}
+      </span>
+      <Button
+        type="button"
+        variant="link"
+        size="sm"
+        class="h-auto p-0 text-xs"
+        onclick={() => f.clearField(field)}
+      >
+        Clear
+      </Button>
+    </p>
+  {/if}
+{/snippet}
 
 <div class="space-y-6">
   {#if f.success}
@@ -94,13 +117,16 @@
             bind:value={f.path}
             label="Project Path"
             description={f.isTauri
-              ? 'Select the directory where your project will be located'
+              ? 'Choose a folder that already exists. Portal adds it as a project; nothing is created.'
               : 'Enter the project path manually. File browser is only available in the desktop app.'}
-            placeholder="/path/to/your/project"
+            placeholder={isWindows ? 'C:\\projects\\my-app' : '/home/me/projects/my-app'}
             disabled={isLoading || f.isAnalyzing}
             required
             onChange={f.handlePathChange}
           />
+          {#if f.pathError}
+            <p class="text-sm text-destructive" role="alert">{f.pathError}</p>
+          {/if}
           {#if !f.isTauri}
             <div
               class="flex items-start gap-2 rounded-md border border-yellow-200 bg-yellow-50 p-3 dark:border-yellow-800 dark:bg-yellow-950"
@@ -123,7 +149,7 @@
           <Input
             id="name"
             bind:value={f.name}
-            placeholder="My Awesome Project"
+            placeholder="Filled from package.json or the folder name"
             disabled={isLoading || f.isAnalyzing}
             required
           />
@@ -157,6 +183,13 @@
           bind:languageValues={f.languageValueStrings}
           disabled={isLoading || f.isAnalyzing || f.isLoadingEntities}
         />
+        {#if f.analyzed && !projectId}
+          <p class="text-xs text-muted-foreground">
+            {f.detectedChipCount > 0
+              ? 'Detected from the project folder; remove any that are wrong.'
+              : 'Nothing was detected in this folder. Pick them yourself if you want them.'}
+          </p>
+        {/if}
       </CardContent>
     </Card>
 
@@ -164,6 +197,9 @@
     <Card>
       <CardHeader>
         <CardTitle>Commands & Ports</CardTitle>
+        <p class="text-sm text-muted-foreground">
+          Only text in full colour is saved. Grey text is an example and is ignored.
+        </p>
       </CardHeader>
       <CardContent>
         <div class="grid gap-6 sm:grid-cols-2">
@@ -175,9 +211,7 @@
               placeholder="npm run build"
               disabled={isLoading || f.isAnalyzing}
             />
-            {#if f.isLearned('build_command')}
-              <p class="text-xs text-muted-foreground">From a past project with this stack</p>
-            {/if}
+            {@render hint('build_command')}
           </div>
 
           <div class="space-y-2">
@@ -188,9 +222,7 @@
               placeholder="npm run dev"
               disabled={isLoading || f.isAnalyzing}
             />
-            {#if f.isLearned('start_command')}
-              <p class="text-xs text-muted-foreground">From a past project with this stack</p>
-            {/if}
+            {@render hint('start_command')}
           </div>
 
           <div class="space-y-2">
@@ -201,6 +233,7 @@
               placeholder="npm test"
               disabled={isLoading || f.isAnalyzing}
             />
+            {@render hint('test_command')}
           </div>
 
           <div class="space-y-2">
@@ -211,6 +244,7 @@
               placeholder="dist"
               disabled={isLoading || f.isAnalyzing}
             />
+            {@render hint('output_directory')}
           </div>
 
           <div class="space-y-2">
@@ -222,9 +256,7 @@
               placeholder="5173"
               disabled={isLoading || f.isAnalyzing}
             />
-            {#if f.isLearned('dev_port')}
-              <p class="text-xs text-muted-foreground">From a past project with this stack</p>
-            {/if}
+            {@render hint('dev_port')}
           </div>
 
           <div class="space-y-2">
@@ -236,6 +268,7 @@
               placeholder="3000"
               disabled={isLoading || f.isAnalyzing}
             />
+            {@render hint('prod_port')}
           </div>
         </div>
       </CardContent>
