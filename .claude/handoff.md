@@ -6,7 +6,7 @@ Fresh session: start with "read .claude/handoff.md".
 
 ## State
 
-- Repo `D:\projects\portal-desktop`, branch `main` at `241516a1`. **Ahead of `origin/main` by about 29 commits (`git log --oneline origin/main..main`), nothing pushed.** Pushing needs the owner.
+- Repo `D:\projects\portal-desktop`, branch `main`, code tip merged as `c03ebbd6` (the terminal history fix; later commits are board and handoff only). **Ahead of `origin/main` by about 35 commits (`git log --oneline origin/main..main`), nothing pushed.** Pushing needs the owner.
 - The installed release is behind HEAD (`pnpm release:status`). Not installed on purpose: installing restarts the shared daemon on 18420. The owner decides when.
 - Every QA branch was merged into `main` and the worktrees (`../portal-desktop-qa-*`) were removed. If a leftover empty directory remains, delete it by hand.
 - Uncommitted in the main checkout: only `docs/development/INSTINCT_LIFECYCLE_PLAN.md` (the ECC session's file, leave it). Everything else was committed with this handoff.
@@ -19,17 +19,20 @@ Manager / coder / qa-tester / end-user split, coders in their own worktrees, one
 
 Fixed, merged and **verified live** on a throwaway instance:
 
-| Issues                               | Area                                                                                      |
-| ------------------------------------ | ----------------------------------------------------------------------------------------- |
-| QA-135, 223, 209, 210, 276, 278, 279 | coder composer, AI review default, new-project form                                       |
-| QA-211, 212, 213, 282                | run output and Stop, running bar, stop confirm names the project                          |
-| QA-249, 268, 269, 270, 281           | per-database edit switch, SQL TLS, Redis auth hint and TTL-safe save                      |
-| QA-280                               | `/ai/coder` crashed (duplicate project paths); one row per folder now                     |
-| QA-277, 285, 283, 286                | Learning settings rewritten; the switch really turns learning off; settings pages obey it |
-| QA-229, 230                          | Delete project on the project page; confirm says files stay on disk                       |
-| QA-224, 226, 287                     | project picker on task forms (can clear the link); column titles match status labels      |
+| Issues                               | Area                                                                                                            |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| QA-135, 223, 209, 210, 276, 278, 279 | coder composer, AI review default, new-project form                                                             |
+| QA-211, 212, 213, 282                | run output and Stop, running bar, stop confirm names the project                                                |
+| QA-249, 268, 269, 270, 281           | per-database edit switch, SQL TLS, Redis auth hint and TTL-safe save                                            |
+| QA-280                               | `/ai/coder` crashed (duplicate project paths); one row per folder now                                           |
+| QA-277, 285, 283, 286                | Learning settings rewritten; the switch really turns learning off; settings pages obey it                       |
+| QA-229, 230                          | Delete project on the project page; confirm says files stay on disk                                             |
+| QA-224, 226, 287                     | project picker on task forms (can clear the link); column titles match status labels                            |
+| QA-304, 306                          | Terminal history saves (right wire keys, per command, loads on mount); History panel no longer crashes the page |
 
 Fixed and merged, **not fully verified**: QA-239 (drive update warns before removing drive-only refs, notes, remotes). Backend proven on scratch folders. The confirm and cancel dialogs in `DriveSync.svelte` need a disposable USB drive. QA-089 and QA-156 are fixed on main earlier and need a Kubernetes cluster / a live Diagnose run.
+
+Terminal history (QA-304/306) took three rounds: a reviewer found a non-transactional Rust save that could lose history on reload (now one transaction), then live QA found one typed command written as three rows because `startShellIntegrationListener` registered three listeners (guard set after the awaits; now the in-flight promise, plus completions de-duplicated by `process_id:block id`). History is capped to 100 entries per tab, output to 64 KB, failed saves retry (2, 4, 8, 16, 32 s) with one toast a minute, and closing a tab deletes its stored rows. Rust change: `save_command_history` in `src-tauri/src/domains/terminal/commands.rs` only.
 
 Review-driven changes worth knowing: learning's Off gate used to cache `true` and never re-read the flag, so Off never worked. It now reads the saved flag on every collection and **fails closed** when the read fails (badge shows Unknown, switch disabled, Try again). The Rust `learn_pattern` family still does not check the flag (QA-303).
 
@@ -37,7 +40,7 @@ Behaviour changes to confirm with the owner: the board's "Done" column now reads
 
 ## Board
 
-204 verified, 69 open, 3 fixed (QA-089, 156, 239), 4 needs-decision, 4 wontfix, 1 not-reproduced.
+206 verified, 72 open, 3 fixed (QA-089, 156, 239), 4 needs-decision, 4 wontfix, 1 not-reproduced.
 
 **Owner decisions waiting:**
 
@@ -48,10 +51,11 @@ Behaviour changes to confirm with the owner: the board's "Done" column now reads
 
 **Open majors, in suggested order:**
 
-1. QA-304: Terminal command history is never saved. `save_command_history` rejects every entry ("missing field `tab_id`"); the frontend sends camelCase and the Rust struct wants snake_case. Failure is console-only. Small, high value.
-2. QA-306: with the History panel open, the first Terminal command crashes the page to "500" (`state_unsafe_mutation`: `commandHistoryStore.getTabHistory` calls `update()` inside a `$derived.by`). The open state persists, so it crashes again after reload.
-3. QA-289: setting a task to Cancelled makes it vanish into Archive with no toast and no undo; the Cancelled filter shows nothing.
-4. QA-290 (see above), QA-199 (workflow `foreach` ignored), QA-200 (dark-theme error text 1.87:1), QA-129 (pnpm preflight breaks runs), QA-198, QA-240.
+1. QA-308: a Git Bash terminal tab never gets the shell hooks (blocks spin, history rows stay pending). Likely cause: `manager.rs` ~line 310 compares `shell_cmd == "bash"` while Windows resolves `"bash.exe"`. Small Rust fix; QA-307 (bash hook always reports exit code 0) only matters once this works, fix them together.
+2. QA-289: setting a task to Cancelled makes it vanish into Archive with no toast and no undo; the Cancelled filter shows nothing.
+3. QA-290 (see above), QA-199 (workflow `foreach` ignored), QA-200 (dark-theme error text 1.87:1), QA-129 (pnpm preflight breaks runs), QA-198, QA-240.
+
+Terminal follow-ups from the QA-304/306 live runs: QA-307 (above), QA-309 (a PowerShell tab sometimes starts without integration; retest after QA-311), QA-310 (History panel average prints an unrounded float and pushes Clear off the edge), QA-311 (every page reload leaves the old PowerShell and conhost running), QA-305. Rows of tabs removed through `cleanupStaleData`, `closeTabsForResource`, `clearAll` or `clearStorage` stay in the DB (only the close button and Ctrl+W delete them).
 
 Other open from this pass: QA-283 follow-ups QA-302 (Languages filter splits across two entries) and QA-303 (Rust commands do not check `ml_enabled`); QA-288 (nav drawer opens by itself under 768px; vendored sidebar, compose on top, do not edit `ui/`); QA-291 to QA-301 (end-user UX: orientation, AI > Code and Database first-run, task counts disagree, "Toggle Status" copy, Blocked-By ids, project field with 213 items, timezone, stopped runs read "cancelled"); QA-305 (learning records only the last shell command, usually `exit`).
 
