@@ -8,6 +8,7 @@ import { writable, derived } from 'svelte/store';
 import type { TerminalConfig } from '../types/index';
 import { defaultTerminalConfig } from '../config/defaultTerminalConfig';
 import { resolveShellIcon } from '../utils/shellIcons';
+import { commandHistoryStore } from './commandHistoryStore';
 
 // Storage keys
 const STORAGE_KEY = 'portal-terminal-state';
@@ -260,6 +261,11 @@ export const terminalActions = {
       import('./sessionStore').then(({ sessionStore }) => {
         sessionStore.deleteSession(tabId).catch(console.error);
       });
+
+      // Closed by the user (the close button or Ctrl+W; never on reload or quit, where the
+      // tab comes back under the same id): its command history can never be shown again.
+      // Before the process is killed, so its exit does not record a last entry.
+      void commandHistoryStore.dropTab(tabId);
 
       // Remove the process from the store
       const newProcesses = state.processes.filter((process) => process.tabId !== tabId);

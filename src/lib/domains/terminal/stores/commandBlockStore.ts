@@ -28,6 +28,16 @@ interface CommandBlockState {
   listenerStarted: boolean;
 }
 
+/** A command the shell reported ended (OSC 133 `B`). */
+export interface CompletedCommand {
+  tabId: string;
+  processId?: string;
+  command: string;
+  output: string;
+  exitCode?: number;
+  duration?: number;
+}
+
 const initialState: CommandBlockState = {
   blocksByTab: {},
   listenerStarted: false,
@@ -125,6 +135,7 @@ function createCommandBlockStore() {
   /** Processes whose shell emitted at least one OSC 133 event — for these,
    *  blocks are created by shell integration, not manually on submit. */
   const integrationActive = new Set<string>();
+  const completionListeners = new Set<(done: CompletedCommand) => void>();
   let unsubs: (() => void)[] = [];
 
   function notifyTab(tabId: string, blocks: CapturedCommand[]) {
@@ -238,6 +249,7 @@ function createCommandBlockStore() {
           const completed = payload;
           if (!completed?.id) return;
           const exitCode = toNumberMaybe(completed.exit_code ?? completed.exitCode);
+          const duration = toNumberMaybe(completed.duration ?? completed.durationMs);
           upsertBlock(tabId, {
             id: `${scopedIdPrefix}${String(completed.id)}`,
             tabId,
@@ -245,7 +257,7 @@ function createCommandBlockStore() {
             command: String(completed.command ?? ''),
             output: String(completed.output ?? ''),
             exitCode,
-            duration: toNumberMaybe(completed.duration ?? completed.durationMs),
+            duration,
             workingDirectory: completed.working_directory
               ? String(completed.working_directory)
               : completed.workingDirectory
@@ -256,6 +268,25 @@ function createCommandBlockStore() {
             source: 'pty',
             status: exitCode === 0 || exitCode === undefined ? 'completed' : 'failed',
           });
+          // The backend emits every event twice: bare (no process, filed under 'global'
+          // above) and wrapped with its process. Only the wrapped one is a command of a tab.
+          if (normalized.process_id) {
+            const done: CompletedCommand = {
+              tabId,
+              processId: normalized.process_id,
+              command: String(completed.command ?? ''),
+              output: String(completed.output ?? ''),
+              exitCode,
+              duration,
+            };
+            for (const listener of completionListeners) {
+              try {
+                listener(done);
+              } catch (error) {
+                console.error('Command completion listener failed', error);
+              }
+            }
+          }
         }
       };
 
@@ -273,6 +304,12 @@ function createCommandBlockStore() {
     subscribe,
 
     startShellIntegrationListener,
+
+    /** Called once for each command a shell with integration reports ended. Returns the unsubscribe. */
+    onCommandCompleted(listener: (done: CompletedCommand) => void): () => void {
+      completionListeners.add(listener);
+      return () => completionListeners.delete(listener);
+    },
 
     getBlocksForTab,
 

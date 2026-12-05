@@ -3,7 +3,7 @@
  * Manages terminal session state and persistence
  */
 
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { invokeClient } from '$lib/utils/invokeClient';
 
 export interface TerminalSession {
@@ -160,13 +160,10 @@ function createSessionStore() {
       });
     },
 
+    // A read, not an update(): update() notifies every subscriber, which throws
+    // state_unsafe_mutation when a subscriber assigns $state and this runs in a $derived.
     getSession: (tabId: string): TerminalSession | null => {
-      let session: TerminalSession | null = null;
-      update((state) => {
-        session = state.sessions[tabId] || null;
-        return state;
-      });
-      return session;
+      return get({ subscribe }).sessions[tabId] || null;
     },
 
     setMaxScrollbackLines: (maxLines: number) => {

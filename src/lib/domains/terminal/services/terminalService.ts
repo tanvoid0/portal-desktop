@@ -6,7 +6,7 @@
 import { invokeClient } from '$lib/utils/invokeClient';
 import { isTauriEnvironment } from '$lib/utils/tauri';
 import type { TerminalProcess, TerminalOutput, CreateProcessRequest } from '../types';
-import { commandHistoryStore } from '../stores/commandHistoryStore';
+import { commandHistoryStore, type CommandResult } from '../stores/commandHistoryStore';
 import { patternCollector } from '$lib/domains/learning';
 import { subscribeTerminalOutput, ensureTerminalOutputListener } from './terminalOutputBus';
 
@@ -16,6 +16,8 @@ export class TerminalService {
     startTime: number;
     output: string;
     exitCode?: number;
+    /** The shell already reported this command ended and history has it. */
+    recorded?: boolean;
   } | null = null;
 
   /**
@@ -249,6 +251,20 @@ export class TerminalService {
   }
 
   /**
+   * The shell reported that a command ended (OSC 133), so history has it now rather than
+   * when the process exits. Learning still runs only from `completeCurrentCommand`.
+   */
+  static recordCompletedCommand(tabId: string, result: CommandResult): void {
+    // The shell may word the command differently from what was submitted, so this completes
+    // the oldest submitted entry, which keeps the submitted text. That text, not the shell's,
+    // is what identifies the tracked command below.
+    const entry = commandHistoryStore.recordCompleted(tabId, result, { anyPending: true });
+    if (entry && this.currentCommand?.command === entry.command.trim()) {
+      this.currentCommand.recorded = true;
+    }
+  }
+
+  /**
    * Complete the current command and add it to history
    */
   static async completeCurrentCommand(exitCode?: number, tabId?: string): Promise<void> {
@@ -265,14 +281,14 @@ export class TerminalService {
       // it produced false failures for any command that merely printed "error".
       const detectedExitCode = exitCode;
 
-      if (tabId) {
-        // Use persistence-enabled method
-        commandHistoryStore.addEntryWithPersistence(tabId, {
+      // A shell with integration already reported this command's end; recording it again
+      // would list it twice. Otherwise the process exit is the only end there is.
+      if (tabId && !current.recorded) {
+        commandHistoryStore.recordCompleted(tabId, {
           command: current.command,
           output: current.output,
           exitCode: detectedExitCode,
           duration,
-          intercepted: false,
         });
       }
 
