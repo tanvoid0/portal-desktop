@@ -22,20 +22,35 @@ export interface CommandHistoryWireEntry {
   intercepted: boolean | null;
 }
 
-/** Output kept per stored entry (the tail). The store rewrites a tab's whole history on every save. */
+/**
+ * Output kept per entry, in memory and stored (the tail, notice included). The store rewrites
+ * a tab's whole history on every save.
+ */
 export const MAX_PERSISTED_OUTPUT = 64 * 1024;
 export const PERSISTED_TRUNCATION_NOTICE = '…[earlier output truncated]\n';
 
-function capOutput(output: string): string {
-  return output.length <= MAX_PERSISTED_OUTPUT
-    ? output
-    : PERSISTED_TRUNCATION_NOTICE + output.slice(output.length - MAX_PERSISTED_OUTPUT);
+/** The last `MAX_PERSISTED_OUTPUT` characters (notice included). Capping twice changes nothing. */
+export function capOutput(output: string): string {
+  if (output.length <= MAX_PERSISTED_OUTPUT) return output;
+  let start = output.length - (MAX_PERSISTED_OUTPUT - PERSISTED_TRUNCATION_NOTICE.length);
+  // Never begin on the low half of a surrogate pair: the lone half is not valid in JSON for
+  // serde_json, which would reject the whole save.
+  const unit = output.charCodeAt(start);
+  if (unit >= 0xdc00 && unit <= 0xdfff) start += 1;
+  return PERSISTED_TRUNCATION_NOTICE + output.slice(start);
 }
 
-/** Whole number for a Rust integer field, or `null` (serde reads `null` as `None`). */
-function wholeNumber(value: number | undefined, min = -Infinity): number | null {
+/** Rust `i32` */
+const MAX_EXIT_CODE = 2147483647;
+const MIN_EXIT_CODE = -2147483648;
+
+/**
+ * Whole number for a Rust integer field, clamped to its range, or `null` (serde reads `null`
+ * as `None`). A number outside the range, or one JSON writes as `1e+21`, fails the whole save.
+ */
+function wholeNumber(value: number | undefined, min: number, max: number): number | null {
   return typeof value === 'number' && Number.isFinite(value)
-    ? Math.max(min, Math.trunc(value))
+    ? Math.min(max, Math.max(min, Math.trunc(value)))
     : null;
 }
 
@@ -50,8 +65,9 @@ export function toCommandHistoryWire(
     timestamp: entry.timestamp.toISOString(),
     command: entry.command,
     output: capOutput(entry.output),
-    exit_code: wholeNumber(entry.exitCode),
-    duration: wholeNumber(entry.duration, 0),
+    exit_code: wholeNumber(entry.exitCode, MIN_EXIT_CODE, MAX_EXIT_CODE),
+    // Rust `u64`; a clock stepped back makes a negative or absurd duration.
+    duration: wholeNumber(entry.duration, 0, Number.MAX_SAFE_INTEGER),
     intercepted: typeof entry.intercepted === 'boolean' ? entry.intercepted : null,
   };
 }

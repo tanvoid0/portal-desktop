@@ -9,8 +9,10 @@
   import { Input } from '$lib/components/ui/input';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
-  import { commandHistoryStore } from '../../stores/commandHistoryStore';
+  import { commandHistoryStore, type CommandHistoryEntry } from '../../stores/commandHistoryStore';
   import { cn } from '$lib/utils';
+
+  const NO_HISTORY: CommandHistoryEntry[] = [];
 
   interface Props {
     tabId?: string;
@@ -31,7 +33,8 @@
   }: Props = $props();
 
   let inputValue = $state('');
-  let historyIndex = $state(-1);
+  /** The history entry ArrowUp/ArrowDown is showing. Followed by id: an entry added meanwhile shifts every index. */
+  let navigatedId: string | null = null;
   let suggestions = $state<string[]>([]);
   let showSuggestions = $state(false);
   let inputRef = $state<HTMLInputElement | null>(null);
@@ -44,7 +47,11 @@
 
   // Command history for the current tab, newest first. Reading the store value is what makes
   // this follow new commands; a getter that wrote to the store inside a $derived crashed the page.
-  const history = $derived($commandHistoryStore.entries[tabId] ?? []);
+  // This tab's list only; one shared empty list, so a tab without history is not "new" on every store change.
+  const history = $derived($commandHistoryStore.entries[tabId] ?? NO_HISTORY);
+
+  /** The input the suggestion list was last opened or closed for. */
+  let suggestedFor = '';
 
   // Filter suggestions based on input
   $effect(() => {
@@ -54,12 +61,21 @@
         .slice(0, 5)
         .map((entry) => entry.command);
       suggestions = filtered;
-      showSuggestions = filtered.length > 0;
+      // A command finishing changes `history`, not the input: a list the user dismissed stays shut.
+      if (inputValue !== suggestedFor || filtered.length === 0) {
+        showSuggestions = filtered.length > 0;
+      }
+      suggestedFor = inputValue;
     } else {
       suggestions = [];
       showSuggestions = false;
+      suggestedFor = '';
     }
   });
+
+  /** Where `navigatedId` is in the list now, -1 when none is shown. */
+  const navigatedIndex = () =>
+    navigatedId === null ? -1 : history.findIndex((entry) => entry.id === navigatedId);
 
   function handleSubmit() {
     const command = inputValue.trim();
@@ -81,7 +97,7 @@
 
     onSubmit(actualCommand, aiMode);
     inputValue = '';
-    historyIndex = -1;
+    navigatedId = null;
     showSuggestions = false;
   }
 
@@ -121,18 +137,20 @@
       handleSubmit();
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      if (historyIndex < history.length - 1) {
-        historyIndex++;
-        inputValue = history[historyIndex].command;
+      const older = navigatedIndex() + 1;
+      if (older < history.length) {
+        navigatedId = history[older].id;
+        inputValue = history[older].command;
         showSuggestions = false;
       }
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (historyIndex > 0) {
-        historyIndex--;
-        inputValue = history[historyIndex].command;
-      } else if (historyIndex === 0) {
-        historyIndex = -1;
+      const here = navigatedIndex();
+      if (here > 0) {
+        navigatedId = history[here - 1].id;
+        inputValue = history[here - 1].command;
+      } else if (here === 0) {
+        navigatedId = null;
         inputValue = '';
       }
     } else if (e.key === 'Escape') {

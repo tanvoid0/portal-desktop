@@ -15,7 +15,11 @@ import { getErrorMessage } from '$lib/utils/errorMessage';
 import { invokeClient } from '$lib/utils/invokeClient';
 import { toast } from '$lib/utils/toast';
 import { cleanTerminalOutput } from '../utils/textUtils';
-import { normalizeCommandHistory, toCommandHistoryWire } from '../utils/normalizeCommandHistory';
+import {
+  capOutput,
+  normalizeCommandHistory,
+  toCommandHistoryWire,
+} from '../utils/normalizeCommandHistory';
 
 export interface CommandHistoryEntry {
   id: string;
@@ -54,8 +58,14 @@ const initialState: CommandHistoryState = {
 
 /** A change is written at most this long after the first unsaved one. */
 export const SAVE_DELAY_MS = 1000;
+/** A failed save is tried again after this, then twice as long each time. */
+export const SAVE_RETRY_DELAY_MS = 2000;
+/** Retries after a failed save; after these the tab waits for its next change. */
+export const MAX_SAVE_RETRIES = 5;
 /** A broken backend fails every save; the user is told once per kind in this window, the log gets every one. */
 export const FAILURE_TOAST_COOLDOWN_MS = 60_000;
+/** A command submitted this long ago and still not reported finished never will be. */
+export const STALE_RUNNING_MS = 10 * 60_000;
 
 const log = createLogger('CommandHistory');
 
@@ -82,10 +92,16 @@ function createCommandHistoryStore() {
   /** tabId -> the load of its stored history; true once it is in memory. Failed loads are dropped to retry. */
   const loads = new Map<string, Promise<boolean>>();
   /** tabId -> the last save, so two saves of one tab never overlap (each replaces the whole tab). */
-  const saves = new Map<string, Promise<void>>();
+  const saves = new Map<string, Promise<unknown>>();
+  /** tabId -> failed saves since its last change or success. */
+  const retries = new Map<string, number>();
+  /** tabId -> bumped when its history is emptied, so a load already under way cannot bring the rows back. */
+  const epochs = new Map<string, number>();
+  /** Tabs that were closed: their ids are never reused, so nothing more is kept or stored for them. */
+  const dropped = new Set<string>();
   const lastFailureToast = new Map<string, number>();
 
-  function reportFailure(what: 'save' | 'load', error: unknown) {
+  function reportFailure(what: 'save' | 'load' | 'delete', error: unknown) {
     log.error(`Failed to ${what} command history`, { error });
     const now = Date.now();
     if (now - (lastFailureToast.get(what) ?? -Infinity) < FAILURE_TOAST_COOLDOWN_MS) return;
@@ -97,6 +113,7 @@ function createCommandHistoryStore() {
   }
 
   async function readFromBackend(tabId: string): Promise<boolean> {
+    const epoch = epochs.get(tabId) ?? 0;
     try {
       const raw = await invokeClient.request<unknown>('load_command_history', {
         data: { tabId },
@@ -107,6 +124,8 @@ function createCommandHistoryStore() {
           `Skipped ${raw.length - stored.length} unreadable command history rows for tab ${tabId}`
         );
       }
+      // Cleared (or the tab closed) while this was under way: the rows are gone on purpose.
+      if ((epochs.get(tabId) ?? 0) !== epoch) return true;
       update((state) => ({
         ...state,
         entries: {
@@ -121,25 +140,38 @@ function createCommandHistoryStore() {
     }
   }
 
-  /** Never rejects: a failed save is reported, not thrown into whatever scheduled it. */
-  async function writeToBackend(tabId: string): Promise<void> {
+  /** true when the tab's history is stored (or there is nothing to store); false when it is not. */
+  async function writeToBackend(tabId: string): Promise<boolean> {
+    if (dropped.has(tabId)) return true;
     // Saving replaces the tab's stored history, so what is stored has to be read first or
     // it would be overwritten by this session's commands alone.
     if (!(await loadFromBackend(tabId))) {
       log.warn(`Not saving command history for tab ${tabId}: its stored history could not be read`);
-      return;
+      return false;
     }
+    if (dropped.has(tabId)) return true;
     try {
       const entries = get(store).entries[tabId] ?? [];
       await invokeClient.request('save_command_history', {
         data: { tabId, entries: entries.map((entry) => toCommandHistoryWire(entry, tabId)) },
       });
+      return true;
     } catch (error) {
       reportFailure('save', error);
+      return false;
+    }
+  }
+
+  async function deleteStored(tabId: string): Promise<void> {
+    try {
+      await invokeClient.request('clear_command_history', { data: { tabId } });
+    } catch (error) {
+      reportFailure('delete', error);
     }
   }
 
   function loadFromBackend(tabId: string): Promise<boolean> {
+    if (dropped.has(tabId)) return Promise.resolve(true);
     let load = loads.get(tabId);
     if (!load) {
       load = readFromBackend(tabId);
@@ -152,10 +184,33 @@ function createCommandHistoryStore() {
     return load;
   }
 
-  function saveToBackend(tabId: string): Promise<void> {
+  /** Never rejects. Resolves true when the tab's history is stored. */
+  function saveToBackend(tabId: string): Promise<boolean> {
     const save = (saves.get(tabId) ?? Promise.resolve()).then(() => writeToBackend(tabId));
     saves.set(tabId, save);
     return save;
+  }
+
+  function armTimer(delay: number) {
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      void flush();
+    }, delay);
+  }
+
+  /** A save that failed or was skipped is tried again, later each time, a few times. */
+  function scheduleRetry(tabId: string) {
+    const attempt = (retries.get(tabId) ?? 0) + 1;
+    if (attempt > MAX_SAVE_RETRIES) {
+      log.error(
+        `Giving up saving command history for tab ${tabId} after ${MAX_SAVE_RETRIES} retries; the next change tries again`
+      );
+      return;
+    }
+    retries.set(tabId, attempt);
+    dirty.add(tabId);
+    armTimer(SAVE_RETRY_DELAY_MS * 2 ** (attempt - 1));
   }
 
   /** Sends the unsaved tabs now: one, or all of them. */
@@ -166,11 +221,18 @@ function createCommandHistoryStore() {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    await Promise.all(tabs.map(saveToBackend));
+    await Promise.all(
+      tabs.map(async (tab) => {
+        if (await saveToBackend(tab)) retries.delete(tab);
+        else scheduleRetry(tab);
+      })
+    );
   }
 
   function scheduleSave(tabId: string) {
+    if (dropped.has(tabId)) return;
     dirty.add(tabId);
+    retries.delete(tabId); // a new change starts the retries over
     if (!unloadHooked && typeof window !== 'undefined') {
       unloadHooked = true;
       // A reload or close must not lose what the timer has not sent yet.
@@ -178,15 +240,12 @@ function createCommandHistoryStore() {
       window.addEventListener('pagehide', flushAll);
       window.addEventListener('beforeunload', flushAll);
     }
-    if (saveTimer) return;
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
-      void flush();
-    }, SAVE_DELAY_MS);
+    armTimer(SAVE_DELAY_MS);
   }
 
   /** A tab's history was emptied on purpose: stored rows must not be read back in. */
   function forgetStored(tabId: string) {
+    epochs.set(tabId, (epochs.get(tabId) ?? 0) + 1);
     loads.set(tabId, Promise.resolve(true));
   }
 
@@ -194,6 +253,7 @@ function createCommandHistoryStore() {
     tabId: string,
     entry: Omit<CommandHistoryEntry, 'id' | 'timestamp' | 'tabId'>
   ): string {
+    if (dropped.has(tabId)) return '';
     const id = generateId();
     update((state) => {
       const newEntry: CommandHistoryEntry = {
@@ -201,7 +261,8 @@ function createCommandHistoryStore() {
         id,
         tabId,
         timestamp: new Date(),
-        output: cleanTerminalOutput(entry.output), // Clean the output before storing
+        // Cleaned, and only its tail kept: 100 entries of a build log are not worth the memory.
+        output: capOutput(cleanTerminalOutput(entry.output)),
       };
 
       const tabEntries = state.entries[tabId] || [];
@@ -220,6 +281,7 @@ function createCommandHistoryStore() {
   }
 
   function updateEntry(tabId: string, id: string, updates: Partial<CommandHistoryEntry>) {
+    if (dropped.has(tabId)) return;
     update((state) => {
       const tabEntries = state.entries[tabId] || [];
       const updatedTabEntries = tabEntries.map((entry) =>
@@ -235,6 +297,76 @@ function createCommandHistoryStore() {
       };
     });
     scheduleSave(tabId);
+  }
+
+  /** Entries still `running` long after they were submitted will never be reported: stop waiting for them. */
+  function expireStaleRunning(tabId: string) {
+    const cutoff = Date.now() - STALE_RUNNING_MS;
+    const stale = (get(store).entries[tabId] ?? []).filter(
+      (entry) => entry.running && entry.timestamp.getTime() < cutoff
+    );
+    if (stale.length === 0) return;
+    // `running` is memory only, so nothing is saved for this.
+    update((state) => ({
+      ...state,
+      entries: {
+        ...state.entries,
+        [tabId]: (state.entries[tabId] ?? []).map((entry) =>
+          stale.includes(entry) ? { ...entry, running: false } : entry
+        ),
+      },
+    }));
+  }
+
+  /**
+   * A command ended. Completes the entry added when it was submitted, the oldest one first
+   * (commands run in order), or adds one for a command typed straight into the terminal.
+   *
+   * The entry for the same text is preferred. With `anyPending` (the shell itself reported the
+   * end, and it may word the command differently: `grep x` for `ls | grep x`, a multi-line
+   * paste) the oldest submitted entry is completed otherwise, keeping the text the user sent.
+   * Returns the entry that was completed or added, if any.
+   */
+  function recordCompleted(
+    tabId: string,
+    result: CommandResult,
+    options: { anyPending?: boolean } = {}
+  ): CommandHistoryEntry | undefined {
+    if (dropped.has(tabId)) return undefined;
+    expireStaleRunning(tabId);
+    const command = result.command.trim();
+    const tabEntries = get(store).entries[tabId] || [];
+    let oldestPending: CommandHistoryEntry | undefined;
+    let oldestSame: CommandHistoryEntry | undefined;
+    for (let i = tabEntries.length - 1; i >= 0; i--) {
+      const entry = tabEntries[i];
+      if (!entry.running) continue;
+      oldestPending ??= entry;
+      if (entry.command.trim() === command) {
+        oldestSame = entry;
+        break;
+      }
+    }
+    const target = oldestSame ?? (options.anyPending ? oldestPending : undefined);
+
+    if (target) {
+      updateEntry(tabId, target.id, {
+        output: capOutput(cleanTerminalOutput(result.output)),
+        exitCode: result.exitCode,
+        duration: result.duration,
+        running: false,
+      });
+      return get(store).entries[tabId]?.find((entry) => entry.id === target.id);
+    }
+    if (!command) return undefined; // the shell did not say which command ended
+    const id = addEntry(tabId, {
+      command: result.command,
+      output: result.output,
+      exitCode: result.exitCode,
+      duration: result.duration,
+      intercepted: false,
+    });
+    return get(store).entries[tabId]?.find((entry) => entry.id === id);
   }
 
   return {
@@ -268,44 +400,42 @@ function createCommandHistoryStore() {
       });
     },
 
+    /**
+     * The tab was closed by the user (its id is never reused, so its history can never be
+     * shown again): forget it in memory and delete the stored rows once any save under way is done.
+     */
+    dropTab: (tabId: string): Promise<void> => {
+      dropped.add(tabId);
+      dirty.delete(tabId);
+      retries.delete(tabId);
+      loads.delete(tabId);
+      epochs.set(tabId, (epochs.get(tabId) ?? 0) + 1);
+      if (dirty.size === 0 && saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      update((state) => {
+        const entries = { ...state.entries };
+        const filteredEntries = { ...state.filteredEntries };
+        delete entries[tabId];
+        delete filteredEntries[tabId];
+        return { ...state, entries, filteredEntries };
+      });
+      const removal = (saves.get(tabId) ?? Promise.resolve()).then(() => deleteStored(tabId));
+      saves.set(tabId, removal);
+      void removal.then(() => {
+        if (saves.get(tabId) === removal) saves.delete(tabId);
+      });
+      return removal;
+    },
+
     getEntry: (tabId: string, id: string): CommandHistoryEntry | undefined => {
       return (get(store).entries[tabId] || []).find((e) => e.id === id);
     },
 
     updateEntry,
 
-    /**
-     * A command ended. Completes the entry added when it was submitted (oldest first, they run
-     * in order) or, for a command typed straight into the terminal, adds one.
-     */
-    recordCompleted: (tabId: string, result: CommandResult) => {
-      const command = result.command.trim();
-      if (!command) return; // the shell did not say which command ended
-      const tabEntries = get(store).entries[tabId] || [];
-      let pending: CommandHistoryEntry | undefined;
-      for (let i = tabEntries.length - 1; i >= 0; i--) {
-        if (tabEntries[i].running && tabEntries[i].command.trim() === command) {
-          pending = tabEntries[i];
-          break;
-        }
-      }
-      if (pending) {
-        updateEntry(tabId, pending.id, {
-          output: cleanTerminalOutput(result.output),
-          exitCode: result.exitCode,
-          duration: result.duration,
-          running: false,
-        });
-      } else {
-        addEntry(tabId, {
-          command: result.command,
-          output: result.output,
-          exitCode: result.exitCode,
-          duration: result.duration,
-          intercepted: false,
-        });
-      }
-    },
+    recordCompleted,
 
     getTabHistory: (tabId: string): CommandHistoryEntry[] => {
       return get(store).entries[tabId] || [];

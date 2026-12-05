@@ -255,10 +255,13 @@ export class TerminalService {
    * when the process exits. Learning still runs only from `completeCurrentCommand`.
    */
   static recordCompletedCommand(tabId: string, result: CommandResult): void {
-    if (this.currentCommand?.command === result.command.trim()) {
+    // The shell may word the command differently from what was submitted, so this completes
+    // the oldest submitted entry, which keeps the submitted text. That text, not the shell's,
+    // is what identifies the tracked command below.
+    const entry = commandHistoryStore.recordCompleted(tabId, result, { anyPending: true });
+    if (entry && this.currentCommand?.command === entry.command.trim()) {
       this.currentCommand.recorded = true;
     }
-    commandHistoryStore.recordCompleted(tabId, result);
   }
 
   /**

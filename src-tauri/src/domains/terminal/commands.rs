@@ -6,7 +6,7 @@ use crate::entities::terminal_note as terminal_note_entity;
 use crate::entities::terminal_session as terminal_session_entity;
 use crate::events::Events;
 use crate::process_ext::NoWindowExt;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::process::Command;
@@ -444,29 +444,49 @@ pub async fn save_command_history(
 ) -> Result<(), String> {
     let db = db_manager.get_connection();
 
-    // Replace all history for this tab.
-    terminal_command_history_entity::Entity::delete_many()
-        .filter(terminal_command_history_entity::Column::TabId.eq(tab_id.clone()))
-        .exec(db)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    for entry in entries {
-        let active = terminal_command_history_entity::ActiveModel {
-            id: Set(entry.id),
-            tab_id: Set(tab_id.clone()),
-            command: Set(entry.command),
-            output: Set(entry.output),
-            timestamp: Set(entry.timestamp),
-            exit_code: Set(entry.exit_code),
-            duration_ms: Set(entry.duration.map(|d| d as i64)),
-            intercepted: Set(entry.intercepted),
-        };
-
-        terminal_command_history_entity::Entity::insert(active)
-            .exec(db)
+    // Replace all history for this tab, in one transaction: a `load_command_history` that
+    // runs between the delete and the last insert (a reload flushes on unload while the new
+    // page loads) must see the old list or the new one, never a partial one.
+    let txn = db.begin().await.map_err(|e| e.to_string())?;
+    let written: Result<(), String> = async {
+        terminal_command_history_entity::Entity::delete_many()
+            .filter(terminal_command_history_entity::Column::TabId.eq(tab_id.clone()))
+            .exec(&txn)
             .await
             .map_err(|e| e.to_string())?;
+
+        for entry in entries {
+            let active = terminal_command_history_entity::ActiveModel {
+                id: Set(entry.id),
+                tab_id: Set(tab_id.clone()),
+                command: Set(entry.command),
+                output: Set(entry.output),
+                timestamp: Set(entry.timestamp),
+                exit_code: Set(entry.exit_code),
+                duration_ms: Set(entry.duration.map(|d| d as i64)),
+                intercepted: Set(entry.intercepted),
+            };
+
+            terminal_command_history_entity::Entity::insert(active)
+                .exec(&txn)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+    .await;
+
+    match written {
+        Ok(()) => txn.commit().await.map_err(|e| e.to_string())?,
+        Err(error) => {
+            if let Err(rollback) = txn.rollback().await {
+                eprintln!(
+                    "save_command_history: rollback for tab {} failed: {}",
+                    tab_id, rollback
+                );
+            }
+            return Err(error);
+        }
     }
 
     println!("Saved command history for tab: {}", tab_id);
