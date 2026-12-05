@@ -1,7 +1,7 @@
 ---
 id: QA-135
 title: "AI > Code: composer silently fans out into parallel agents when the prompt has 2+ lines — a normal multi-line paste/prompt triggers multi-agent spawn with no confirmation"
-status: fixed
+status: verified
 severity: minor
 kind: enhancement
 area: ai/coder
@@ -68,3 +68,24 @@ agents)".
 ## Verification
 
 2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Partly tested, left `fixed`: no prompt may be sent in this sweep. Without sending (`QA-135-verify.mjs`): in the live app `looksLikeMultitaskInput` is false for 2-3 line text in Auto and Ask, true in Multitask; the placeholder mentions lines only in Multitask. Coder unit tests pass. Not tested: an actual send, and the while-running placeholder.
+
+## Verification (2026-12-04)
+
+2026-12-04, mode: tauri (throwaway dev instance 2, main d5b9f70). Nothing was sent. `QA-135-verify.mjs` again shows Auto = no fan-out, and the Multitask placeholder, but its mode cycle ends `multitask:twoLines=true | ask:twoLines=true | auto:twoLines=true`: after visiting Multitask, Ask and Auto still fan out 2 lines.
+
+Reopened. Repro: `CDP_PORT=9223 node .claude/qa/scripts/QA-135-sticky-multitask.mjs`. On a New session (no thread yet) press Shift+Tab to Multitask then back to Auto:
+`fresh {mode:auto, multitaskMode:false, fanOut:false}` -> `multitask {multitaskMode:true}` -> `back->auto {mode:auto, thread:null, multitaskMode:true, twoLinesFansOut:true}`. The Auto placeholder then reads "Ask the coder... (one task per line runs parallel agents)", so a plain multi-line prompt in Auto runs as N agents again, which is the original footgun.
+
+Cause (read): `coderSession.changeAgentMode` (`coderSession.svelte.ts:~931`) only calls `setMultitaskMode(false)` when `this.thread?.thread_kind === 'coordinator'`. With no thread, `setMultitaskMode(true)` has set the session-level `this.multitaskMode = true` and nothing ever clears it, and `looksLikeMultitaskInput` (`:644`) trusts that flag. Fix direction: leaving Multitask should clear `this.multitaskMode` whether or not a thread exists. The same sticky state shows in the Ask mode result.
+
+Shot: `.claude/qa/shots/QA-135-after-auto-mode-after-multitask-visit.png`. Also seen on /ai/coder in this run: console `Svelte error: each_key_duplicate` from `ProjectWorkspaceList.svelte` (duplicate keys at indexes 3 and 4, probably duplicate workspace rows in the copied data; not filed, see report).
+
+## Fix (reopen, 2026-12-04)
+
+Root cause: `coderSession.svelte.ts` `changeAgentMode` (`:930-939`) cleared the session flag only through `setMultitaskMode(false)` when `thread_kind === 'coordinator'`; with no thread (New session) `setMultitaskMode(true)` had set `this.multitaskMode = true` and nothing cleared it, and `looksLikeMultitaskInput` (`:640`) trusts that flag. Fix: new `else` branch in `changeAgentMode` sets `this.multitaskMode = false` when leaving Multitask without a coordinator thread. Multitask mode itself is unchanged. Only file changed: `src/lib/domains/coder/state/coderSession.svelte.ts` (+3), uncommitted in worktree D:/projects/portal-desktop-qa-multitask (branch fix/qa-135-multitask-reset). Checks: `pnpm check` 0 errors/120 warnings, `vitest run src/lib/domains/coder` 30/30, prettier and eslint clean on the file. No new unit test (coderSession is a runtime singleton with no harness). Not run live: rerun `QA-135-sticky-multitask.mjs` on a build of the branch.
+
+## Verification (2026-12-04, integration build)
+
+2026-12-04, mode: tauri (throwaway dev instance 2 built from the integration tree, eight QA fixes merged; CDP 9223, vite 1420, daemon 18422). Recorded by the manager from the tester session's report.
+
+Reran `CDP_PORT=9223 node .claude/qa/scripts/QA-135-sticky-multitask.mjs`: fresh `{auto, multitaskMode:false, fanOut:false}` -> Multitask `{multitaskMode:true, fanOut:true}` -> back to Auto via Shift+Tab `{auto, multitaskMode:false, twoLinesFansOut:false}`. Placeholders: Auto "Ask the coder...", Multitask "One task per line (2+ lines), or paste 2+ GitHub issue URLs...", Auto again "Ask the coder..." with no fan-out hint. Nothing was sent. Shot: `QA-135-after-auto-placeholder.png`. Console showed `each_key_duplicate` from ProjectWorkspaceList, filed as QA-280.

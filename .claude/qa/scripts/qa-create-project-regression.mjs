@@ -1,0 +1,32 @@
+// Regression of the earlier create-form fixes (QA-209/210/278/279...): a missing path shows an error under Path and no success banner; a real fixture folder detects hints, creates, toasts, lands on /projects/<id>, Git card shows the branch.
+//   CDP_PORT=9223 node .claude/qa/scripts/qa-create-project-regression.mjs
+import { open } from './app.mjs';
+const FX = 'C:/Users/tanvo/AppData/Local/Temp/claude/s/620047378673/scratchpad/qa-fixtures/'.replaceAll('/', String.fromCharCode(92));
+const app = await open('projects/create');
+const { page } = app;
+await page.waitForTimeout(1500);
+const path = page.getByPlaceholder(/path|folder|C:/i).first();
+console.log('path input placeholder:', await path.getAttribute('placeholder'));
+await path.fill(FX + 'qa-does-not-exist');
+await path.blur();
+await page.waitForTimeout(2000);
+const body = await page.locator('main').innerText();
+console.log('--- missing path text:\n' + body.split('Project Name')[0].replace(/\n+/g, ' | '));
+console.log('success banner shown:', /found|detected|success|looks like|is a/i.test(body.split('Project Name')[0]) && !/not exist|doesn.t exist|not found|no such/i.test(body.split('Project Name')[0]));
+console.log('shot', await app.shot('sweep-projects-create-missing-path-error-after-merge'));
+await path.fill(FX + 'qa-create');
+await path.blur();
+await page.waitForTimeout(3000);
+const b2 = await page.locator('main').innerText();
+console.log('--- real path text:\n' + b2.split('Commands & Ports')[0].replace(/\n+/g, ' | ').slice(0, 900));
+console.log('name field:', JSON.stringify(await page.getByRole('textbox', { name: /Project Name/ }).inputValue().catch(() => '?')));
+console.log('shot', await app.shot('sweep-projects-create-real-path-detected-after-merge'));
+await page.getByRole('button', { name: 'Create Project' }).click();
+await page.waitForTimeout(3000);
+console.log('url after create:', new URL(page.url()).pathname);
+console.log('toast:', JSON.stringify(await page.getByText(/created|added/i).allInnerTexts().then((a) => a.slice(0, 3))));
+await page.waitForTimeout(1500);
+const t = await page.locator('main').innerText();
+console.log('Git card:', JSON.stringify((t.match(/Git[\s\S]{0,200}/)?.[0] ?? '').replace(/\n+/g, ' | ')));
+console.log('shot', await app.shot('sweep-project-created-from-fixture-git-card-after-merge'));
+await app.done();

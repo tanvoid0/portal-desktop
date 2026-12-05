@@ -1,7 +1,7 @@
 ---
 id: QA-238
 title: Drive sync "Update this PC" / "Merge into this PC" silently overwrites git-ignored local files
-status: fixed
+status: verified
 severity: blocker
 kind: bug
 area: projects/drive-sync
@@ -61,4 +61,4 @@ looking. A true merge could also write over one through folder-rename detection.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-04, mode: backend (no UI; the issue itself was found with the real `drive_sync` functions, and the repro is a Rust program). Built `.claude/qa/scripts/QA-238.rs` unmodified as a throwaway crate outside the repo (path dependency on `portal-core` at main d5b9f70, git 2.45.1) and ran it against a scratch folder under the session scratchpad only. Output: push InSync; PC `local.env` = "PC VALUE v2 - only copy anywhere"; status before pull `Diverged`; pull now returns `state=Diverged`, `conflicts=["main: not updated (it would overwrite what git does not track here: local.env. Move or rename it, then update again)", "local.env: changed on this PC and on the drive"]`, no failures; PC `local.env` after pull is still "PC VALUE v2 - only copy anywhere". Before the fix the pull returned InSync with the drive's text. The scratch folder was the only repo touched; no real project was pulled or merged. Not re-run through the Drive sync UI page and no screenshot (backend repro). The 7 new unit tests were not re-run.

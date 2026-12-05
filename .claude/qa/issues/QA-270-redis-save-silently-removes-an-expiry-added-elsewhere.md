@@ -1,7 +1,7 @@
 ---
 id: QA-270
 title: Redis Save with the TTL box untouched silently removes an expiry that someone added after the editor loaded, while the dialog says it only runs if the key has not changed
-status: open
+status: verified
 severity: minor
 kind: bug
 area: database/redis
@@ -52,6 +52,13 @@ and/or word the confirm sentence honestly.
 
 <!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
 
+Root cause: the version token in `load()` (redis.rs) covered type, length and bytes but not whether the key expires, so a save of a key loaded with no expiry (plain `SET .. XX`, no KEEPTTL) passed the compare after someone ran EXPIRE and then cleared the expiry. Fix: `load()` feeds the has-expiry bit (`ttl >= 0`, not the seconds) into the token, so a TTL appearing or disappearing elsewhere is refused as "changed" (Reload prompt) and nothing is written. The WATCH -> re-read -> compare -> MULTI/EXEC flow is unchanged (no EVAL, KEEPTTL still only when the key had an expiry at load, so Redis < 6 still works). Side effect: PERSIST elsewhere is now also a conflict (it was harmless before).
+Files (branch fix/qa-269-270-redis-auth-ttl, worktree D:/projects/portal-desktop-qa-redis, uncommitted): src-tauri/portal-core/src/domains/database_explorer/redis.rs.
+Checks: `cargo test --lib database_explorer` 88 passed (new: an_expiry_added_or_removed_elsewhere_is_a_conflict, scripted server: countdown seconds keep the token, gaining/losing an expiry changes it, no SET/MULTI/EXEC sent on refusal). The live EXPIRE-then-Save race is not run against a real Redis.
+Also covers QA-269: no.
+
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-04, mode: tauri (throwaway dev instance 2 built from the integration tree, eight QA fixes merged; CDP 9223, vite 1420, daemon 18422). Recorded by the manager from the tester session's report.
+
+The shipped script failed at its first step because the edit switch is per database now (the sidebar switch is gone). It is updated to click the pane's "Enable editing for db6" switch and is the canonical `QA-270-redis-save-drops-expiry-added-elsewhere.mjs`. Editor hint: "The key has no expiry; it stays that way." After `EXPIRE k 300` elsewhere, Save v2 sends `SET k v2 XX`; the key keeps value v1 and TTL 298 s, and a toast says "This key changed since you opened it - reload it to see the current value." The expiry is no longer dropped; the save is refused instead. Script prints PASS. Shot: `QA-270-after-save-refused-ttl-kept.png`. Known side effect: a PERSIST done elsewhere now also counts as a conflict.

@@ -1,0 +1,34 @@
+// QA-229/230: delete "QA Delete Two" from the Projects list row menu; same confirm + a success toast; files stay.
+//   CDP_PORT=9223 node .claude/qa/scripts/QA-229-230-list-delete.mjs
+import { open } from './app.mjs';
+import { existsSync } from 'node:fs';
+const MARKER = 'C:/Users/tanvo/AppData/Local/Temp/claude/s/620047378673/scratchpad/qa-fixtures/qa-del-2/MARKER.txt';
+const app = await open('projects');
+const { page } = app;
+await page.waitForTimeout(2500);
+const sideCount = async () => (await page.locator('nav, aside, [data-sidebar]').first().innerText()).match(/Projects\s*\n?\s*(\d+)/)?.[1];
+const totalStat = async () => (await page.locator('main').innerText()).match(/Total\s*\n?\s*(\d+)/)?.[1];
+console.log('before: sidebar badge', await sideCount(), '| list Total', await totalStat());
+await page.getByPlaceholder('Search projects...').fill('QA Delete Two');
+await page.waitForTimeout(1200);
+const row = page.getByText('QA Delete Two', { exact: true }).first();
+await row.hover();
+const menuBtn = page.getByRole('button', { name: /Actions for QA Delete Two/ });
+console.log('row menu button label:', await menuBtn.getAttribute('aria-label'));
+await menuBtn.click();
+await page.waitForTimeout(400);
+console.log('row menu:', JSON.stringify((await page.getByRole('menuitem').allInnerTexts()).map((s) => s.trim())));
+await page.getByRole('menuitem', { name: /Delete/ }).click();
+const dlg = page.getByRole('alertdialog').or(page.getByRole('dialog')).first();
+await dlg.waitFor({ timeout: 5000 });
+await page.waitForTimeout(500);
+console.log('confirm text:', (await dlg.innerText()).replace(/\s+/g, ' '));
+console.log('shot', await app.shot('QA-230-after-list-delete-confirm'));
+await dlg.getByRole('button', { name: /Delete from Portal/ }).click();
+await page.waitForTimeout(1200);
+console.log('toast:', await page.getByText(/Deleted .* from Portal/).first().innerText().catch(() => 'NO TOAST'));
+console.log('shot', await app.shot('QA-229-after-list-delete-toast'));
+await page.waitForTimeout(1500);
+console.log('after: sidebar badge', await sideCount(), '| list Total', await totalStat(), '| row still listed:', await page.getByText('QA Delete Two', { exact: true }).count());
+console.log('marker on disk:', existsSync(MARKER));
+await app.done();

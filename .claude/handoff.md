@@ -1,106 +1,77 @@
-# Handoff — Portal Desktop: sync restore and DB Explorer shipped; the learning loop is now merged too; `origin/main` = `main` (learning merge on top of 26a795a)
+# Handoff: QA board pass merged into main, not pushed
 
-_Updated 2026-12-03 (third pass) on top of the same-day DB-Explorer handoff (c911cbe). New this pass: the other session's `feat/learning-loop-wired` was picked up, had `main` merged into it, was re-gated on the combined tree and merged into `main` with `--no-ff`, then pushed. CI on `c911cbe` is confirmed green, which closes the previous pass's "CI is the first full gate" worry. The shared checkout is back on `main`. Then the learning loop got its first live QA (QA-271..274, four majors, all fixed and verified), committed as `a7fb199` — **not pushed**: `main` is 1 ahead of `origin/main`._
+_Written 2026-12-05 by the manager session. Replaces the 2026-12-04 handoff (integration branch ready for live QA). That one is in git: `git show d5b9f70:.claude/handoff.md`._
+
+Fresh session: start with "read .claude/handoff.md".
 
 ## State
 
-- The sync-restore pass left `origin/main` = `main` = `c16a491` (commits `a398834`, `83f2558`, `bb09889`, `4caf6fe`, `8a669a0`). The DB-Explorer pass added six on top (`3937b4c`, `7aa37c8`, merge `1dfba3d`, `3e89fa8`, `da0acd7`, merge `26a795a`) plus the docs commit `c911cbe`. **CI on `c911cbe` passed** (run 46998782351, 8m59s); the `26a795a` run shows `cancelled` only because the next push superseded it. So main was green before this pass.
-- **The learning loop is merged (this pass).** `feat/learning-loop-wired` (`f34c586`, from the now-dead "Learning data application" session) had `main` merged into it (`a575729`, no conflicts — it touches learning/autonomy/projects, main touched `database_explorer` and QA), was re-gated on the combined tree, then merged into `main` with `--no-ff` and pushed. What it does: the project-create form records and prefills build/start command and dev port from `config` patterns and reports kept-vs-changed back as accept/reject; the dead scaffolding (`SuggestionPanel`, `AutoActionBadge`, `learningStore`, and the Rust `pattern_matcher` / `context_analyzer` / `code_pattern_analyzer` / `context_manager` / adapters) is gone. No MCP impact — `portal.js` calls none of these commands.
-- Gates on the merged tree (this pass): `pnpm check` 0 errors (120 warnings, baseline), `pnpm lint` 0 errors + shadcn check passed, `cargo check --all-targets` clean on **both** crates, `portal-core` `cargo test --lib` **740 pass / 0 fail**. The pre-push hook ran its own `pnpm lint` + `cargo check` on this `HEAD`, so unlike the last pass these commits were gated locally before the push.
-- **The checkout is shared by other live sessions, and is now back on `main`.** The DB-Explorer work was committed from a separate worktree precisely because this directory was parked on `feat/learning-loop-wired`; that block is gone. Still check `git branch --show-current` before committing here. "ECC integration for portal desktop and MCP" is live and has uncommitted work in this tree (see "Uncommitted" below).
-- **The learning-loop QA round is committed as `a7fb199` but NOT pushed** — `main` is 1 ahead of `origin/main`, so CI has not seen it. 22 files: six code files (`learning_service.rs`, `commands.rs`, `learningService.ts`, `patternCollector.ts`, `projectForm.svelte.ts`, `LearningPatternsTab.svelte`), the four `QA-271..274` issue files, 11 `.claude/qa/scripts/QA-27*.mjs` repros and this handoff. The ~10 screenshots those issues cite are **not** in the commit: `.gitignore:97` ignores `.claude/qa/shots/`, which is the tracked-vs-ignored inconsistency already noted under Gotchas. All gates pass (below).
-- **Uncommitted:** `docs/development/INSTINCT_LIFECYCLE_PLAN.md` — an instinct-lifecycle spec (status: "spec, not started") belonging to the live ECC session, untracked and **not** committed by this pass. It was `prettier --write`n (table padding, one `*only*` → `_only_`, no content change) because `prettier --check .` scans the whole working tree and therefore blocked the pre-push hook for any branch. Leave it to that session.
-- **Installed release is 0.26.1 from `8a669a06`** (it was not behind when this pass started; `main` has since moved past it, see "Not installed" below). The relaunched release's `agent-platformd` holds 18410 with `auth.required:false, mode:open_local`; a status call with no bearer returns 200. The old keyed daemon that made dev builds log "Port 18410 is held by an agent-platform server that rejects this install's key" is gone.
-- **Restore verified live** on a throwaway dev instance 2 against a fake sync server: bar steps connecting → downloading → preparing; leaving the Sync page mid-restore and returning keeps the progress card; restart toast; boot notice for applied / applied-with-problem / not-applied; `sync_boot_restore` answers once (a reload does not repeat it). No bugs found. Instance 2 data, credential entries and build dir were cleaned up.
-- **DB Explorer QA and fixes (2026-12-03):** a qa-tester drove throwaway dev instance 2 against the owner's local `mongod` (writes only to scratch db `portal_qa_scratch`, since dropped) and throwaway Docker Redis 7 containers (since removed). Two QA rounds filed `QA-241`..`QA-262`, `QA-264`..`QA-270` (`QA-263` is skipped on purpose: a legacy GitHub-issue script `QA-263.mjs` exists; `QA-267.mjs` is likewise legacy, so the new QA-267 repro carries a slug suffix). A coder fixed the four majors, an independent reviewer found follow-ups (also fixed), and a second live QA run verified all four. Instance-2 data, credential entries and processes were cleaned up and checked. Docker Desktop was started for this and left running; the `redis:7-alpine` image (58.5 MB) is still pulled.
-- Gates on the final tree (run by the lead, not just the coder): `portal-core` `database_explorer` tests 77 pass, full `portal-core` lib 735 pass, clippy 0 warnings in `database_explorer` (the repo has ~240 pre-existing ones elsewhere), `cargo check`, `pnpm check` 0 errors, `pnpm lint` 0 errors. The git hooks did not run for the worktree commits (`.husky/_` is generated per checkout), and the pre-push hook skipped its local gate on the push (it grades only the checked-out `HEAD`, and the shared checkout was on another branch): **CI is the first full gate these commits get.** The QA-267 change (Rust only) was gated separately in its worktree: `database_explorer` 85 pass, clippy clean there, `cargo check` ok, plus a live test against a plaintext Redis.
-- **Not installed:** the installed release (0.26.1 from `8a669a06`) does not contain these fixes. `pnpm release:install` would ship them but restarts the shared daemon on 18420, so it was not run.
+- Repo `D:\projects\portal-desktop`, branch `main` at `241516a1`. **Ahead of `origin/main` by about 29 commits (`git log --oneline origin/main..main`), nothing pushed.** Pushing needs the owner.
+- The installed release is behind HEAD (`pnpm release:status`). Not installed on purpose: installing restarts the shared daemon on 18420. The owner decides when.
+- Every QA branch was merged into `main` and the worktrees (`../portal-desktop-qa-*`) were removed. If a leftover empty directory remains, delete it by hand.
+- Uncommitted in the main checkout: only `docs/development/INSTINCT_LIFECYCLE_PLAN.md` (the ECC session's file, leave it). Everything else was committed with this handoff.
+- The merged `fix/qa-*` and `qa/integration-wip` branches and the safety stash were deleted after `merge-base --is-ancestor` proved them merged.
+- Throwaway instance 2 is torn down: exe, vite, webview, data dir `...dev.instance-2`, its keychain entry. Ports 1420, 9223 and 18422 are free. The release (pid 12572, port 18420) is the only Portal running.
 
-## Not verified
+## What this pass did
 
-- Restore against a **real sync server** or a snapshot from **another device**. The test blob was a copy of instance 2's own DB, so project path resolution and the unresolved-projects count came from seeded data. The two failing boots were induced by hand (corrupt `sync_state.json`, blocked `.pre-restore.bak` slot), not by natural faults.
-- Board steps #191, #192, #193 were closed from git history (code + review-fix commits on main). No live QA of them was found.
-- #502 P3/P4 live QA did **not** cover: a real TLS server (the TLS success paths are untested; only "fails against a plaintext server" is proven), an authenticated Mongo (authSource / vault `database` mapping), Docker discovery of Mongo, SDK-service discovery of Redis, Redis < 6 (the KEEPTTL error wording), a Redis with `databases` > 16 (by code db16+ is unreachable), the vault-locked path for a Redis source, a real mid-rehash scan order change on a >200-entry hash, the Mongo "connection died during the write" wording (unit-tested only), DEL on a huge collection, screen-reader and keyboard-only write flows, and real (not CDP-emulated) window resizing.
+Manager / coder / qa-tester / end-user split, coders in their own worktrees, one integration tree for the live runs.
 
-## Known rough edges (not bugs, not fixed)
+Fixed, merged and **verified live** on a throwaway instance:
 
-- Each restore adds another persistent "Version N is downloaded" toast, so repeats stack (up to three seen).
-- After an applied restore a "Vault locked" dialog appears and returns on the next page load. Expected: the restored vault belongs to another device's key.
-- The preparing step took ~3.6 s in a debug build; the bar pulses.
+| Issues | Area |
+|---|---|
+| QA-135, 223, 209, 210, 276, 278, 279 | coder composer, AI review default, new-project form |
+| QA-211, 212, 213, 282 | run output and Stop, running bar, stop confirm names the project |
+| QA-249, 268, 269, 270, 281 | per-database edit switch, SQL TLS, Redis auth hint and TTL-safe save |
+| QA-280 | `/ai/coder` crashed (duplicate project paths); one row per folder now |
+| QA-277, 285, 283, 286 | Learning settings rewritten; the switch really turns learning off; settings pages obey it |
+| QA-229, 230 | Delete project on the project page; confirm says files stay on disk |
+| QA-224, 226, 287 | project picker on task forms (can clear the link); column titles match status labels |
+
+Fixed and merged, **not fully verified**: QA-239 (drive update warns before removing drive-only refs, notes, remotes). Backend proven on scratch folders. The confirm and cancel dialogs in `DriveSync.svelte` need a disposable USB drive. QA-089 and QA-156 are fixed on main earlier and need a Kubernetes cluster / a live Diagnose run.
+
+Review-driven changes worth knowing: learning's Off gate used to cache `true` and never re-read the flag, so Off never worked. It now reads the saved flag on every collection and **fails closed** when the read fails (badge shows Unknown, switch disabled, Try again). The Rust `learn_pattern` family still does not check the flag (QA-303).
+
+Behaviour changes to confirm with the owner: the board's "Done" column now reads "Completed" (one label source, `taskStatusLabel`). Old repro scripts that look up columns by "Backlog" or "Done" (`QA-080`, `QA-tasks-drag`, `QA-tasks-v2*`) need "To Do" and "Completed". `UpdateTaskRequest` gained an optional `clear_resource` flag (additive, defaults false, MCP unaffected; `portal.js` `update` still cannot clear a project link).
+
+## Board
+
+204 verified, 69 open, 3 fixed (QA-089, 156, 239), 4 needs-decision, 4 wontfix, 1 not-reproduced.
+
+**Owner decisions waiting:**
+- QA-284: learned patterns go into the Online sync snapshot (only the activity history is stripped). Keep with honest copy (current), strip them, or add a switch.
+- QA-290 depends on that: nothing learned can be deleted (no per-row forget, no "forget everything", Clean Up disabled).
+- QA-191 (vault dialog position), QA-205 ("Sync all" label on the drive tab), QA-300 (dev server URL not clickable in Run details).
+- QA-089 and QA-156: need a cluster / a live Diagnose to close.
+
+**Open majors, in suggested order:**
+1. QA-304: Terminal command history is never saved. `save_command_history` rejects every entry ("missing field `tab_id`"); the frontend sends camelCase and the Rust struct wants snake_case. Failure is console-only. Small, high value.
+2. QA-306: with the History panel open, the first Terminal command crashes the page to "500" (`state_unsafe_mutation`: `commandHistoryStore.getTabHistory` calls `update()` inside a `$derived.by`). The open state persists, so it crashes again after reload.
+3. QA-289: setting a task to Cancelled makes it vanish into Archive with no toast and no undo; the Cancelled filter shows nothing.
+4. QA-290 (see above), QA-199 (workflow `foreach` ignored), QA-200 (dark-theme error text 1.87:1), QA-129 (pnpm preflight breaks runs), QA-198, QA-240.
+
+Other open from this pass: QA-283 follow-ups QA-302 (Languages filter splits across two entries) and QA-303 (Rust commands do not check `ml_enabled`); QA-288 (nav drawer opens by itself under 768px; vendored sidebar, compose on top, do not edit `ui/`); QA-291 to QA-301 (end-user UX: orientation, AI > Code and Database first-run, task counts disagree, "Toggle Status" copy, Blocked-By ids, project field with 213 items, timezone, stopped runs read "cancelled"); QA-305 (learning records only the last shell command, usually `exit`).
+
+## Process notes (what bit us)
+
+- **Do not junction `node_modules` into a worktree.** `$lib` then resolves into the other tree, and `pnpm check` reports 50+ phantom errors. Run `pnpm install --frozen-lockfile --prefer-offline --store-dir D:/build/pnpm-store` instead (the repo's `.npmrc` points at `I:/`). Remove a junction with `cmd /c rmdir`, never recursively.
+- `pnpm lint` took about 20 minutes with two other `eslint src` runs going. Run heavy checks one at a time; the machine sits at 85 to 99 percent RAM.
+- `portal-core` is not a workspace member: `cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml <filter>`.
+- `git worktree remove --force` can leave a directory behind on Windows when `node_modules` has a locked file. Finish with `Remove-Item -Recurse -Force`.
+- A background `&` inside a Bash tool call is killed when the call returns; use the tool's `run_in_background`.
+- **A QA tester deleted 9 unrelated old tasks from instance 2's copied DB** by filtering on the "QA " title prefix. Instance 2 is a copy, so the release was not affected. Brief testers to delete fixtures by exact id.
+- Tester shots must keep unique names. Two tracked shots were overwritten and restored from git; the new versions are saved as `sweep-tasks-create-bottom-2.png` and `sweep-tasks-multiselect-2.png`. Two end-user shots named "dark" show light theme; the real ones end in `-2`.
+- `devUrl` is fixed at 1420; nothing reads `PORTAL_DEV_PORT`. Memory note `dev-restart-testing.md` is corrected (including: do not read the release daemon to prove isolation).
+- A bare `git diff` is blocked by a hook; use `--stat` or `| head -N`.
+
+## One thing the owner should review
+
+The 2026-12-04 live QA tester said it read the project count from the release daemon on 18420, against the standing rule never to touch 18420 or the release database. The release DB's size and mtime moved during that run; the running release writes to it, so it is probably its own writes, but that cannot be proved from here. No session in this pass touched 18420 or the release (the later testers were told not to, and their reports say they did not).
 
 ## Files that matter
 
-- `src-tauri/portal-core/src/domains/sync/service.rs` — `pull()` takes `on_progress`; `RestoreProgress {stage: connecting|downloading|preparing, done, total}`; one event per percent; `SyncStatus.restore_pending`.
-- `src-tauri/portal-core/src/domains/sync/snapshot.rs` — `BootRestore` + `take_boot_restore()` (answers once), set in `apply_pending_restore`.
-- `src-tauri/src/domains/sync/commands.rs` — `sync_pull` emits `sync-restore://progress`; `local_only` RPC `sync_boot_restore`.
-- `src/lib/domains/sync/state/restore.svelte.ts` — `restore` state, `runRestore`, `announceBootRestore` (called from `src/routes/+layout.svelte`, desktop branch only).
-- `src/lib/domains/sync/components/{RestoreProgressBar,SyncPanel,PasswordDialog}.svelte` — bar, in-page progress card, Cancel→Hide while busy.
-- `scripts/release-install.mjs` + `.husky/post-commit|post-merge|post-rewrite` — install script and "behind" notice. Memory: `local-release-install.md`. The installer kills **every** `agent-platformd.exe`, a dev build's included.
-- `src-tauri/portal-core/src/domains/ai/platform_daemon.rs` — `daemon_env(data_dir, port, db_url)` sets `AGENT_PLATFORM_MASTER_KEY=""`. `src-tauri/portal-core/src/domains/ai/platform_admin.rs:215` `probe_port` attaches without a token only to an _open_ daemon; a keyed one is reported foreign (`:275`). `load_or_create_key` is still used at `platform_admin.rs:257`.
-
-## Decisions already made
-
-- Restore progress is not forwarded to paired devices — `event_cap` in `src-tauri/src/daemon/mod.rs:462` fails closed and `sync-restore` is not a capability. Do not add one.
-- `sync_boot_restore` is `local_only` and one-shot, so a paired device cannot swallow the desktop's notice and a reload does not repeat it.
-- Daemon runs open on loopback with an empty (present, not unset) key — the daemon's `.env` loader only fills gaps; host stays pinned to 127.0.0.1.
-- No Portal MCP change — `portal.js` has no `sync_*` calls (grepped).
-
-## Board (reconciled 2026-12-02 from git, short notes logged on each)
-
-- Closed: #190, #191, #192, #193 (epic #186), #216 and #325 (epic #197). #325 closed because `91f45d0` already preserves empty dirs.
-- #186 stays open: #194 is in-progress — Cursor adapter is on main (`34f3ee7`, `68d0b8c`), **transcript import is not built** and waits on the owner deciding to retire agent-monitor.
-- #197 stays open only for **#419**: fix `4206b39` is on main and in the installed build; BLOCKED on the owner's repro (real-sized move, single instance, disk headroom).
-- #502 stays in-progress: P0–P4 code is on main; the four majors are fixed and verified; the open issues below remain. Notes logged 2026-12-03.
-
-## Database Explorer QA (board: `.claude/qa/issues/`)
-
-**Verified fixed (live, 2026-12-03):** QA-244 Mongo `ssl:true` now connects with TLS or fails with a clear message (`ssl:true` over a URI saying `tls=false` is treated as TLS: fail closed, the coder's call). QA-241 Mongo/Redis editors are height-bounded (192–640 px) and scroll inside themselves. QA-255 Redis Save/Delete are compare-and-set (`WATCH` → re-read → compare version token → `MULTI … EXEC`, no `EVAL`); stale/vanished keys refuse with Reload / "Create as new key", an untouched TTL box sends `KEEPTTL` (or a plain `SET` if the key had none), values > 1 MiB, binary and non-string are not editable (Delete still works). QA-256 the Redis tree classifies INFO/CONFIG failures: auth → visible hint (wording depends on credential origin), permission denied → counts unknown ("—") and db0..db15 reachable, a missing database → "Database N is not available on this server", network errors shown and logged.
-
-**Open (QA-267 is listed first because it was just fixed and awaits verification):**
-
-- **QA-267 (major) is FIXED, not yet QA-verified:** a `redis://` URL-secret credential with `ssl:true` used to connect in plaintext (`RedisDriver::connect` read `tls` only in the host/port branch). Now `url_info`/`with_tls` switch the parsed address to verified TLS through redis-rs's `set_addr`; the flag never sets `insecure` (only a `rediss://…#insecure` URL does), and a `redis://…#insecure` URL upgrades to verified TLS. Unit and scripted-server tests pass (`database_explorer` 85), and the ignored live test failed as required against a real plaintext Redis (the lead ran it, 2026-12-03). Left for the qa-tester: the `.mjs` repro against a built dev instance. Not covered: a successful TLS connect through the URL branch (no TLS Redis available). Seen, not fixed: `valkey://` / `valkeys://` URL secrets are treated as passwords.
-- **QA-249 (needs the owner):** one per-source "Enable editing" switch makes `admin`/`config`/`local` (Mongo) and all 16 DBs (Redis) writable. The backend gate itself is correct.
-- **QA-268 (needs-decision, code-read only):** Postgres and MySQL ignore the credential's `ssl:true` flag (sqlx defaults); not tested live.
-- **QA-269 (minor):** opening a Redis key after auth became required shows a raw `Pipeline failures: … "NOAUTH"` (`load()`'s pipe is not classified).
-- **QA-270 (minor):** a key with no expiry that gets one set elsewhere has it silently dropped by a Save with the TTL box untouched (the version token does not cover TTL).
-- **App-wide, surfaced here:** QA-243 error toasts never auto-dismiss and cover modals; QA-252 failed source has no Retry and "Vault is locked" has no Unlock action; QA-247 the Query tab with a Mongo/Redis source silently runs SQL against Portal's own SQLite.
-- The rest (~17) are minor/polish: raw driver errors QA-242/257, no collapse/filter QA-246, a11y QA-248, stale counts and no refresh QA-264, and so on.
-- Known consequences of the fixes, not bugs: edits/deletes now need `WATCH`/`MULTI`/`EXEC`, so a Redis ACL user without `@transaction` (or a proxy without `MULTI`) that could edit before gets a visible error; Delete of an unchanged >200-entry hash/set can show a false "changed" while the server is mid-rehash (fails safe, Reload fixes it); `db_redis_write` now needs a `version` token for edit/delete.
-
-## Learning loop QA (2026-12-03, first live QA of the merged loop)
-
-A qa-tester drove a throwaway dev instance 2 (CDP 9223, vite 1420, daemon 18421) and filed `QA-271`..`QA-274`. Two coders fixed them, an independent reviewer found 8 further issues (3 medium, 5 low) which both coders took, then the same tester re-verified. **All four are `verified`.** QA-273 took two fix rounds.
-
-- **QA-271 (major):** changing the create form's path kept the _previous_ directory's framework/package-manager/language chips and name, so the form could read "pnpm" while showing npm commands — and because the learned context is built from those chips, both the prefill lookup and the pattern written on submit used the wrong `fw_<x>_pm_<y>` context. Now the form tracks detected-vs-user-picked provenance and re-detects on a path change; a value the user typed over a prefill survives, and the **edit** form no longer appends a new directory's detections to a project's saved stack.
-- **QA-272 (major):** `reportLearnedFills` voted once **per field** against one shared pattern, so frequency grew 3 per project ("Used 8 times, 88%" after 3 creates) and one edited field rejected the whole setup. **The owner chose per-field patterns**: a `config` pattern is now `{ field, value }`, one per field, so a vote only hits its own field. Legacy whole-setup blobs are still read (there are ~71 in real DBs) and now take exactly **one** deduped vote, counted as kept only if every field taken from them survived. Per-field patterns are ranked **ahead** of blobs in the prefill pick — without that the migration could never complete, because a new pattern starts at frequency 1 and the deferred `learn_pattern` early return stops observation growing it, so a blob at frequency 14 would win forever. Verified live: a frequency-1 per-field pattern does beat blob 78 at frequency 14.
-- **QA-273 (major, 2 rounds):** the `/settings/learning` **intensity control did nothing** — every command built `LearningService::with_default()` (always Medium), so Light/Fast still learned everything and the "learning is off" path was unreachable. Only `learn_pattern` now reads the saved preference; `record_pattern_outcome` and `get_suggestions` deliberately stay on the default, because they never consult the gate and because the saved intensity would otherwise have silently cut `max_patterns_per_context` from 50 to 25 and truncated prefill. Round 2 fixed the frontend half: the refusal is recognised by its text and logged at **debug** instead of producing five `[ERROR][LearningService]` lines per create, and one toast per submit now says learning is off with an "Open settings" action to `/settings/learning`.
-- **QA-274 (minor):** stackless projects pooled under one `global` context and cross-filled unrelated projects under a "From a past project with this stack" hint. **The owner chose record-but-never-prefill**: still recorded, never offered, hint gone. The entity-list race (picking a path within ~1s of load left chips empty) is fixed by waiting for the lists.
-
-Gates on the final tree, run by the lead: `pnpm check` 0 errors / 120 warnings (baseline), `pnpm lint` 0 errors / 3216 warnings (baseline) + shadcn check passed, `portal-core` `cargo test --lib` **742 pass / 0 fail** (up from 740 — two new intensity tests), `cargo check --all-targets` 0 errors on both crates. No MCP impact: `portal.js` calls none of these commands.
-
-**Known and deliberately not fixed:** `learn_pattern`'s `frequency == 1` early return (`learning_service.rs`) — `find_or_create` returns a found row untouched, so repeat _observation_ never increments frequency; only votes do. Owned by `INSTINCT_LIFECYCLE_PLAN.md` §1.1. One consequence the tester saw and did not file: once a pattern's frequency is above 1, the `learn_pattern` call in `recordSetup` increments it again on top of the vote, so a start command read "Used 5 times" after 3 projects. Also left: `AutonomyService` still uses `with_default()` (no live caller), and provenance is a value-set diff, so a detected chip the user deletes returns on the next detection (documented in a code comment).
-
-**Instance 2 cleanup:** the debug process and vite were stopped, the `.instance-2` keychain entry deleted, and the release's own daemon on 18420 left running throughout. The release DB was verified untouched by the QA run (212 projects, zero QA fixtures, read over its own RPC). Worth knowing for next time: **instance 2 left no data dir on disk at all** — the only portal DBs outside `Temp` are the release's and dev instance 1's from 1 Dec — so the "remove its dirs" step in `dev-restart-testing.md` was a no-op this run and that recipe may have drifted.
-
-## Next (all optional; nothing is in flight)
-
-1. Have the qa-tester verify QA-267 (dev instance + `.claude/qa/scripts/QA-267-redis-url-secret-ignores-ssl-flag.mjs`). **This is now unblocked** — the shared checkout is on `main` and holds the fix, so a dev build from this directory is valid (still confirm with `git branch --show-current`). Then fix QA-269/270; QA-249 and QA-268 need the owner first.
-2. **Push `a7fb199`** (the QA round) when the owner wants it out — `main` is 1 ahead of `origin/main` and CI has not seen those fixes. The pre-push hook needs the two cargo env vars under Gotchas.
-3. Check CI on `c307011` (the learning merge) — run 47013941257 was in progress when this was written.
-4. Run a restore against a real sync server and a snapshot from a second device.
-5. Live QA of #191–#193 (still unchecked).
-6. The owner's #419 repro, then close #197.
-7. The ECC session's `INSTINCT_LIFECYCLE_PLAN.md` is a 12-section spec for the next phase of the learning domain (instinct lifecycle, confidence bands, a Rust maintenance loop, an `instincts` MCP tool). Its §9 lists seven shippable steps starting with the migration. Not started, and that session's to own.
-8. `.claude/worktrees/` is empty and `fix/drive-sync-lock-release` is already gone, so the previous pass's cleanup item is done. Three merged local branches are prunable whenever the owner likes: `claude/amazing-feynman-da3eb9`, `claude/vigilant-pare-3f0d03`, `fix/drive-pull-and-release-guard`.
-9. The installed release (0.26.1 from `8a669a06`) is behind again — `pnpm release:install` ships the DB-Explorer fixes and the learning loop, but restarts the shared daemon on 18420, so it was not run.
-
-## Gotchas
-
-- Cargo needs `CARGO_TARGET_DIR='D:/build/cargo/portal-desktop'` and `CARGO_BUILD_BUILD_DIR='D:/build/cargo/portal-desktop/build/{workspace-path-hash}'`; `src-tauri/.cargo/config.toml` points at a missing `I:`. The pre-push hook runs `cargo check` (~2 min), so set both before pushing.
-- The pre-push hook also runs `pnpm lint` → `prettier --check .`, which covers **this file**. After editing it run `pnpm exec prettier --write .claude/handoff.md`, or the push is rejected (it was, once).
-- `portal-core` is **not** a workspace member: run its tests and clippy from `src-tauri/portal-core`; `--workspace` from `src-tauri` skips it. `cargo test` takes one filter before `--`; extra filters go after it.
-- A hook blocks a bare `git diff`; use `--stat` or `| head -N`.
-- Portal MCP `update` with a long `note` fails with the wrong error ("title less than 200 characters", #50/#577) — keep notes short. Pass `by` or the note is attributed to the task's assignee (an owner-assigned task would show the owner as author).
-- This file is tracked in git; overwriting it shows as a modification.
-- `.gitignore:97` ignores `.claude/qa/shots/` ("QA run artifacts … never tracked") yet 1,320 older shots are tracked and `.claude/qa/README.md` says shots are kept in git. This run's ~100 shots are therefore untracked-and-ignored, so the issue files cite images git will not carry. One of the two is stale; the owner has not decided which.
-- Launching a QA dev instance: see `dev-restart-testing.md`; the working recipe is debug exe + vite on 1420 + CDP 9223 + RPC 18422 with `PORTAL_INSTANCE=2`. Fixtures are built through the instance's own RPC (`.claude/qa/scripts/mongo-fixture.mjs`, `redis-fixture.mjs`).
+- `.claude/qa/README.md`: board contract. `.claude/qa/issues/`, `.claude/qa/scripts/`, `.claude/qa/shots/`.
+- Canonical repro scripts updated this pass: `QA-249.mjs` (per-database), `QA-249-redis-per-db.mjs`, `QA-268-sql-ssl-require.mjs`, `QA-270-redis-save-drops-expiry-added-elsewhere.mjs`, `QA-135-sticky-multitask.mjs`, `QA-286-*.mjs`, `QA-287-*.mjs`.
+- `docs/development/INSTINCT_LIFECYCLE_PLAN.md`: untracked, not ours.
+- Running a live QA: memory note `dev-restart-testing.md`; exe `D:/build/cargo/portal-desktop/debug/portal_desktop.exe` (build with `CARGO_TARGET_DIR='D:/build/cargo/portal-desktop'` and `CARGO_BUILD_BUILD_DIR='D:/build/cargo/portal-desktop/build/{workspace-path-hash}'`).

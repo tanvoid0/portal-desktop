@@ -1,7 +1,7 @@
 ---
 id: QA-212
 title: "The X on the top \"running\" bar stops the process, but looks like \"dismiss\""
-status: open
+status: verified
 severity: major
 kind: ux
 area: shell (running bar)
@@ -38,8 +38,12 @@ Manual, steps above (found as a first-time user; dev app on :9222, no reload).
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: `BackgroundJobsTray.svelte` rendered the cancel as a bare X icon that called `job.cancel()` immediately. Fix: Stop icon (red) with title/aria-label "Stop <title>", and a confirmAction naming the command and project ("Stop <title>?") before it ends the process, so the +1 case says which run.
+Files: src/lib/components/layout/BackgroundJobsTray.svelte.
+Checks: pnpm check, pnpm lint.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-04, mode: tauri (throwaway dev instance 2 built from the integration tree, eight QA fixes merged; CDP 9223, vite 1420, daemon 18422). Recorded by the manager from the tester session's report.
+
+The top-bar control is a small red stop square, title and aria-label "Stop npm run dev". Click opens one confirm ("Stop npm run dev? This ends npm run dev (action). It cannot be resumed.") with Cancel and Stop; Cancel kept the run alive. Polish left over: the text says "(action)" and does not name the project, filed as QA-282. Shots: `QA-212-after-stop-confirm.png`, `QA-212-after-topbar.png`.

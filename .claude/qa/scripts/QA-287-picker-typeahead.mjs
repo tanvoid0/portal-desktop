@@ -1,0 +1,20 @@
+// Task Project picker (217 options): does typing jump to a match, and how far must a mouse user scroll to reach "QA Run A"?
+import { open } from './app.mjs';
+const app = await open('tasks/create');
+const { page } = app;
+await page.waitForTimeout(1500);
+await page.getByRole('combobox').filter({ hasText: 'No project' }).click();
+await page.waitForTimeout(600);
+const n = await page.getByRole('option').count();
+const idx = (await page.getByRole('option').allInnerTexts()).findIndex((t) => t.startsWith('QA Run A'));
+console.log('options:', n, '| index of "QA Run A":', idx);
+const hl = () => page.evaluate(() => document.querySelector('[role="option"][data-highlighted]')?.innerText ?? '(none)');
+console.log('highlighted before typing:', await hl());
+await page.keyboard.type('qa run a', { delay: 60 });
+await page.waitForTimeout(400);
+console.log('highlighted after typing "qa run a":', await hl());
+console.log('has a search box:', await page.getByRole('searchbox').count() + await page.locator('[role="listbox"] input').count());
+await page.getByRole('option', { name: /^QA Run A/ }).scrollIntoViewIfNeeded();
+console.log('shot', await app.shot('QA-287-before-task-project-picker-217-options'));
+await page.keyboard.press('Escape');
+await app.done();

@@ -98,3 +98,7 @@ below against a real cluster:
 ## Verification (2026-11-30)
 
 2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Not tested, left `fixed`. Still needs a Kubernetes cluster; none was used (no real cloud credentials in this sweep).
+
+## Verification (2026-12-04)
+
+2026-12-04, mode: tauri (throwaway dev instance 2, main d5b9f70). Not testable, left `fixed`: it needs a Kubernetes cluster and none exists on this machine, so `/cloud/*` renders `CloudConnectionGuard` and the list page cannot be mounted. Nothing re-run.

@@ -1,7 +1,7 @@
 ---
 id: QA-269
 title: Opening a Redis key (and the compare read inside Save / Delete) shows the raw 'Pipeline failures: [(Index 0, error: "NOAUTH" ...)]' dump when authentication is required
-status: open
+status: verified
 severity: minor
 kind: bug
 area: database/redis
@@ -54,6 +54,13 @@ this command: ACL permission denied (NOPERM)".
 
 <!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
 
+Root cause: `load()` (redis.rs, the TYPE+TTL pipeline) fails as one "pipeline failure" error whose `code()` is None and `kind()` is Extension, so `classify()` returned Other and `describe()` printed the driver dump. Fix: new `unpack()` in redis.rs, used by `classify()` and `describe()`, takes the first server error out of a pipeline error and classifies / words that. `get` and the compare read of Save/Delete both go through `load()`, so both now give the QA-256 wording; non-auth pipeline failures show the server's own text, not the dump.
+Files (branch fix/qa-269-270-redis-auth-ttl, worktree D:/projects/portal-desktop-qa-redis, uncommitted): src-tauri/portal-core/src/domains/database_explorer/redis.rs.
+Checks: `cargo test --lib database_explorer` 88 passed (new: an_unauthenticated_get_and_compare_read_are_worded_not_dumped, a scripted server answering NOAUTH; describe_leaves_errors_that_are_not_server_errors_alone). Not run against a live Redis. No frontend change.
+Also covers QA-270: no (separate fix, same file).
+
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-04, mode: tauri (throwaway dev instance 2 built from the integration tree, eight QA fixes merged; CDP 9223, vite 1420, daemon 18422). Recorded by the manager from the tester session's report.
+
+Throwaway `portal-qa-redis` (redis:7-alpine, 127.0.0.1:6379). `QA-269-noauth-pipeline-get.mjs` PASS: after `config set requirepass`, opening a key shows "Redis requires authentication - the default credentials didn't work, so this is a real password ... Save the real username/password as a vault credential ..." with Retry; RPC `db_redis_get` returns the same text; no NOAUTH or Pipeline dump. Shot: `QA-269-after-open-key-hint-not-raw.png`.

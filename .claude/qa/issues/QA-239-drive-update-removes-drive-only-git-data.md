@@ -1,7 +1,7 @@
 ---
 id: QA-239
 title: "Update drive" removes git notes, custom refs and remotes made on the drive copy, with no warning
-status: needs-decision
+status: fixed
 severity: major
 kind: bug
 area: projects/drive-sync
@@ -41,10 +41,18 @@ Decision needed: carry drive-only refs back, or refuse the update.
 
 `.claude/qa/scripts/QA-239.rs` (see QA-238 for how it was run).
 
+**Owner decision (2026-12-04):** warn with a list first. Before an update would remove drive-only refs, notes or remotes, show exactly what will go and ask to confirm. Nothing is carried or deleted silently.
+
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: `to_drive` (drive_sync.rs, the sweep at the "Nothing extraneous is deleted" block) mirrors git bookkeeping and deletes every drive file the PC lacks, while `tips()` (:582-625) only compares heads, HEAD and stash. Drive-only refs (custom refs, notes, tags, remote-tracking refs) and remotes went silently.
+Fix (owner decision: warn with a list first): new `drive_only_git()` lists, per repo on the drive that also exists on this PC, the refs (not refs/heads, not refs/stash) and remotes the PC lacks; notes show as `note refs/notes/...`. `to_drive_confirmed(.., confirmed, ..)` returns early, before writing anything, with `DriveSyncResult.pending_removals` filled and `files_copied` 0 unless `force` (Overwrite drive has its own destructive confirm) or `confirmed`. `to_drive` stays as the unconfirmed wrapper. The RPC takes optional `confirm_removal`. UI: `apply()` in DriveSync.svelte shows `confirmAction` (destructive) listing the items; Confirm re-sends with `confirmRemoval=true`, Cancel leaves the drive untouched and shows "Not updated" plus the list in the row (also applies per project in bulk copy).
+Files: src-tauri/portal-core/src/domains/projects/drive_sync.rs, drive_sync/tests.rs, src-tauri/src/domains/projects/drive_sync_commands.rs, src/lib/domains/projects/api/driveSyncApi.ts, components/DriveSync.svelte, generated/DriveSyncResult.ts. Worktree D:/projects/portal-desktop-qa-drive, branch fix/qa-239-drive-warn-refs, uncommitted.
+Checks: cargo test --lib drive_sync 55 passed (new drive_only_git_data_needs_confirmation covers note, ref and remote: refused without flag, nothing touched; with flag proceeds and they are gone); QA-238 pull tests still pass; cargo check --all-targets (portal-core) and cargo check (src-tauri) clean, no clippy hits in drive_sync; pnpm check 0 errors; eslint and prettier clean on touched TS/Svelte.
+Not covered: a ref that exists on both sides with different commits is not flagged (PC fetches would false-positive). Other ids: none.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-04, mode: tauri (throwaway dev instance 2 built from the integration tree, eight QA fixes merged; CDP 9223, vite 1420, daemon 18422). Recorded by the manager from the tester session's report.
+
+Backend only, so it stays `fixed`. Built a throwaway crate (D:/build/cargo/qa239, path dependency on the integration portal-core, scratch folders only). Unconfirmed `to_drive_confirmed`: files_copied=0, pending_removals=["ref refs/keep/wip","note refs/notes/commits","remote other"], the drive's note, ref and remote all still there, status DriveBehind (= Cancel). Confirmed: files_copied=24, pending_removals=[], the three are gone, status InSync. The original `QA-239.rs` (unconfirmed `to_drive`) now returns "Not updated: these exist only on the drive and would be deleted." and keeps everything. NOT tested: the DriveSync.svelte confirm and cancel. `drive_sync_drives` lists real drives only and `drive_sync_apply` rejects any other path, so the UI could not be driven without writing to a real drive. Needs a manual run with a disposable USB stick, or a way to inject a drive.

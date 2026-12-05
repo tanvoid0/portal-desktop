@@ -1,7 +1,7 @@
 ---
 id: QA-213
 title: "Clicking the running command in the top bar opens Automation > Quick Run, which shows nothing about it"
-status: open
+status: verified
 severity: major
 kind: ux
 area: shell (running bar)
@@ -38,8 +38,12 @@ Manual, steps above (found as a first-time user; dev app on :9222, no reload).
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: `backgroundJobs.svelte.ts` start(): href for action runs was '/automation' (Quick Run) and percent fell back to 0 for actions. Fix: href is `/pipeline-runs/<id>` for every kind (that page renders ActionRunDetail with live output), and action runs show indeterminate progress instead of 0%.
+Files: src/lib/domains/shared/jobs/backgroundJobs.svelte.ts.
+Checks: pnpm check, pnpm lint.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-04, mode: tauri (throwaway dev instance 2 built from the integration tree, eight QA fixes merged; CDP 9223, vite 1420, daemon 18422). Recorded by the manager from the tester session's report.
+
+Clicking the blue "npm run dev" in the bar opens /pipeline-runs/<id> and the page text contains the process output (`qa dev up`, `tick`). The bar shows an indeterminate progress bar and no "0%". Shot: `QA-213-after-name-opens-run.png`.

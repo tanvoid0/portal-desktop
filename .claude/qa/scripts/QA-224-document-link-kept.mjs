@@ -1,0 +1,33 @@
+// QA-224: a task linked to a document (resource_type "document") must keep the link when an unrelated field is edited, in the full editor and in the inline Edit.
+//   CDP_PORT=9223 node .claude/qa/scripts/QA-224-document-link-kept.mjs   (creates the fixtures "QA Doc" and "QA Task Doc"; leaves them for cleanup)
+import { open } from './app.mjs';
+import { tasksByTitle, link, rpc } from './qa-tasks-lib.mjs';
+let doc = (await rpc('get_documents', {}).catch(() => [])).find?.((d) => d.title === 'QA Doc');
+if (!doc) doc = await rpc('create_document', { command: { title: 'QA Doc', content: 'QA fixture - safe to delete', is_archived: false, tags: [] } });
+console.log('doc id:', doc.id);
+let [t] = await tasksByTitle('QA Task Doc');
+if (!t) t = await rpc('create_task', { command: { title: 'QA Task Doc', description: 'QA fixture', status: 'pending', priority: 'medium', resource_type: 'document', resource_id: String(doc.id) } });
+const state = async (l) => { const [x] = await tasksByTitle('QA Task'); const all = await tasksByTitle('QA Task Doc'); console.log(`${l}: link=${link(all[0])} title=${JSON.stringify(all[0].title)} desc=${JSON.stringify(all[0].description)}`); return link(all[0]); };
+const expected = `document:${doc.id}`;
+await state('start');
+const app = await open(`tasks/${t.id}/edit`);
+const { page } = app;
+await page.waitForTimeout(1500);
+console.log('editor shows linked document:', JSON.stringify((await page.locator('main').innerText()).match(/Linked Document[\s\S]{0,120}/)?.[0].replace(/\s+/g, ' ')));
+console.log('editor Project reads:', JSON.stringify(await page.getByRole('combobox').first().innerText()));
+await page.getByPlaceholder('Enter task description...').fill('edited in the full editor');
+await page.getByRole('button', { name: 'Update Task' }).click();
+await page.waitForTimeout(2000);
+const a = await state('after full-editor edit of the description');
+console.log(a === expected ? 'ok   link kept (full editor)' : 'FAIL link lost or changed (full editor)');
+await page.goto(new URL(`/tasks/${t.id}`, page.url()).href); await page.waitForLoadState('load'); await page.waitForTimeout(1800);
+await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+await page.waitForTimeout(800);
+const desc = page.locator('main textarea').first();
+await desc.fill('edited inline');
+await page.getByRole('button', { name: /^(Save|Update)/ }).first().click();
+await page.waitForTimeout(2000);
+const b = await state('after inline edit of the description');
+console.log(b === expected ? 'ok   link kept (inline)' : 'FAIL link lost or changed (inline)');
+console.log('shot', await app.shot('QA-224-after-document-linked-task-detail'));
+await app.done();

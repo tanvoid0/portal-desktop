@@ -7,7 +7,7 @@ const c6 = (...a) => cli('-n', '6', ...a);
 c6('del', 'qa:r270:k'); c6('set', 'qa:r270:k', 'v1');
 const app = await openDb({ width: 1280, height: 800 });
 const { page } = app;
-await setEditing(page, 'portal-qa-redis', true); await selectDb(page, 'portal-qa-redis', 6);
+await selectDb(page, 'portal-qa-redis', 6); await page.getByRole('switch', { name: /Enable editing for db6/ }).click(); await page.waitForTimeout(800);
 const pat = page.getByPlaceholder(/^Pattern/); await pat.fill('qa:r270:*'); await pat.press('Enter'); await page.waitForTimeout(900);
 await page.locator('section button.font-mono', { hasText: 'qa:r270:k' }).first().click(); await page.waitForTimeout(800);
 console.log('editor hint:', await page.locator('section p.text-xs').last().innerText(), '| placeholder:', await page.getByLabel('TTL in seconds').getAttribute('placeholder'));

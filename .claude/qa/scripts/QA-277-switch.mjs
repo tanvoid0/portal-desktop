@@ -1,0 +1,21 @@
+// QA-277: the Learning on/off switch - accessible name, toggling it, status card, persistence. Restores On.
+import { open } from './app.mjs';
+const app = await open('settings/learning');
+const { page } = app;
+await page.waitForTimeout(3000);
+const sw = page.getByRole('switch');
+console.log('switch count', await sw.count());
+for (let i = 0; i < await sw.count(); i++) console.log(i, 'name:', JSON.stringify(await sw.nth(i).evaluate((e) => ({ aria: e.getAttribute('aria-label'), by: e.getAttribute('aria-labelledby'), id: e.id, label: e.labels?.[0]?.innerText ?? null, checked: e.getAttribute('aria-checked') }))));
+const read = async () => (await page.locator('main').innerText()).match(/Learning\s*\n(On|Off)/)?.[1];
+console.log('status before:', await read());
+await sw.first().click();
+await page.waitForTimeout(1500);
+console.log('after toggle (no Save):', await read(), '| toasts:', JSON.stringify(await page.locator('[data-sonner-toast]').allInnerTexts()));
+console.log('level select disabled when off:', await page.getByRole('combobox').first().isDisabled());
+console.log('shot', await app.shot('QA-277-after-learning-off'));
+await page.reload(); await page.waitForLoadState('load'); await page.waitForTimeout(3000);
+console.log('status after reload:', await read());
+await page.getByRole('switch').first().click();
+await page.waitForTimeout(1500);
+console.log('restored:', await read());
+await app.done();

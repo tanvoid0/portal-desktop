@@ -51,3 +51,7 @@ Also in this change (QA-153 follow-up): Verify now runs the exact resolved actio
 ## Verification
 
 2026-11-30, mode: tauri (dev app on :9222, HEAD cf239d9). Not tested, left `fixed`: Diagnose & fix sends a prompt to an agent, which this sweep may not do. The actions unit tests (including doctorFlow) pass.
+
+## Verification (2026-12-04)
+
+2026-12-04, mode: tauri (throwaway dev instance 2, main d5b9f70). Not testable live, left `fixed`: the case needs Diagnose & fix to start a coder agent run on a failing action and an Open-in-Coder round trip, which this sweep does not do (it sends a prompt to a model; the coder's own note also says the approval gets stuck after Reject, board bug #283). Re-ran `pnpm exec vitest run src/lib/domains/actions`: 9 files, 76 tests pass, including "failure card survives leaving the page mid-run (QA-156)".

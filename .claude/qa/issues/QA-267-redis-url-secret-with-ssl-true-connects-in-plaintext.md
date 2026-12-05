@@ -1,7 +1,7 @@
 ---
 id: QA-267
 title: A Redis vault credential whose secret is a redis:// URL and whose metadata says ssl:true is connected without TLS (flag silently dropped)
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: database/redis
@@ -101,4 +101,5 @@ listed "a real TLS server" as not covered live). Other ids covered: none (QA-257
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-04, mode: tauri (throwaway dev instance 2 built from main d5b9f70, CDP 9223, vite 1420 for the compiled devUrl, daemon 18422; plaintext `redis:7-alpine` container on 127.0.0.1:6379). Reran `CDP_PORT=9223 node .claude/qa/scripts/QA-267-redis-url-secret-ignores-ssl-flag.mjs`: all three TLS sources (`ssl:true` host/port, `rediss://` secret, `redis://` secret + `ssl:true`) now fail with `cannot connect to Redis (Io)` after ~8 s; `ALL PASS`, no console errors. Control: a credential with a `redis://` URL and no ssl flag still connects and lists 16 databases, so the failure is the TLS upgrade and not an unreachable server. The URL and password are not in the error text. Not covered: a successful TLS connection (no TLS Redis available). Shot: `.claude/qa/shots/QA-267-after-url-secret-with-ssl-true-refused.png` (copy of the script's own shot, saved as `...before-...-2.png` by the script). QA credentials dropped; container removed at the end of the sweep.
+

@@ -1,7 +1,7 @@
 ---
 id: QA-201
 title: The Actions catalog lists the release ship workflow with a plain Run button, outside the Ship dialog
-status: fixed
+status: verified
 severity: major
 kind: ux
 area: projects/actions
@@ -59,4 +59,5 @@ Whether the catalog should offer release workflows at all is still the owner's c
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-04, mode: tauri (throwaway dev instance 2, main d5b9f70). Ran `CDP_PORT=9223 node .claude/qa/scripts/QA-201.mjs` (own temp project with `release: { ship: ship }`): 7 of 7 checks ok. "QA Ship" Run asks "Run release? ... it may publish for real" (Cancel runs nothing, Run re-enabled); the publish step "QA Publish" asks too; the everyday check ran with no dialog; "Run anyway" ran the publish step. No console errors; fixture project deleted by the script. Known limits listed in `## Fix` (neutral mid-workflow publish step, remote workflows, no `release:` block) not re-tested. Shots: `.claude/qa/shots/QA-201-after-ship-asks-5.png`, `.claude/qa/shots/QA-201-after-publish-asks-5.png`.
+
