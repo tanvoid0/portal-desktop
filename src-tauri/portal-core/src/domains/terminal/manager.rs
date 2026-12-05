@@ -67,48 +67,44 @@ impl TerminalManager {
         let is_oneshot = oneshot_command.is_some();
 
         // Resolve the concrete shell executable + base args from the requested shell.
+        // Every later "which shell is this" question asks `ShellKind` about the
+        // resolved executable, never compares the string (`"bash.exe" != "bash"`).
+        let requested_kind = ShellKind::requested(&request.shell);
         let (shell_cmd, mut shell_args) = {
-            let shell_lower = request.shell.to_lowercase();
             if cfg!(target_os = "windows") {
-                if shell_lower.contains("cmd") || shell_lower == "cmd.exe" {
-                    ("cmd.exe".to_string(), vec!["/k".to_string()])
-                } else if shell_lower.contains("powershell") || shell_lower == "powershell.exe" {
-                    (
+                match requested_kind {
+                    ShellKind::Cmd => ("cmd.exe".to_string(), vec!["/k".to_string()]),
+                    ShellKind::PowerShell => (
                         "powershell.exe".to_string(),
                         vec![
                             "-NoLogo".to_string(),
                             "-NoProfile".to_string(),
                             "-NoExit".to_string(),
                         ],
-                    )
-                } else if shell_lower.contains("pwsh") || shell_lower == "pwsh.exe" {
-                    (
+                    ),
+                    ShellKind::Pwsh => (
                         "pwsh.exe".to_string(),
                         vec![
                             "-NoLogo".to_string(),
                             "-NoProfile".to_string(),
                             "-NoExit".to_string(),
                         ],
-                    )
-                } else if shell_lower.contains("bash") || shell_lower == "bash.exe" {
-                    ("bash.exe".to_string(), vec![])
-                } else if shell_lower.contains("wsl") {
-                    ("wsl.exe".to_string(), vec![])
-                } else {
-                    (allowed_shell(&request.shell)?, vec![])
+                    ),
+                    ShellKind::Bash => ("bash.exe".to_string(), vec![]),
+                    ShellKind::Wsl => ("wsl.exe".to_string(), vec![]),
+                    _ => (allowed_shell(&request.shell)?, vec![]),
                 }
-            } else if shell_lower.contains("zsh") {
-                ("zsh".to_string(), vec![])
-            } else if shell_lower.contains("bash") {
-                ("bash".to_string(), vec![])
-            } else if shell_lower.contains("fish") {
-                ("fish".to_string(), vec![])
-            } else if request.shell == "bash" || request.shell.is_empty() {
-                ("zsh".to_string(), vec![])
             } else {
-                (allowed_shell(&request.shell)?, vec![])
+                match requested_kind {
+                    ShellKind::Zsh => ("zsh".to_string(), vec![]),
+                    ShellKind::Bash => ("bash".to_string(), vec![]),
+                    ShellKind::Fish => ("fish".to_string(), vec![]),
+                    _ if request.shell.is_empty() => ("zsh".to_string(), vec![]),
+                    _ => (allowed_shell(&request.shell)?, vec![]),
+                }
             }
         };
+        let shell_kind = ShellKind::of_exe(&shell_cmd);
 
         // Oneshot: run the command through the shell's non-interactive flag so
         // quoting/builtins work and the exit status is the command's real code.
@@ -204,7 +200,7 @@ impl TerminalManager {
         //   133;C;<command> command text for the current block
         //   133;B;<exit>    command finished with exit code
         let mut temp_rc_path: Option<PathBuf> = None;
-        if !is_oneshot && (shell_cmd.contains("powershell") || shell_cmd.contains("pwsh")) {
+        if !is_oneshot && matches!(shell_kind, ShellKind::PowerShell | ShellKind::Pwsh) {
             // PowerShell: PSConsoleHostReadLine fires after Enter and before
             // execution (our pre-exec); prompt fires after each command.
             let ps_profile_path = std::env::temp_dir().join(format!(
@@ -262,10 +258,14 @@ if (Get-Command -Name Set-PSReadLineOption -ErrorAction SilentlyContinue) {
                 format!(". '{}'", ps_profile_path.to_string_lossy()),
             ];
             temp_rc_path = Some(ps_profile_path);
-        } else if !is_oneshot && !cfg!(target_os = "windows") {
-            let shell_lower = request.shell.to_lowercase();
-
-            if shell_cmd == "zsh" && shell_lower.contains("zsh") {
+        } else if !is_oneshot {
+            // Only a shell the caller asked for by name gets hooks (an empty
+            // request that falls back to zsh does not). zsh hooks are
+            // unix-only: a Windows zsh would need ZDOTDIR path translation.
+            if shell_kind == ShellKind::Zsh
+                && requested_kind == ShellKind::Zsh
+                && !cfg!(target_os = "windows")
+            {
                 let zsh_dir = std::env::temp_dir().join(format!(
                     "portal_osc133_zsh_{}",
                     process_id.replace('-', "_")
@@ -307,55 +307,29 @@ add-zsh-hook precmd __portal_precmd
 
                 environment.insert("ZDOTDIR".to_string(), zsh_dir.to_string_lossy().to_string());
                 temp_rc_path = Some(zsh_dir);
-            } else if shell_cmd == "bash" && shell_lower.contains("bash") {
+            } else if shell_kind == ShellKind::Bash && requested_kind == ShellKind::Bash {
                 let bash_rc_path = std::env::temp_dir().join(format!(
                     "portal_osc133_bashrc_{}",
                     process_id.replace('-', "_")
                 ));
 
-                // Sources the user's bashrc first so aliases/PATH/PS1 survive.
-                // Our DEBUG trap + PROMPT_COMMAND are then set last and win —
-                // a user PROMPT_COMMAND hook is dropped (full bash-preexec
-                // would be needed to merge them; not worth 400 lines here).
-                let bashrc = r#"
-[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"
-
-__portal_osc133_suppress=0
-
-__portal_osc133_preexec() {
-  # Avoid emitting A around the prompt command itself.
-  if [ $__portal_osc133_suppress -ne 0 ]; then
-    return
-  fi
-
-  case "$BASH_COMMAND" in
-    *__portal_osc133_precmd* ) return ;;
-  esac
-
-  printf '\033]133;A;%s\033\\' "$PWD"
-  printf '\033]133;C;%s\033\\' "$BASH_COMMAND"
-}
-
-__portal_osc133_precmd() {
-  __portal_osc133_suppress=1
-  local st=$?
-  printf '\033]133;B;%s\033\\' "$st"
-  __portal_osc133_suppress=0
-}
-
-trap '__portal_osc133_preexec' DEBUG
-PROMPT_COMMAND='__portal_osc133_precmd'
-"#;
-
+                // Git Bash on Windows gets its coloured `user@host MINGW64 cwd`
+                // prompt from /etc/bash.bashrc, which `--rcfile` replaces, so
+                // the script sources it itself.
+                let bashrc = bash_osc133_rcfile(cfg!(target_os = "windows"));
                 std::fs::write(&bash_rc_path, bashrc).map_err(|e| {
                     format!("Failed to write temporary bash rcfile for OSC133 injection: {e}")
                 })?;
 
+                // `--norc` must not be here: it switches off `--rcfile` too, so
+                // no hook was ever loaded (on any OS). `-i` states what the PTY
+                // implies, since only an interactive shell reads the rcfile;
+                // long options have to come before it.
                 shell_args = vec![
                     "--noprofile".to_string(),
-                    "--norc".to_string(),
                     "--rcfile".to_string(),
                     bash_rc_path.to_string_lossy().to_string(),
+                    "-i".to_string(),
                 ];
                 temp_rc_path = Some(bash_rc_path);
             }
@@ -649,21 +623,137 @@ PROMPT_COMMAND='__portal_osc133_precmd'
 
 /// Non-interactive shell args to run a single command and exit with its code.
 fn oneshot_shell_args(shell_cmd: &str, command: &str) -> Vec<String> {
-    let lower = shell_cmd.to_lowercase();
-    if lower.contains("cmd") {
-        vec!["/C".to_string(), command.to_string()]
-    } else if lower.contains("powershell") || lower.contains("pwsh") {
-        vec![
+    match ShellKind::of_exe(shell_cmd) {
+        ShellKind::Cmd => vec!["/C".to_string(), command.to_string()],
+        ShellKind::PowerShell | ShellKind::Pwsh => vec![
             "-NoLogo".to_string(),
             "-NoProfile".to_string(),
             "-Command".to_string(),
             command.to_string(),
-        ]
-    } else {
+        ],
         // bash / zsh / sh / fish all accept `-c "<command>"`.
-        vec!["-c".to_string(), command.to_string()]
+        _ => vec!["-c".to_string(), command.to_string()],
     }
 }
+
+/// The shells the manager configures differently. Every "which shell is this"
+/// decision goes through here, so `bash`, `bash.exe` and
+/// `C:\Program Files\Git\bin\bash.exe` are one answer; comparing the string
+/// (`shell_cmd == "bash"`) silently missed the Windows spelling, and
+/// `contains("cmd")` on a path matched any directory with "cmd" in its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShellKind {
+    Cmd,
+    PowerShell,
+    Pwsh,
+    Bash,
+    Zsh,
+    Fish,
+    Wsl,
+    /// Any other shell (sh, dash, tcsh, ...): launched as is, no hooks.
+    Other,
+}
+
+impl ShellKind {
+    /// Classify an executable by its file name alone: directory ignored, case
+    /// ignored, `.exe` optional, so `bash`, `BASH.EXE` and
+    /// `C:\Program Files\Git\bin\bash.exe` are all `Bash`. Anything that is not
+    /// exactly a known shell is `Other`.
+    fn of_exe(exe: &str) -> Self {
+        let exe = exe.trim().trim_matches('"');
+        let name = exe.rsplit(['/', '\\']).next().unwrap_or(exe).to_lowercase();
+        match name.strip_suffix(".exe").unwrap_or(&name) {
+            "cmd" => Self::Cmd,
+            "powershell" | "powershell_ise" => Self::PowerShell,
+            "pwsh" => Self::Pwsh,
+            "bash" => Self::Bash,
+            "zsh" => Self::Zsh,
+            "fish" => Self::Fish,
+            "wsl" => Self::Wsl,
+            _ => Self::Other,
+        }
+    }
+
+    /// Classify the shell a caller asked for. An exact executable name wins; a
+    /// profile name or command line that is not one (`Git Bash`,
+    /// `"C:\...\bash.exe" -li`) falls back to finding the shell's name in it,
+    /// for the shells this OS can launch.
+    fn requested(shell: &str) -> Self {
+        let exact = Self::of_exe(shell);
+        if exact != Self::Other {
+            return exact;
+        }
+        let lower = shell.to_lowercase();
+        let candidates: &[(&str, Self)] = if cfg!(target_os = "windows") {
+            &[
+                ("cmd", Self::Cmd),
+                ("powershell", Self::PowerShell),
+                ("pwsh", Self::Pwsh),
+                ("bash", Self::Bash),
+                ("wsl", Self::Wsl),
+            ]
+        } else {
+            &[
+                ("zsh", Self::Zsh),
+                ("bash", Self::Bash),
+                ("fish", Self::Fish),
+            ]
+        };
+        candidates
+            .iter()
+            .find(|(name, _)| lower.contains(name))
+            .map_or(Self::Other, |(_, kind)| *kind)
+    }
+}
+
+/// The rcfile bash runs instead of `~/.bashrc`: the user's own setup first (so
+/// aliases, PATH and the prompt survive), then the OSC 133 hooks. With
+/// `system_bashrc` it also sources `/etc/bash.bashrc` first, which `--rcfile`
+/// would otherwise skip.
+///
+/// The DEBUG trap and PROMPT_COMMAND are set last and win: a user
+/// PROMPT_COMMAND is dropped (merging them needs a full bash-preexec).
+fn bash_osc133_rcfile(system_bashrc: bool) -> String {
+    let system = if system_bashrc {
+        "[ -f /etc/bash.bashrc ] && source /etc/bash.bashrc\n"
+    } else {
+        ""
+    };
+    format!("{system}{BASH_OSC133_HOOKS}")
+}
+
+/// `$?` is read first thing in the precmd: any statement before it (even an
+/// assignment) replaces it with its own status, and every command then reports
+/// exit code 0. The DEBUG trap fires for each simple command (every pipeline
+/// stage, every `&&` operand), so `__portal_osc133_ready` lets only the first
+/// one after a prompt report the command; a second `A` would open a block the
+/// single `B` never completes.
+const BASH_OSC133_HOOKS: &str = r#"[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"
+
+__portal_osc133_ready=0
+
+__portal_osc133_preexec() {
+  [ "$__portal_osc133_ready" = 1 ] || return
+
+  # The prompt command itself is not the user's command.
+  case "$BASH_COMMAND" in
+    *__portal_osc133_precmd* ) return ;;
+  esac
+
+  __portal_osc133_ready=0
+  printf '\033]133;A;%s\033\\' "$PWD"
+  printf '\033]133;C;%s\033\\' "$BASH_COMMAND"
+}
+
+__portal_osc133_precmd() {
+  local st=$?
+  printf '\033]133;B;%s\033\\' "$st"
+  __portal_osc133_ready=1
+}
+
+trap '__portal_osc133_preexec' DEBUG
+PROMPT_COMMAND='__portal_osc133_precmd'
+"#;
 
 /// Delete a session's temp rc artifact (zsh ZDOTDIR dir or bash rcfile).
 fn remove_temp_rc(path: Option<&Path>) {
@@ -754,5 +844,464 @@ mod shell_scope_tests {
         assert!(allowed_shell("fish.exe").is_ok());
         assert!(allowed_shell("zsh").is_ok());
         assert!(allowed_shell("C:\\tools\\fish.exe").is_err());
+    }
+}
+
+#[cfg(test)]
+mod shell_kind_tests {
+    use super::*;
+    use crate::domains::terminal::shell_integration::{
+        ShellIntegrationEvent, ShellIntegrationParser,
+    };
+
+    #[test]
+    fn executable_name_decides_not_spelling_or_directory() {
+        let cases: &[(ShellKind, &[&str])] = &[
+            (
+                ShellKind::Bash,
+                &[
+                    "bash",
+                    "bash.exe",
+                    "BASH.EXE",
+                    "Bash",
+                    "/bin/bash",
+                    "/usr/bin/bash",
+                    "C:\\Program Files\\Git\\bin\\bash.exe",
+                    "C:/Program Files/Git/usr/bin/bash.exe",
+                    "\"C:\\Program Files\\Git\\bin\\bash.exe\"",
+                    "  bash.exe  ",
+                ],
+            ),
+            (
+                ShellKind::Zsh,
+                &["zsh", "zsh.exe", "/usr/bin/zsh", "C:\\tools\\ZSH.EXE"],
+            ),
+            (
+                ShellKind::Fish,
+                &["fish", "fish.exe", "/usr/local/bin/fish"],
+            ),
+            (
+                ShellKind::Pwsh,
+                &[
+                    "pwsh",
+                    "pwsh.exe",
+                    "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+                ],
+            ),
+            (
+                ShellKind::PowerShell,
+                &[
+                    "powershell",
+                    "powershell.exe",
+                    "PowerShell.EXE",
+                    "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                    "powershell_ise.exe",
+                ],
+            ),
+            (
+                ShellKind::Cmd,
+                &[
+                    "cmd",
+                    "cmd.exe",
+                    "CMD.EXE",
+                    "C:\\Windows\\System32\\cmd.exe",
+                ],
+            ),
+            (
+                ShellKind::Wsl,
+                &["wsl", "wsl.exe", "C:\\Windows\\System32\\wsl.exe"],
+            ),
+        ];
+        for (kind, names) in cases {
+            for name in *names {
+                assert_eq!(ShellKind::of_exe(name), *kind, "{name:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_shells_and_lookalikes_fall_through_as_other() {
+        for name in [
+            "",
+            " ",
+            "sh",
+            "dash",
+            "tcsh",
+            "/bin/sh",
+            "/usr/bin/dash",
+            "bash-5.2",
+            "mybash",
+            "bash.exe.bak",
+            "bash.cmd",
+            "zsh5",
+            "pwsh-preview",
+            "cmdr.exe",
+            // The name is the executable's, not any directory's.
+            "C:\\tools\\cmdr\\sh.exe",
+            "/opt/pwsh/bin/dash",
+            "/home/zsh/bin/tcsh",
+            "C:\\Users\\bash\\dash.exe",
+        ] {
+            assert_eq!(ShellKind::of_exe(name), ShellKind::Other, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn requested_prefers_the_exact_executable_over_a_directory_name() {
+        // `contains("cmd")` used to turn each of these into cmd.exe.
+        assert_eq!(
+            ShellKind::requested("C:\\tools\\cmdr\\bash.exe"),
+            ShellKind::Bash
+        );
+        assert_eq!(
+            ShellKind::requested("C:\\cmdline\\pwsh.exe"),
+            ShellKind::Pwsh
+        );
+        assert_eq!(ShellKind::requested("/home/cmdr/bin/zsh"), ShellKind::Zsh);
+        assert_eq!(ShellKind::requested("bash.exe"), ShellKind::Bash);
+        assert_eq!(ShellKind::requested("zsh"), ShellKind::Zsh);
+        assert_eq!(ShellKind::requested("pwsh.exe"), ShellKind::Pwsh);
+    }
+
+    #[test]
+    fn requested_still_reads_profile_names_and_command_lines() {
+        // Windows Terminal profiles reach the manager as a name or a command line.
+        assert_eq!(ShellKind::requested("Git Bash"), ShellKind::Bash);
+        assert_eq!(
+            ShellKind::requested("\"C:\\Program Files\\Git\\bin\\bash.exe\" -li"),
+            ShellKind::Bash
+        );
+        if cfg!(target_os = "windows") {
+            assert_eq!(
+                ShellKind::requested("Windows PowerShell"),
+                ShellKind::PowerShell
+            );
+            assert_eq!(
+                ShellKind::requested("%SystemRoot%\\System32\\cmd.exe /k"),
+                ShellKind::Cmd
+            );
+            assert_eq!(ShellKind::requested("wsl.exe -d Ubuntu"), ShellKind::Wsl);
+        } else {
+            assert_eq!(
+                ShellKind::requested("/usr/local/bin/zsh-5.9"),
+                ShellKind::Zsh
+            );
+            // Not launchable here: allowed_shell decides, as before.
+            assert_eq!(ShellKind::requested("Windows PowerShell"), ShellKind::Other);
+        }
+    }
+
+    #[test]
+    fn requested_unknown_shells_stay_unknown() {
+        for name in [
+            "",
+            "sh",
+            "dash",
+            "/bin/sh",
+            "tcsh",
+            "calc.exe",
+            "Command Prompt",
+        ] {
+            assert_eq!(ShellKind::requested(name), ShellKind::Other, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn oneshot_args_follow_the_executable_not_its_directory() {
+        let cmd = |exe: &str| oneshot_shell_args(exe, "echo hi");
+        assert_eq!(cmd("cmd.exe"), ["/C", "echo hi"]);
+        assert_eq!(cmd("C:\\Windows\\System32\\CMD.EXE"), ["/C", "echo hi"]);
+        for exe in ["powershell.exe", "pwsh.exe", "pwsh"] {
+            assert_eq!(
+                cmd(exe),
+                ["-NoLogo", "-NoProfile", "-Command", "echo hi"],
+                "{exe}"
+            );
+        }
+        for exe in [
+            "bash",
+            "bash.exe",
+            "zsh",
+            "/bin/sh",
+            "/home/cmdr/bin/zsh",
+            "C:\\tools\\cmdr\\sh.exe",
+            "/opt/pwsh/bin/dash",
+        ] {
+            assert_eq!(cmd(exe), ["-c", "echo hi"], "{exe}");
+        }
+    }
+
+    /// The body lines of `name() { ... }` in a generated rcfile.
+    fn function_body<'a>(rc: &'a str, name: &str) -> Vec<&'a str> {
+        let header = format!("{name}() {{");
+        rc.lines()
+            .skip_while(|line| *line != header)
+            .skip(1)
+            .take_while(|line| *line != "}")
+            .collect()
+    }
+
+    #[test]
+    fn precmd_reads_the_exit_status_before_anything_else() {
+        for system_bashrc in [false, true] {
+            let rc = bash_osc133_rcfile(system_bashrc);
+            let body = function_body(&rc, "__portal_osc133_precmd");
+            let first = body.iter().find(|line| !line.trim().is_empty());
+            assert_eq!(first.map(|l| l.trim()), Some("local st=$?"), "{rc}");
+            // ... and that status is what the end marker reports.
+            assert!(
+                body.iter()
+                    .any(|l| l.contains("133;B;%s") && l.contains("\"$st\"")),
+                "{rc}"
+            );
+        }
+    }
+
+    #[test]
+    fn rcfile_orders_system_rc_user_rc_then_hooks() {
+        let unix = bash_osc133_rcfile(false);
+        assert!(!unix.contains("/etc/bash.bashrc"), "{unix}");
+        assert!(unix.starts_with("[ -f \"$HOME/.bashrc\" ]"), "{unix}");
+
+        let windows = bash_osc133_rcfile(true);
+        let system = windows
+            .find("/etc/bash.bashrc")
+            .expect("system bashrc sourced");
+        let user = windows.find("$HOME/.bashrc").expect("user bashrc sourced");
+        let hooks = windows
+            .find("trap '__portal_osc133_preexec' DEBUG")
+            .expect("DEBUG trap set");
+        let prompt = windows.find("PROMPT_COMMAND=").expect("PROMPT_COMMAND set");
+        // The hooks come after the user's rc, so a user trap cannot unseat them.
+        assert!(system < user && user < hooks && hooks < prompt, "{windows}");
+    }
+
+    /// A bash that can run the generated rcfile here: Git Bash on Windows (the
+    /// `bash.exe` on PATH may be WSL's launcher), `bash` elsewhere.
+    fn test_bash() -> Option<PathBuf> {
+        let bash = if cfg!(target_os = "windows") {
+            let git = Path::new(&std::env::var_os("ProgramFiles")?).join("Git/bin/bash.exe");
+            git.exists().then_some(git)?
+        } else {
+            PathBuf::from("bash")
+        };
+        std::process::Command::new(&bash)
+            .arg("--version")
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|_| bash)
+    }
+
+    /// Run `lines` through an interactive bash that loaded the generated rcfile
+    /// and feed what it printed to the real parser, as the reader thread does.
+    fn run_through_bash(bash: &Path, lines: &str) -> Vec<ShellIntegrationEvent> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        // An empty $HOME keeps the developer's own ~/.bashrc out of the run.
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        let rc_path = dir.path().join("rc");
+        std::fs::write(&rc_path, bash_osc133_rcfile(cfg!(target_os = "windows"))).unwrap();
+
+        let mut child = Command::new(bash)
+            .args(["--noprofile", "--rcfile"])
+            .arg(&rc_path)
+            .arg("-i")
+            .env("HOME", home.to_string_lossy().replace('\\', "/"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn bash");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(lines.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().expect("bash output");
+
+        let mut parser = ShellIntegrationParser::new();
+        let mut events = parser.process_output(&String::from_utf8_lossy(&out.stdout));
+        events.extend(parser.flush());
+        events
+    }
+
+    #[test]
+    fn bash_hooks_report_each_command_once_with_its_real_exit_status() {
+        let Some(bash) = test_bash() else {
+            eprintln!("skipped: no bash to run the generated rcfile");
+            return;
+        };
+        // A pipeline and `&&` run several simple commands: still one report each.
+        let events = run_through_bash(&bash, "false\ntrue\ntrue | false\ntrue && false\nexit\n");
+
+        let started = events
+            .iter()
+            .filter(|e| matches!(e, ShellIntegrationEvent::CommandStarted(_)))
+            .count();
+        let completed: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                ShellIntegrationEvent::CommandCompleted(block) => {
+                    Some((block.command.clone(), block.exit_code))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            completed,
+            [
+                ("false".to_string(), Some(1)),
+                ("true".to_string(), Some(0)),
+                ("true".to_string(), Some(1)),
+                ("true".to_string(), Some(1)),
+            ],
+            "{events:?}"
+        );
+        // `exit` starts a block the closing shell never completes; the four
+        // before it each started once.
+        assert_eq!(started, completed.len() + 1, "{events:?}");
+    }
+}
+
+/// QA-308 end to end: a Git Bash tab, started through `create_process` in a
+/// real ConPTY, must report each command's end. Spawns Git Bash, so it only
+/// runs on request: `cargo test --lib terminal::manager -- --ignored`.
+#[cfg(all(test, windows))]
+mod git_bash_tab_tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[derive(Debug, Default)]
+    struct Recorded(std::sync::Mutex<Vec<(String, Value)>>);
+
+    impl EventSink for Recorded {
+        fn emit_json(&self, event: &str, payload: Value) -> bool {
+            self.0.lock().unwrap().push((event.to_string(), payload));
+            true
+        }
+    }
+
+    impl Recorded {
+        /// (command, exit code) of every block the shell reported complete.
+        fn completed(&self) -> Vec<(String, Option<i64>)> {
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(event, _)| event == "shell-integration-event-v2")
+                .filter_map(|(_, payload)| payload["event"].get("CommandCompleted"))
+                .map(|block| {
+                    (
+                        block["command"].as_str().unwrap_or_default().to_string(),
+                        block["exit_code"].as_i64(),
+                    )
+                })
+                .collect()
+        }
+
+        fn started(&self) -> usize {
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(event, payload)| {
+                    event == "shell-integration-event-v2"
+                        && payload["event"].get("CommandStarted").is_some()
+                })
+                .count()
+        }
+
+        fn output(&self) -> String {
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(event, _)| event == "terminal-output")
+                .filter_map(|(_, payload)| payload["content"].as_str())
+                .collect()
+        }
+    }
+
+    async fn wait_until(what: &str, events: &Recorded, ready: impl Fn(&Recorded) -> bool) {
+        for _ in 0..100 {
+            if ready(events) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!(
+            "timed out waiting for {what}; terminal output so far: {:?}",
+            events.output()
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "spawns Git Bash in a ConPTY"]
+    async fn git_bash_tab_reports_each_command_with_its_exit_status() {
+        // Built field by field: `new()` would sweep every Portal session's temp rc.
+        let manager = TerminalManager {
+            processes: Arc::new(Mutex::new(HashMap::new())),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            command_interceptors: Arc::new(Mutex::new(Vec::new())),
+            output_parsers: Arc::new(Mutex::new(Vec::new())),
+        };
+        let events = Arc::new(Recorded::default());
+        let process = manager
+            .create_process(
+                CreateProcessRequest {
+                    tab_id: "qa-308".to_string(),
+                    shell: "bash.exe".to_string(),
+                    working_directory: std::env::temp_dir().to_string_lossy().to_string(),
+                    environment: HashMap::new(),
+                    cols: 120,
+                    rows: 30,
+                    command: None,
+                },
+                events.clone(),
+            )
+            .await
+            .expect("Git Bash tab starts");
+
+        // ConPTY asks where the cursor is and holds all output until answered;
+        // in the app xterm replies, here the test does.
+        wait_until("the cursor query", &events, |e| e.output().contains("[6n")).await;
+        manager
+            .send_input(process.id.clone(), "[1;1R".to_string())
+            .await
+            .expect("cursor report is written");
+
+        // The first prompt: hooks loaded, nothing run yet.
+        wait_until("the first prompt", &events, |e| {
+            e.output().contains("133;B;0")
+        })
+        .await;
+
+        for line in ["echo qa-308-a", "false", "ls | grep zzz-no-such-file"] {
+            manager
+                .send_input(process.id.clone(), format!("{line}\r"))
+                .await
+                .expect("input is written");
+        }
+        wait_until("three reports", &events, |e| e.completed().len() == 3).await;
+        let completed = events.completed();
+        let status = |i: usize| completed[i].1;
+        assert_eq!(
+            (status(0), status(1), status(2)),
+            (Some(0), Some(1), Some(1)),
+            "{completed:?}"
+        );
+        assert_eq!(completed[2].0, "ls", "{completed:?}");
+        assert_eq!(
+            events.started(),
+            3,
+            "one start per command, pipeline included"
+        );
+
+        manager.kill_process(process.id).await.expect("tab closes");
     }
 }
