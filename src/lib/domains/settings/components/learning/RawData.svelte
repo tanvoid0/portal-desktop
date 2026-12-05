@@ -7,7 +7,7 @@
     data: Record<string, unknown>;
   }
 
-  let { data }: Props = $props();
+  const { data }: Props = $props();
   let open = $state(false);
 </script>
 
