@@ -42,10 +42,9 @@
     isAIMode = inputValue.trim().startsWith('/ai ');
   });
 
-  // Get command history for current tab
-  const history = $derived.by(() => {
-    return commandHistoryStore.getTabHistory(tabId) || [];
-  });
+  // Command history for the current tab, newest first. Reading the store value is what makes
+  // this follow new commands; a getter that wrote to the store inside a $derived crashed the page.
+  const history = $derived($commandHistoryStore.entries[tabId] ?? []);
 
   // Filter suggestions based on input
   $effect(() => {
@@ -124,14 +123,14 @@
       e.preventDefault();
       if (historyIndex < history.length - 1) {
         historyIndex++;
-        inputValue = history[history.length - 1 - historyIndex].command;
+        inputValue = history[historyIndex].command;
         showSuggestions = false;
       }
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (historyIndex > 0) {
         historyIndex--;
-        inputValue = history[history.length - 1 - historyIndex].command;
+        inputValue = history[historyIndex].command;
       } else if (historyIndex === 0) {
         historyIndex = -1;
         inputValue = '';

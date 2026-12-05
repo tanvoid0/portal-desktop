@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import type { TerminalConfig, TerminalProcess } from '../../types';
   import Terminal from './Terminal.svelte';
   import BlocksView from './BlocksView.svelte';
@@ -43,6 +43,20 @@
   let currentProcess = $state<TerminalProcess | null>(null);
   const isTauri = isTauriEnvironment();
 
+  onMount(() => {
+    // The tab's earlier commands, stored by an earlier run: the History panel and the
+    // command bar's suggestions read them from the store.
+    void commandHistoryStore.loadFromBackend(tabId);
+    // Each command's end is reported by the shell (OSC 133), not only the process exit.
+    const stopListening = commandBlockStore.onCommandCompleted((done) => {
+      if (done.tabId === tabId) TerminalService.recordCompletedCommand(tabId, done);
+    });
+    return () => {
+      stopListening();
+      void commandHistoryStore.flush(tabId);
+    };
+  });
+
   async function handleCommandSubmit(command: string, isAIMode = false) {
     if (isAIMode) {
       await handleAIQuery(command);
@@ -66,10 +80,12 @@
         });
 
     TerminalService.startCommandTracking(command, tabId);
+    // Completed (output, exit code, duration) when the shell reports its end, see onMount.
     commandHistoryStore.addEntry(tabId, {
       command,
       output: '',
       duration: 0,
+      running: true,
     });
 
     // Multi-line commands (AI-suggested scripts) via bracketed paste, so the
