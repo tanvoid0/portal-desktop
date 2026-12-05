@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import Package from '~icons/fa6-solid/box-open';
-  import { learningService } from '$lib/domains/learning';
+  import { patternCollector } from '$lib/domains/learning';
   import ItemSettings from './shared/ItemSettings.svelte';
   import { frameworkServiceAdapter } from './shared/serviceAdapters';
   import type { Framework, SuggestedFramework } from '$lib/domains/ide/services/ideService';
@@ -18,36 +18,10 @@
     service: frameworkServiceAdapter,
     recommendationPatternType: 'framework' as const,
     recommendationDataKey: 'framework',
-    onItemAdded: async (item: Framework) => {
-      try {
-        await learningService.learnPattern({
-          pattern_type: 'framework',
-          pattern_data: {
-            framework: item.name,
-            category: item.category,
-          },
-          context: `category_${item.category.toLowerCase().replace(/\s+/g, '_')}`,
-        });
-      } catch (error) {
-        console.warn('Failed to learn framework pattern', error);
-      }
-    },
-    onItemsBatchAdded: async (items: Framework[]) => {
-      for (const item of items) {
-        try {
-          await learningService.learnPattern({
-            pattern_type: 'framework',
-            pattern_data: {
-              framework: item.name,
-              category: item.category,
-            },
-            context: `category_${item.category.toLowerCase().replace(/\s+/g, '_')}`,
-          });
-        } catch (error) {
-          console.warn('Failed to learn framework pattern', error);
-        }
-      }
-    },
+    // Behind the Learning switch: with learning Off these record nothing.
+    onItemAdded: (item: Framework) => patternCollector.collectSettingsItems('framework', [item]),
+    onItemsBatchAdded: (items: Framework[]) =>
+      patternCollector.collectSettingsItems('framework', items),
   };
 </script>
 

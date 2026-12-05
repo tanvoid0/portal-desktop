@@ -13,7 +13,13 @@
   import XCircle from '~icons/fa6-solid/circle-xmark';
   import Search from '~icons/fa6-solid/magnifying-glass';
   import { formatDate } from './format';
-  import { confidenceLabel, confidenceLevel, describePattern, timesSeen } from './describe';
+  import {
+    confidenceLabel,
+    confidenceLevel,
+    describePattern,
+    kindLabel,
+    timesSeen,
+  } from './describe';
   import RawData from './RawData.svelte';
 
   interface Props {
@@ -21,16 +27,7 @@
     onToggleImportant: (id: number, isImportant: boolean) => void;
   }
 
-  let { patterns, onToggleImportant }: Props = $props();
-
-  const KIND_LABELS: Record<string, string> = {
-    config: 'Project setup',
-    framework: 'Frameworks',
-    command: 'Terminal commands',
-    workflow: 'Workflows',
-    code: 'Code',
-  };
-  const kindLabel = (type: string) => KIND_LABELS[type] ?? type;
+  const { patterns, onToggleImportant }: Props = $props();
 
   let kind = $state('all');
   let searchQuery = $state('');
@@ -118,14 +115,18 @@
                 <TrendingUp class="h-3 w-3" />
                 {timesSeen(pattern.frequency)}
               </div>
-              <div class="flex items-center gap-1">
-                {#if confidenceLevel(pattern.success_rate) === 'low'}
-                  <XCircle class="h-3 w-3 text-red-500" />
-                {:else}
-                  <CheckCircle2 class="h-3 w-3 text-green-500" />
-                {/if}
-                {confidenceLabel(pattern.success_rate)}
-              </div>
+              <!-- Confidence is the kept-vs-changed share of suggestions. A row nothing reads
+                   back is never suggested, so it stays at the 100% default: not worth showing. -->
+              {#if view.usedFor}
+                <div class="flex items-center gap-1">
+                  {#if confidenceLevel(pattern.success_rate) === 'low'}
+                    <XCircle class="h-3 w-3 text-red-500" />
+                  {:else}
+                    <CheckCircle2 class="h-3 w-3 text-green-500" />
+                  {/if}
+                  {confidenceLabel(pattern.success_rate)}
+                </div>
+              {/if}
               {#if pattern.last_used}
                 <div class="flex items-center gap-1">
                   <Clock class="h-3 w-3" />

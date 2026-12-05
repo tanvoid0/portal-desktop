@@ -5,7 +5,8 @@
  * Only things that actually drive behaviour are described as being used. What reads a
  * pattern back today: the New Project form (config patterns per stack context) and the
  * "Recommended" lists on the Frameworks, Languages and Package Managers settings pages.
- * Terminal commands, workflows and code patterns are recorded but nothing reads them.
+ * Terminal commands are recorded but nothing reads them, and nothing records workflows or
+ * code patterns yet.
  */
 import type { LearnedPattern, LearningEvent } from '$lib/domains/learning';
 
@@ -42,6 +43,20 @@ const quote = (s: string): string => `“${s}”`;
 function titleize(s: string): string {
   const w = words(s);
   return w.charAt(0).toUpperCase() + w.slice(1);
+}
+
+/** How a kind of pattern is named in the Learned list's filter and on each row's tag. */
+const KIND_LABELS: Record<string, string> = {
+  config: 'Project setup',
+  framework: 'Frameworks',
+  language: 'Languages',
+  command: 'Terminal commands',
+  workflow: 'Workflows',
+  code: 'Code',
+};
+
+export function kindLabel(kind: string): string {
+  return KIND_LABELS[kind] ?? titleize(kind);
 }
 
 /** Split a learned context (`fw_next.js_pm_pnpm`, `pm_npm`, `category_web`, `global`). */
@@ -190,16 +205,34 @@ function describeFramework(data: Record<string, unknown>, ctx: ParsedContext): P
   };
 }
 
+/**
+ * A language filed under its own `language` kind. Current versions file languages added
+ * in Settings as `config`, so these rows are older ones. The Languages page asks for
+ * `config` patterns only, so nothing reads a `language` row back.
+ */
+function describeLanguage(data: Record<string, unknown>, ctx: ParsedContext): PatternView {
+  const language = str(data.language);
+  return {
+    summary: language ? `You added the ${language} language` : 'A language was added',
+    appliesTo: ctx.category ? `Category: ${ctx.category}` : null,
+    usedFor: null,
+  };
+}
+
 /** What a learned pattern says, in words. */
 export function describePattern(pattern: LearnedPattern): PatternView {
   const data = pattern.pattern_data ?? {};
   const ctx = parseContext(pattern.context);
+  // Stored rows can carry a kind that `PatternType` no longer lists (`language`).
+  const kind: string = pattern.pattern_type;
 
-  switch (pattern.pattern_type) {
+  switch (kind) {
     case 'config':
       return describeConfig(data, ctx);
     case 'framework':
       return describeFramework(data, ctx);
+    case 'language':
+      return describeLanguage(data, ctx);
     case 'command': {
       const command = str(data.command);
       return {
@@ -219,7 +252,7 @@ export function describePattern(pattern: LearnedPattern): PatternView {
       };
     }
     default:
-      return { summary: titleize(String(pattern.pattern_type)), appliesTo: null, usedFor: null };
+      return { summary: titleize(kind), appliesTo: null, usedFor: null };
   }
 }
 

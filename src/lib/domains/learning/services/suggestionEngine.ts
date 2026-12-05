@@ -3,6 +3,7 @@
  */
 
 import { learningService } from './learningService';
+import { patternCollector } from './patternCollector';
 import type { PatternType, Suggestion } from '$lib/domains/learning/types';
 import { logger } from '$lib/domains/shared/services/logger';
 
@@ -48,10 +49,12 @@ export class SuggestionEngine {
   }
 
   /**
-   * Record suggestion acceptance
+   * Record suggestion acceptance. A vote changes what is stored, so with learning Off it
+   * is not recorded.
    */
   async recordSuggestionAccepted(patternId: number): Promise<void> {
     try {
+      if (!(await patternCollector.canCollect())) return;
       await learningService.recordPatternOutcome(patternId, true);
       log.info('Suggestion acceptance recorded', { pattern_id: patternId });
     } catch (error) {
@@ -60,10 +63,11 @@ export class SuggestionEngine {
   }
 
   /**
-   * Record suggestion rejection
+   * Record suggestion rejection (not recorded while learning is Off, like acceptance)
    */
   async recordSuggestionRejected(patternId: number): Promise<void> {
     try {
+      if (!(await patternCollector.canCollect())) return;
       await learningService.recordPatternOutcome(patternId, false);
       log.info('Suggestion rejection recorded', { pattern_id: patternId });
     } catch (error) {

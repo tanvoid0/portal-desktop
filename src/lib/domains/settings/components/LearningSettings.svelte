@@ -42,6 +42,7 @@
   let memoryStats = $state<MemoryStats | null>(null);
   let cleanupPreview = $state<CleanupPreview | null>(null);
   let isLoading = $state(false);
+  let isSavingEnabled = $state(false);
   let isRefreshing = $state(false);
   let lastUpdate = $state<Date | null>(null);
 
@@ -68,14 +69,21 @@
     }
   }
 
-  async function handleToggleEnabled() {
+  /** `mlEnabled` is bound to the switch, so it already holds `next` when this runs. */
+  async function handleToggleEnabled(next: boolean) {
+    isSavingEnabled = true;
     try {
-      await learningService.setMLEnabled(mlEnabled);
-      toast.success(`Learning turned ${mlEnabled ? 'on' : 'off'}`);
+      await learningService.setMLEnabled(next);
+      toast.success(`Learning turned ${next ? 'on' : 'off'}`);
     } catch (error) {
       log.error('Failed to toggle ML enabled state', error);
-      toast.error('Could not change the learning setting');
-      mlEnabled = !mlEnabled; // Revert
+      toast.error(
+        `Could not turn learning ${next ? 'on' : 'off'}`,
+        error instanceof Error ? error.message : String(error)
+      );
+      mlEnabled = !next; // The save failed: put the switch and badge back
+    } finally {
+      isSavingEnabled = false;
     }
   }
 
@@ -158,8 +166,9 @@
       <li>
         <span class="font-medium text-foreground">Where it is kept:</span>
         in Portal's database on this computer. If you use Online sync, the things it learned go with that
-        backup (the activity history does not). Turn learning off below to stop it recording your project
-        setups and Terminal commands.
+        backup (the activity history does not). Turn learning off below and Portal records nothing new:
+        no project setups, nothing you add in Settings and no Terminal commands. What it already learned
+        stays and is still used until you clean it up.
       </li>
     </ul>
   </SettingsSection>
@@ -188,9 +197,9 @@
       </div>
       <Switch
         id="ml-enabled"
-        checked={mlEnabled}
+        bind:checked={mlEnabled}
         onCheckedChange={handleToggleEnabled}
-        disabled={isLoading}
+        disabled={isLoading || isSavingEnabled}
       />
     </div>
 

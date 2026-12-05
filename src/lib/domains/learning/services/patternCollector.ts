@@ -5,7 +5,7 @@
 import { learningService, isIntensitySkip } from './learningService';
 import { toast } from '$lib/utils/toast';
 import { goto } from '$app/navigation';
-import type { LearnPatternRequest } from '$lib/domains/learning/types';
+import type { LearnPatternRequest, PatternType } from '$lib/domains/learning/types';
 import { logger } from '$lib/domains/shared/services/logger';
 
 const log = logger.createScoped('PatternCollector');
@@ -18,6 +18,24 @@ export interface ProjectSetup {
   startCommand?: string | null;
   devPort?: number | null;
 }
+
+/** Something added on a Settings page that Portal learns from. */
+export type SettingsItemKind = 'framework' | 'language' | 'package_manager';
+
+export interface SettingsItem {
+  name: string;
+  category: string;
+}
+
+/**
+ * How each kind is filed. The Frameworks page reads `framework` patterns back for its
+ * Recommended list; Languages and Package Managers read `config` patterns by data key.
+ */
+const SETTINGS_PATTERNS: Record<SettingsItemKind, PatternType> = {
+  framework: 'framework',
+  language: 'config',
+  package_manager: 'config',
+};
 
 export class PatternCollector {
   private enabled = true;
@@ -32,7 +50,7 @@ export class PatternCollector {
   }
 
   /**
-   * Update ML enabled state (checked before collecting patterns)
+   * Re-read the Learning switch from the saved setting
    */
   async updateMLEnabledState(): Promise<void> {
     try {
@@ -45,10 +63,14 @@ export class PatternCollector {
   }
 
   /**
-   * Check if collection should proceed
+   * The one gate every write to the learning store goes through: true when learning is
+   * switched on. The saved setting is read each time, because a cached "on" is never
+   * re-checked and would keep recording after the user turned learning off.
    */
-  private shouldCollect(): boolean {
-    return this.enabled && this.mlEnabled;
+  async canCollect(): Promise<boolean> {
+    if (!this.enabled) return false;
+    await this.updateMLEnabledState();
+    return this.mlEnabled;
   }
 
   /**
@@ -72,10 +94,7 @@ export class PatternCollector {
    * Collect command pattern (from terminal)
    */
   async collectCommandPattern(command: string, success: boolean, context?: string): Promise<void> {
-    if (!this.shouldCollect()) {
-      await this.updateMLEnabledState();
-      if (!this.shouldCollect()) return;
-    }
+    if (!(await this.canCollect())) return;
 
     try {
       // Learn the command pattern
@@ -103,10 +122,7 @@ export class PatternCollector {
    * Collect project setup pattern
    */
   async collectProjectSetupPattern(setup: ProjectSetup, context?: string): Promise<void> {
-    if (!this.shouldCollect()) {
-      await this.updateMLEnabledState();
-      if (!this.shouldCollect()) return;
-    }
+    if (!(await this.canCollect())) return;
 
     const { framework, packageManager, buildCommand, startCommand, devPort } = setup;
 
@@ -183,13 +199,28 @@ export class PatternCollector {
   }
 
   /**
+   * Collect frameworks, languages or package managers added on a Settings page. Their
+   * Recommended lists rank on these. Behind the same gate as every other write, so
+   * learning Off records nothing here either.
+   */
+  async collectSettingsItems(kind: SettingsItemKind, items: SettingsItem[]): Promise<void> {
+    if (items.length === 0) return;
+    if (!(await this.canCollect())) return;
+
+    for (const item of items) {
+      await this.tryLearn({
+        pattern_type: SETTINGS_PATTERNS[kind],
+        pattern_data: { [kind]: item.name, category: item.category },
+        context: `category_${item.category.toLowerCase().replace(/\s+/g, '_')}`,
+      });
+    }
+  }
+
+  /**
    * Collect SDK preference
    */
   async collectSDKPreference(sdkType: string, version: string, context?: string): Promise<void> {
-    if (!this.shouldCollect()) {
-      await this.updateMLEnabledState();
-      if (!this.shouldCollect()) return;
-    }
+    if (!(await this.canCollect())) return;
 
     try {
       await learningService.learnPreference({
@@ -216,10 +247,7 @@ export class PatternCollector {
    * Collect suggestion feedback
    */
   async collectSuggestionFeedback(patternId: number, accepted: boolean): Promise<void> {
-    if (!this.shouldCollect()) {
-      await this.updateMLEnabledState();
-      if (!this.shouldCollect()) return;
-    }
+    if (!(await this.canCollect())) return;
 
     try {
       await learningService.recordPatternOutcome(patternId, accepted);
@@ -247,10 +275,7 @@ export class PatternCollector {
     success: boolean,
     context?: string
   ): Promise<void> {
-    if (!this.shouldCollect()) {
-      await this.updateMLEnabledState();
-      if (!this.shouldCollect()) return;
-    }
+    if (!(await this.canCollect())) return;
 
     try {
       await learningService.learnPattern({

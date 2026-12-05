@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import { projectOptions } from './projectOptions';
+
+const labels = (projects: Parameters<typeof projectOptions>[0]) =>
+  projectOptions(projects).map((o) => o.label);
+
+describe('projectOptions', () => {
+  it('keeps a name that is used once bare, with or without a folder', () => {
+    expect(
+      labels([
+        { id: 1, name: 'portal', path: 'D:\\projects\\portal' },
+        { id: 2, name: 'plugins', path: '' },
+      ])
+    ).toEqual(['plugins', 'portal']);
+  });
+
+  it('tells same-named projects apart by their folder', () => {
+    expect(
+      labels([
+        { id: 1, name: 'hearth', path: 'D:\\projects\\hearth' },
+        { id: 2, name: 'hearth', path: 'E:\\old\\hearth' },
+      ])
+    ).toEqual(['hearth (D:\\projects\\hearth)', 'hearth (E:\\old\\hearth)']);
+  });
+
+  it('never prints empty brackets for same-named projects without a folder', () => {
+    const out = labels([
+      { id: 11, name: 'spring-boot', path: '' },
+      { id: 12, name: 'spring-boot', path: '   ' },
+      { id: 13, name: 'spring-boot', path: null },
+      { id: 14, name: 'spring-boot' },
+    ]);
+    expect(out).toEqual([
+      'spring-boot (no folder, #11)',
+      'spring-boot (no folder, #12)',
+      'spring-boot (no folder, #13)',
+      'spring-boot (no folder, #14)',
+    ]);
+    expect(out.some((l) => l.includes('()'))).toBe(false);
+  });
+
+  it('mixes a folder and a missing folder under one name', () => {
+    expect(
+      labels([
+        { id: 5, name: 'jenkins', path: 'D:\\ci\\jenkins' },
+        { id: 6, name: 'jenkins', path: '' },
+      ])
+    ).toEqual(['jenkins (D:\\ci\\jenkins)', 'jenkins (no folder, #6)']);
+  });
+
+  it('adds the id when two same-named projects share a folder', () => {
+    expect(
+      labels([
+        { id: 7, name: 'app', path: 'D:\\app' },
+        { id: 8, name: 'app', path: 'D:\\app' },
+      ])
+    ).toEqual(['app (D:\\app, #7)', 'app (D:\\app, #8)']);
+  });
+
+  it('gives every option a unique label and a string value', () => {
+    const options = projectOptions([
+      { id: 1, name: 'templates', path: '' },
+      { id: 2, name: 'templates', path: '' },
+      { id: 3, name: 'templates', path: 'D:\\t' },
+    ]);
+    expect(options.map((o) => o.value).sort()).toEqual(['1', '2', '3']);
+    expect(new Set(options.map((o) => o.label)).size).toBe(3);
+  });
+
+  it('returns nothing for no projects', () => {
+    expect(projectOptions([])).toEqual([]);
+  });
+});

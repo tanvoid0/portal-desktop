@@ -5,6 +5,7 @@ import {
   confidenceLevel,
   describeEvent,
   describePattern,
+  kindLabel,
   parseContext,
   timesSeen,
 } from './describe';
@@ -137,10 +138,55 @@ describe('describePattern', () => {
     expect(v.usedFor).toBeNull();
   });
 
+  it('names the language in a language row instead of printing just "Language"', () => {
+    const v = describePattern(
+      pattern({
+        pattern_type: 'language' as LearnedPattern['pattern_type'],
+        pattern_data: { category: 'Backend', language: 'Ruby' },
+        context: 'category_backend',
+      })
+    );
+    expect(v.summary).toBe('You added the Ruby language');
+    expect(v.appliesTo).toBe('Category: backend');
+    // The Languages page only reads `config` patterns back, so a `language` row is not used.
+    expect(v.usedFor).toBeNull();
+  });
+
+  it('still reads a language row that lost its name', () => {
+    const v = describePattern(
+      pattern({ pattern_type: 'language' as LearnedPattern['pattern_type'], pattern_data: {} })
+    );
+    expect(v.summary).toBe('A language was added');
+  });
+
+  it('describes a language added in settings (filed as config) the same way', () => {
+    const v = describePattern(
+      pattern({
+        pattern_data: { language: 'Ruby', category: 'Backend' },
+        context: 'category_backend',
+      })
+    );
+    expect(v.summary).toBe('You added the Ruby language');
+    expect(v.usedFor).toContain('Languages');
+  });
+
   it('never throws on an unknown shape', () => {
     expect(describePattern(pattern({ pattern_data: { whatever: 1 } })).summary).toBe(
       'A project setting'
     );
+  });
+});
+
+describe('kindLabel', () => {
+  it('spells every kind the way the filter and the row tag show it', () => {
+    expect(kindLabel('language')).toBe('Languages');
+    expect(kindLabel('framework')).toBe('Frameworks');
+    expect(kindLabel('command')).toBe('Terminal commands');
+    expect(kindLabel('config')).toBe('Project setup');
+  });
+
+  it('title-cases a kind it has no name for instead of printing it raw', () => {
+    expect(kindLabel('sdk_version')).toBe('Sdk version');
   });
 });
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Select from '$lib/components/ui/select.svelte';
   import { createProjectsQuery } from '$lib/domains/projects/queries/projectQueries';
+  import { projectOptions } from '../utils/projectOptions';
 
   interface Props {
     /** Project id as a string; '' = no project. */
@@ -18,17 +19,8 @@
   const projectsQuery = createProjectsQuery();
 
   const options = $derived.by(() => {
-    const projects = projectsQuery.data ?? [];
-    const nameCount = new Map<string, number>();
-    for (const p of projects) nameCount.set(p.name, (nameCount.get(p.name) ?? 0) + 1);
-
-    const list = projects
-      .map((p) => ({
-        value: String(p.id),
-        // Two projects can share a folder name; the path tells them apart.
-        label: (nameCount.get(p.name) ?? 0) > 1 ? `${p.name} (${p.path})` : p.name,
-      }))
-      .sort((a, b) => a.label.localeCompare(b.label));
+    // Two projects can share a folder name; their folder (or id) tells them apart.
+    const list = projectOptions(projectsQuery.data ?? []);
 
     const all = [{ value: '', label: 'No project' }, ...list];
     // A link to a project that is not in the list (still loading, or deleted):
