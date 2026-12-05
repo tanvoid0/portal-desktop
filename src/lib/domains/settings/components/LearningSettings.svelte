@@ -21,6 +21,7 @@
   import { logger } from '$lib/domains/shared/services/logger';
   import { toast } from '$lib/utils/toast';
   import { warnAndUse } from '$lib/utils/failureToasts';
+  import { getErrorMessage } from '$lib/utils/errorMessage';
   import { confirmAction } from '$lib/utils/confirm';
   import { goto } from '$app/navigation';
   import Brain from '~icons/fa6-solid/brain';
@@ -38,6 +39,8 @@
   const log = logger.createScoped('LearningSettings');
 
   let mlEnabled = $state(true);
+  // The saved switch could not be read: show that, not a guessed On or Off.
+  let enabledUnreadable = $state(false);
   let mlIntensity = $state<MLIntensity | null>(null); // Start as null, will be set after load
   let memoryStats = $state<MemoryStats | null>(null);
   let cleanupPreview = $state<CleanupPreview | null>(null);
@@ -53,12 +56,21 @@
   async function loadSettings() {
     isLoading = true;
     try {
-      [mlEnabled, mlIntensity, memoryStats, cleanupPreview] = await Promise.all([
-        learningService.getMLEnabled(),
+      const [enabled, intensity, stats, preview] = await Promise.all([
+        learningService.getMLEnabled().catch((error: unknown) => {
+          toast.error('Could not read the learning setting', getErrorMessage(error, String(error)));
+          return null;
+        }),
         learningService.getMLIntensity(),
         memoryService.getStats().catch(warnAndUse('Could not load memory usage', null)),
         memoryService.getCleanupPreview().catch(warnAndUse('Could not preview the cleanup', null)),
       ]);
+      enabledUnreadable = enabled === null;
+      // Portal records nothing while the setting is unreadable, so show Off, not a guess.
+      mlEnabled = enabled ?? false;
+      mlIntensity = intensity;
+      memoryStats = stats;
+      cleanupPreview = preview;
       lastUpdate = new Date();
       log.info('Learning settings loaded');
     } catch (error) {
@@ -183,7 +195,12 @@
     <div class="flex items-center justify-between">
       <div class="flex items-center gap-2">
         <Label for="ml-enabled" class="text-base font-medium">Learning</Label>
-        {#if mlEnabled}
+        {#if enabledUnreadable}
+          <Badge variant="destructive">
+            <XCircle class="mr-1 h-3 w-3" />
+            Unknown
+          </Badge>
+        {:else if mlEnabled}
           <Badge variant="default" class="bg-green-500">
             <CheckCircle2 class="mr-1 h-3 w-3" />
             On
@@ -199,9 +216,21 @@
         id="ml-enabled"
         bind:checked={mlEnabled}
         onCheckedChange={handleToggleEnabled}
-        disabled={isLoading || isSavingEnabled}
+        disabled={isLoading || isSavingEnabled || enabledUnreadable}
       />
     </div>
+
+    {#if enabledUnreadable}
+      <div
+        class="flex items-center justify-between gap-3 rounded-md bg-muted p-3 text-sm text-muted-foreground"
+        role="alert"
+      >
+        <span> Could not read the learning setting, so Portal records nothing until it can. </span>
+        <Button variant="outline" size="sm" onclick={loadSettings} disabled={isLoading}>
+          Try again
+        </Button>
+      </div>
+    {/if}
 
     <Separator />
 
@@ -253,7 +282,7 @@
       {/if}
     </div>
 
-    {#if !mlEnabled}
+    {#if !mlEnabled && !enabledUnreadable}
       <div class="rounded-md bg-muted p-3 text-sm text-muted-foreground">
         Turn learning on above to change the level.
       </div>

@@ -71,6 +71,23 @@ describe('PatternCollector learning switch', () => {
     expect(learnPattern).not.toHaveBeenCalled();
   });
 
+  it('records nothing when the saved learning setting cannot be read', async () => {
+    getMLEnabled.mockRejectedValue(new Error('database is locked'));
+    const collector = new PatternCollector();
+    expect(await collector.canCollect()).toBe(false);
+    await collector.collectSettingsItems('framework', [{ name: 'Svelte', category: 'Web' }]);
+    await collector.collectCommandPattern('ls', true);
+    await collector.collectProjectSetupPattern({ framework: 'svelte', packageManager: 'pnpm' });
+    expect(learnPattern).not.toHaveBeenCalled();
+  });
+
+  it('records again once the setting can be read', async () => {
+    const collector = new PatternCollector();
+    getMLEnabled.mockRejectedValueOnce(new Error('database is locked'));
+    expect(await collector.canCollect()).toBe(false);
+    expect(await collector.canCollect()).toBe(true);
+  });
+
   it('keeps going when the ML intensity refuses a pattern kind', async () => {
     learnPattern.mockRejectedValueOnce(new Error('Pattern type not analyzed at current intensity'));
     await new PatternCollector().collectSettingsItems('framework', [

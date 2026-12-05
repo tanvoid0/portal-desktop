@@ -253,8 +253,12 @@ export class TerminalService {
    */
   static async completeCurrentCommand(exitCode?: number, tabId?: string): Promise<void> {
     // console.log('Completing current command:', this.currentCommand?.command, 'tabId:', tabId);
-    if (this.currentCommand) {
-      const duration = Date.now() - this.currentCommand.startTime;
+    const current = this.currentCommand;
+    if (current) {
+      // Taken off the shared slot before anything awaits: learning below can take a
+      // while, and a command started in the meantime must not be wiped when it ends.
+      this.currentCommand = null;
+      const duration = Date.now() - current.startTime;
 
       // Exit code comes from the backend (get_process_exit_code / OSC 133).
       // The old "output contains the word error → exit 1" heuristic was removed:
@@ -264,8 +268,8 @@ export class TerminalService {
       if (tabId) {
         // Use persistence-enabled method
         commandHistoryStore.addEntryWithPersistence(tabId, {
-          command: this.currentCommand.command,
-          output: this.currentCommand.output,
+          command: current.command,
+          output: current.output,
           exitCode: detectedExitCode,
           duration,
           intercepted: false,
@@ -277,13 +281,11 @@ export class TerminalService {
         const success = detectedExitCode === 0 || detectedExitCode === undefined;
         // Extract context from working directory if available
         const context = undefined; // Could be extracted from working directory
-        await patternCollector.collectCommandPattern(this.currentCommand.command, success, context);
+        await patternCollector.collectCommandPattern(current.command, success, context);
       } catch (error) {
         // Don't fail command completion if learning fails
         console.warn('Failed to collect command pattern', error);
       }
-
-      this.currentCommand = null;
     }
   }
 

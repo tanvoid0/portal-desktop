@@ -39,7 +39,6 @@ const SETTINGS_PATTERNS: Record<SettingsItemKind, PatternType> = {
 
 export class PatternCollector {
   private enabled = true;
-  private mlEnabled = true;
 
   /**
    * Enable or disable automatic pattern collection
@@ -50,27 +49,19 @@ export class PatternCollector {
   }
 
   /**
-   * Re-read the Learning switch from the saved setting
-   */
-  async updateMLEnabledState(): Promise<void> {
-    try {
-      this.mlEnabled = await learningService.getMLEnabled();
-      log.debug('ML enabled state updated', { enabled: this.mlEnabled });
-    } catch (error) {
-      log.warn('Failed to check ML enabled state, assuming enabled', error);
-      this.mlEnabled = true;
-    }
-  }
-
-  /**
    * The one gate every write to the learning store goes through: true when learning is
-   * switched on. The saved setting is read each time, because a cached "on" is never
-   * re-checked and would keep recording after the user turned learning off.
+   * switched on. The saved setting is read each time, because a cached "on" would keep
+   * recording after the user turned learning off. When the setting cannot be read it
+   * fails closed: nothing is recorded, and the failure is logged.
    */
   async canCollect(): Promise<boolean> {
     if (!this.enabled) return false;
-    await this.updateMLEnabledState();
-    return this.mlEnabled;
+    try {
+      return await learningService.getMLEnabled();
+    } catch (error) {
+      log.error('Could not read the learning setting, so nothing is recorded', error);
+      return false;
+    }
   }
 
   /**

@@ -340,15 +340,16 @@ class LearningService {
   }
 
   /**
-   * Check if ML learning is enabled
+   * Check if ML learning is enabled. Throws when the saved setting cannot be read: a
+   * guess either way would be wrong (recording against the user's wish, or showing a
+   * switch that lies), so each caller decides how to fail.
    */
   async getMLEnabled(): Promise<boolean> {
     try {
-      const enabled = await invoke<boolean>('get_ml_enabled');
-      return enabled;
+      return await invoke<boolean>('get_ml_enabled');
     } catch (error) {
       log.error('Failed to get ML enabled state', error);
-      return true; // Default to enabled
+      throw error;
     }
   }
 

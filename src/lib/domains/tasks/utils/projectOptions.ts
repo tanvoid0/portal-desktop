@@ -15,35 +15,34 @@ export interface ProjectOption {
 }
 
 /**
- * One option per project, sorted by label. A name used once stays bare. A shared name
- * gets its folder; a project without a folder says so and shows its id, and so does one
- * whose folder is shared too, so every label is unique and none ends in empty brackets.
+ * One option per project, sorted by label. A name used once stays bare (`#<id>` when the
+ * name is empty, so a row is never blank). A shared name gets its folder; a project
+ * without a folder says so and shows its id, and so does one whose folder is shared
+ * too, so every label is unique and none ends in empty brackets.
  */
 export function projectOptions(projects: readonly ProjectLabelSource[]): ProjectOption[] {
-  const nameCount = new Map<string, number>();
-  for (const p of projects) nameCount.set(p.name, (nameCount.get(p.name) ?? 0) + 1);
+  const named = projects.map((p) => ({ p, name: p.name.trim() || `#${p.id}` }));
 
-  const draft = projects.map((p) => {
-    const shared = (nameCount.get(p.name) ?? 0) > 1;
+  const nameCount = new Map<string, number>();
+  for (const { name } of named) nameCount.set(name, (nameCount.get(name) ?? 0) + 1);
+
+  const draft = named.map(({ p, name }) => {
+    const shared = (nameCount.get(name) ?? 0) > 1;
     const folder = p.path?.trim() ?? '';
-    const label = !shared
-      ? p.name
-      : folder
-        ? `${p.name} (${folder})`
-        : `${p.name} (no folder, #${p.id})`;
-    return { p, shared, folder, label };
+    const label = !shared ? name : folder ? `${name} (${folder})` : `${name} (no folder, #${p.id})`;
+    return { p, name, shared, folder, label };
   });
 
   const labelCount = new Map<string, number>();
   for (const { label } of draft) labelCount.set(label, (labelCount.get(label) ?? 0) + 1);
 
   return draft
-    .map(({ p, shared, folder, label }) => ({
+    .map(({ p, name, shared, folder, label }) => ({
       value: String(p.id),
       // Same name and same folder: only the id is left to tell them apart.
       label:
         shared && folder && (labelCount.get(label) ?? 0) > 1
-          ? `${p.name} (${folder}, #${p.id})`
+          ? `${name} (${folder}, #${p.id})`
           : label,
     }))
     .sort((a, b) => a.label.localeCompare(b.label));

@@ -67,6 +67,25 @@ describe('projectOptions', () => {
     expect(new Set(options.map((o) => o.label)).size).toBe(3);
   });
 
+  it('uses the id for a project whose name is empty, so no row is blank', () => {
+    expect(
+      labels([
+        { id: 21, name: '', path: 'D:\\x' },
+        { id: 22, name: '   ', path: '' },
+        { id: 23, name: 'real', path: '' },
+      ])
+    ).toEqual(['#21', '#22', 'real']);
+  });
+
+  it('keeps labels unique when several projects have empty names', () => {
+    const out = labels([
+      { id: 31, name: '', path: '' },
+      { id: 32, name: ' ', path: '' },
+    ]);
+    expect(out).toEqual(['#31', '#32']);
+    expect(out.every((l) => l.trim().length > 0)).toBe(true);
+  });
+
   it('returns nothing for no projects', () => {
     expect(projectOptions([])).toEqual([]);
   });
