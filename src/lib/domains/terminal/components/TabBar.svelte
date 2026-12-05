@@ -106,8 +106,9 @@
 
         availableProfiles = uniqueProfiles;
 
-        // Default to a shell with OSC 133 block support. Order matters:
-        // pwsh/powershell first — bash on Windows (Git Bash) has no hooks.
+        // Default to a shell with OSC 133 block support (all four below have
+        // hooks, Git Bash included when Git for Windows is installed). Order is
+        // preference: PowerShell first as the usual Windows default.
         if (availableProfiles.length > 0) {
           const preference = [/pwsh/i, /powershell/i, /zsh/i, /bash/i];
           const preferred = preference

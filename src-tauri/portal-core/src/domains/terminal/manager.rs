@@ -70,6 +70,14 @@ impl TerminalManager {
         // Every later "which shell is this" question asks `ShellKind` about the
         // resolved executable, never compares the string (`"bash.exe" != "bash"`).
         let requested_kind = ShellKind::requested(&request.shell);
+        // On Windows `bash.exe` on PATH may be the WSL launcher in System32,
+        // which is Linux bash: it cannot read a Windows rcfile path and is not
+        // the "Git Bash" profile. Only Git's own bash gets the hooks.
+        let git_bash = if cfg!(target_os = "windows") && requested_kind == ShellKind::Bash {
+            find_git_bash()
+        } else {
+            None
+        };
         let (shell_cmd, mut shell_args) = {
             if cfg!(target_os = "windows") {
                 match requested_kind {
@@ -90,7 +98,11 @@ impl TerminalManager {
                             "-NoExit".to_string(),
                         ],
                     ),
-                    ShellKind::Bash => ("bash.exe".to_string(), vec![]),
+                    ShellKind::Bash => match &git_bash {
+                        Some(path) => (path.to_string_lossy().to_string(), vec![]),
+                        // Only WSL's launcher found: start it as always.
+                        None => ("bash.exe".to_string(), vec![]),
+                    },
                     ShellKind::Wsl => ("wsl.exe".to_string(), vec![]),
                     _ => (allowed_shell(&request.shell)?, vec![]),
                 }
@@ -183,7 +195,15 @@ impl TerminalManager {
         if let Ok(path) = std::env::var("PATH") {
             ensure_env("PATH", path);
         }
-        ensure_env("SHELL", shell_cmd.clone());
+        // Git Bash reads `$SHELL` as is, and a Windows path is not what it expects.
+        ensure_env(
+            "SHELL",
+            if git_bash.is_some() {
+                "bash.exe".to_string()
+            } else {
+                shell_cmd.clone()
+            },
+        );
         ensure_env("LANG", "en_US.UTF-8".to_string());
         ensure_env("LC_ALL", "en_US.UTF-8".to_string());
         ensure_env("HISTSIZE", "10000".to_string());
@@ -204,7 +224,8 @@ impl TerminalManager {
             // PowerShell: PSConsoleHostReadLine fires after Enter and before
             // execution (our pre-exec); prompt fires after each command.
             let ps_profile_path = std::env::temp_dir().join(format!(
-                "portal_osc133_ps_{}.ps1",
+                "{}ps_{}.ps1",
+                rc_name_prefix(),
                 process_id.replace('-', "_")
             ));
 
@@ -267,7 +288,8 @@ if (Get-Command -Name Set-PSReadLineOption -ErrorAction SilentlyContinue) {
                 && !cfg!(target_os = "windows")
             {
                 let zsh_dir = std::env::temp_dir().join(format!(
-                    "portal_osc133_zsh_{}",
+                    "{}zsh_{}",
+                    rc_name_prefix(),
                     process_id.replace('-', "_")
                 ));
                 std::fs::create_dir_all(&zsh_dir).map_err(|e| {
@@ -307,9 +329,13 @@ add-zsh-hook precmd __portal_precmd
 
                 environment.insert("ZDOTDIR".to_string(), zsh_dir.to_string_lossy().to_string());
                 temp_rc_path = Some(zsh_dir);
-            } else if shell_kind == ShellKind::Bash && requested_kind == ShellKind::Bash {
+            } else if shell_kind == ShellKind::Bash
+                && requested_kind == ShellKind::Bash
+                && (!cfg!(target_os = "windows") || git_bash.is_some())
+            {
                 let bash_rc_path = std::env::temp_dir().join(format!(
-                    "portal_osc133_bashrc_{}",
+                    "{}bashrc_{}",
+                    rc_name_prefix(),
                     process_id.replace('-', "_")
                 ));
 
@@ -321,16 +347,7 @@ add-zsh-hook precmd __portal_precmd
                     format!("Failed to write temporary bash rcfile for OSC133 injection: {e}")
                 })?;
 
-                // `--norc` must not be here: it switches off `--rcfile` too, so
-                // no hook was ever loaded (on any OS). `-i` states what the PTY
-                // implies, since only an interactive shell reads the rcfile;
-                // long options have to come before it.
-                shell_args = vec![
-                    "--noprofile".to_string(),
-                    "--rcfile".to_string(),
-                    bash_rc_path.to_string_lossy().to_string(),
-                    "-i".to_string(),
-                ];
+                shell_args = bash_interactive_args(&bash_rc_path);
                 temp_rc_path = Some(bash_rc_path);
             }
         }
@@ -677,13 +694,19 @@ impl ShellKind {
     /// Classify the shell a caller asked for. An exact executable name wins; a
     /// profile name or command line that is not one (`Git Bash`,
     /// `"C:\...\bash.exe" -li`) falls back to finding the shell's name in it,
-    /// for the shells this OS can launch.
+    /// for the shells this OS can launch. The fallback reads each word's last
+    /// path segment only, so a directory called `cmdr` never counts:
+    /// `C:\tools\cmdr\sh.exe` is not cmd.
     fn requested(shell: &str) -> Self {
         let exact = Self::of_exe(shell);
         if exact != Self::Other {
             return exact;
         }
         let lower = shell.to_lowercase();
+        let leaves: Vec<&str> = lower
+            .split(|c: char| c.is_whitespace() || c == '"')
+            .map(|word| word.rsplit(['/', '\\']).next().unwrap_or(word))
+            .collect();
         let candidates: &[(&str, Self)] = if cfg!(target_os = "windows") {
             &[
                 ("cmd", Self::Cmd),
@@ -701,18 +724,74 @@ impl ShellKind {
         };
         candidates
             .iter()
-            .find(|(name, _)| lower.contains(name))
+            .find(|(name, _)| leaves.iter().any(|leaf| leaf.contains(name)))
             .map_or(Self::Other, |(_, kind)| *kind)
     }
 }
 
-/// The rcfile bash runs instead of `~/.bashrc`: the user's own setup first (so
-/// aliases, PATH and the prompt survive), then the OSC 133 hooks. With
-/// `system_bashrc` it also sources `/etc/bash.bashrc` first, which `--rcfile`
-/// would otherwise skip.
-///
-/// The DEBUG trap and PROMPT_COMMAND are set last and win: a user
-/// PROMPT_COMMAND is dropped (merging them needs a full bash-preexec).
+/// Whether `path` sits in a Windows folder that holds the WSL `bash.exe`
+/// launcher (System32, SysWOW64, Sysnative, the WindowsApps alias folder) rather
+/// than a Git Bash. Whole folder names, either slash, any case.
+fn is_wsl_bash_launcher(path: &str) -> bool {
+    path.split(['/', '\\']).any(|part| {
+        matches!(
+            part.to_ascii_lowercase().as_str(),
+            "system32" | "syswow64" | "sysnative" | "windowsapps"
+        )
+    })
+}
+
+/// The first candidate that exists and is not the WSL launcher.
+fn pick_git_bash(candidates: &[PathBuf], exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    candidates
+        .iter()
+        .find(|path| exists(path) && !is_wsl_bash_launcher(&path.to_string_lossy()))
+        .cloned()
+}
+
+/// Where Git for Windows' `bash.exe` can be: the installer's folders first (its
+/// `bin\bash.exe` sets `MSYSTEM=MINGW64`, which the `usr\bin` one leaves empty),
+/// then whatever is on PATH.
+fn git_bash_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    for (var, tail) in [
+        ("ProgramFiles", "Git\\bin\\bash.exe"),
+        ("ProgramFiles(x86)", "Git\\bin\\bash.exe"),
+        ("LOCALAPPDATA", "Programs\\Git\\bin\\bash.exe"),
+    ] {
+        if let Some(base) = std::env::var_os(var) {
+            candidates.push(Path::new(&base).join(tail));
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        candidates.extend(std::env::split_paths(&path).map(|dir| dir.join("bash.exe")));
+    }
+    candidates
+}
+
+/// Git for Windows' bash, if installed. `bash.exe` alone is ambiguous on a
+/// machine with WSL, so the Git Bash profile never goes through PATH blindly.
+fn find_git_bash() -> Option<PathBuf> {
+    pick_git_bash(&git_bash_candidates(), Path::exists)
+}
+
+/// Arguments that start an interactive bash on the hooks rcfile. `--norc` must
+/// not be here: it switches `--rcfile` off too, so no hook was ever loaded (on
+/// any OS). `-i` states what the PTY implies, since only an interactive shell
+/// reads the rcfile; long options have to come before it.
+fn bash_interactive_args(rcfile: &Path) -> Vec<String> {
+    vec![
+        "--noprofile".to_string(),
+        "--rcfile".to_string(),
+        rcfile.to_string_lossy().to_string(),
+        "-i".to_string(),
+    ]
+}
+
+/// The rcfile bash runs instead of its startup files: what plain `bash -i`
+/// would read (`~/.bashrc`; on Windows `/etc/bash.bashrc` first, which `--rcfile`
+/// would otherwise skip), then the OSC 133 hooks, wrapped around whatever the
+/// user's rc left behind.
 fn bash_osc133_rcfile(system_bashrc: bool) -> String {
     let system = if system_bashrc {
         "[ -f /etc/bash.bashrc ] && source /etc/bash.bashrc\n"
@@ -722,38 +801,91 @@ fn bash_osc133_rcfile(system_bashrc: bool) -> String {
     format!("{system}{BASH_OSC133_HOOKS}")
 }
 
-/// `$?` is read first thing in the precmd: any statement before it (even an
-/// assignment) replaces it with its own status, and every command then reports
-/// exit code 0. The DEBUG trap fires for each simple command (every pipeline
-/// stage, every `&&` operand), so `__portal_osc133_ready` lets only the first
-/// one after a prompt report the command; a second `A` would open a block the
-/// single `B` never completes.
-const BASH_OSC133_HOOKS: &str = r#"[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"
+/// The hooks, installed after the user's rc and around what it set:
+///
+/// - `$?` is read first thing in the precmd: any statement before it (even an
+///   assignment) replaces it with its own status, and every command then
+///   reports exit code 0 (QA-307). The precmd hands that status on, so the
+///   user's own prompt commands see the `$?` they would have seen, unless
+///   errexit is on, where a non-zero return would end the shell.
+/// - The DEBUG trap fires for each simple command (every pipeline stage, every
+///   `&&` operand), so `__portal_osc133_ready` lets only the first one after a
+///   prompt report the command; a second `A` would open a block the single `B`
+///   never completes. Everything the trap calls returns 0: under `set -e` a
+///   failing trap ends the shell, under `shopt -s extdebug` it skips the command.
+///   With extdebug the trap also fires inside our own functions, hence the
+///   FUNCNAME check.
+/// - PROMPT_COMMAND becomes `precmd`, the user's entries, `arm`, in that order
+///   for the string form and for the array form (bash 5.1+): the status is
+///   captured before anything else runs, and the next command is only reported
+///   once the user's entries are done. A string is joined with newlines so a
+///   trailing `# comment` or `&` of the user's cannot swallow `arm`.
+/// - A DEBUG trap the user's rc set is kept: it runs first and its status is
+///   the trap's status. It is read at the top level because bash hides the
+///   DEBUG trap inside functions, and through a file because with extdebug the
+///   trap runs inside `$(...)` too and would pollute the capture.
+///
+/// Not handled: a PROMPT_COMMAND or DEBUG trap the user changes after the rc
+/// has run (a tool that appends to PROMPT_COMMAND at runtime) is outside the
+/// wrapper, and its commands may be reported as the user's.
+const BASH_OSC133_HOOKS: &str = r##"[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"
 
 __portal_osc133_ready=0
 
 __portal_osc133_preexec() {
-  [ "$__portal_osc133_ready" = 1 ] || return
-
-  # The prompt command itself is not the user's command.
-  case "$BASH_COMMAND" in
-    *__portal_osc133_precmd* ) return ;;
+  [ "$__portal_osc133_ready" = 1 ] || return 0
+  case "${FUNCNAME[1]-}" in
+    __portal_osc133_* ) return 0 ;;
   esac
-
+  case "$BASH_COMMAND" in
+    *__portal_osc133_precmd* ) return 0 ;;
+  esac
   __portal_osc133_ready=0
   printf '\033]133;A;%s\033\\' "$PWD"
   printf '\033]133;C;%s\033\\' "$BASH_COMMAND"
+  return 0
 }
+
+__portal_osc133_ret() { return "$1"; }
 
 __portal_osc133_precmd() {
   local st=$?
+  __portal_osc133_ready=0
   printf '\033]133;B;%s\033\\' "$st"
+  case $- in *e* ) return 0 ;; esac
+  return "$st"
+}
+
+__portal_osc133_arm() {
   __portal_osc133_ready=1
 }
 
-trap '__portal_osc133_preexec' DEBUG
-PROMPT_COMMAND='__portal_osc133_precmd'
-"#;
+__portal_osc133_prev=
+__portal_osc133_t=
+__portal_osc133_f=${BASH_SOURCE[0]}.dbg
+{ trap -p DEBUG > "$__portal_osc133_f" && IFS= read -r -d '' __portal_osc133_t < "$__portal_osc133_f"; } 2>/dev/null || :
+command rm -f -- "$__portal_osc133_f"
+unset __portal_osc133_f
+if [ -n "$__portal_osc133_t" ]; then
+  eval "__portal_osc133_w=( $__portal_osc133_t )"
+  __portal_osc133_prev=${__portal_osc133_w[2]-}
+  unset __portal_osc133_w
+fi
+unset __portal_osc133_t
+if [ -n "$__portal_osc133_prev" ]; then
+  trap "$__portal_osc133_prev"$'\n''__portal_osc133_st=$?'$'\n''__portal_osc133_preexec'$'\n''__portal_osc133_ret "$__portal_osc133_st"' DEBUG
+else
+  trap '__portal_osc133_preexec' DEBUG
+fi
+unset __portal_osc133_prev
+
+if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]] &&
+  (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )); then
+  PROMPT_COMMAND=(__portal_osc133_precmd "${PROMPT_COMMAND[@]}" __portal_osc133_arm)
+else
+  PROMPT_COMMAND="__portal_osc133_precmd"$'\n'"${PROMPT_COMMAND-}"$'\n''__portal_osc133_arm'
+fi
+"##;
 
 /// Delete a session's temp rc artifact (zsh ZDOTDIR dir or bash rcfile).
 fn remove_temp_rc(path: Option<&Path>) {
@@ -766,20 +898,55 @@ fn remove_temp_rc(path: Option<&Path>) {
     }
 }
 
-/// On startup, delete OSC133 temp rc artifacts left by crashed sessions.
+/// What every temp rc artifact's name starts with.
+const RC_NAME_ROOT: &str = "portal_osc133_";
+
+/// A build only writes, and sweeps, its own flavour: a release and a dev build
+/// share the temp dir, and starting one must not delete the other's live rc.
+fn rc_name_prefix() -> String {
+    let flavour = if cfg!(debug_assertions) { "dev" } else { "rel" };
+    format!("{RC_NAME_ROOT}{flavour}_")
+}
+
+/// Old names had no flavour. Whose they are is unknown, so only those old
+/// enough to be a crash leftover go.
+const LEGACY_RC_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Whether the sweep deletes a temp entry called `name` that is `age` old.
+fn is_stale_rc(name: &str, age: std::time::Duration, own_prefix: &str) -> bool {
+    if name.starts_with(own_prefix) {
+        return true;
+    }
+    let flavoured = ["dev_", "rel_"]
+        .iter()
+        .any(|flavour| name.starts_with(&format!("{RC_NAME_ROOT}{flavour}")));
+    name.starts_with(RC_NAME_ROOT) && !flavoured && age >= LEGACY_RC_MIN_AGE
+}
+
+/// On startup, delete this build's OSC133 temp rc artifacts left by crashed
+/// sessions, and unflavoured ones from before the flavours that are a day old.
 fn sweep_stale_temp_rc() {
-    let tmp = std::env::temp_dir();
-    if let Ok(entries) = std::fs::read_dir(&tmp) {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with("portal_osc133_") {
-                let path = entry.path();
-                if path.is_dir() {
-                    let _ = std::fs::remove_dir_all(&path);
-                } else {
-                    let _ = std::fs::remove_file(&path);
-                }
+    sweep_stale_temp_rc_in(&std::env::temp_dir(), &rc_name_prefix());
+}
+
+fn sweep_stale_temp_rc_in(dir: &Path, own_prefix: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let age = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .unwrap_or_default();
+        if is_stale_rc(&name.to_string_lossy(), age, own_prefix) {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(&path);
+            } else {
+                let _ = std::fs::remove_file(&path);
             }
         }
     }
@@ -992,6 +1159,31 @@ mod shell_kind_tests {
     }
 
     #[test]
+    fn requested_never_matches_inside_a_directory_name() {
+        // Only the executable's own name counts, not the folders on the way.
+        for path in [
+            r"C:\tools\cmdr\sh.exe",
+            r"C:\cmdr\nu.exe",
+            r"C:\Users\bash\dash.exe",
+            r"C:\pwsh-tools\tcsh.exe",
+            "/home/zsh/bin/tcsh",
+            r#""C:\Program Files\wsl-utils\ksh.exe" -l"#,
+        ] {
+            assert_eq!(ShellKind::requested(path), ShellKind::Other, "{path:?}");
+        }
+        // ... while a profile name or command line is still read as before.
+        assert_eq!(ShellKind::requested("Git Bash"), ShellKind::Bash);
+        assert_eq!(
+            ShellKind::requested(r"C:\Program Files\Git\bin\bash.exe -li"),
+            ShellKind::Bash
+        );
+        assert_eq!(
+            ShellKind::requested(r#""C:\cmdr\bash.exe" -li"#),
+            ShellKind::Bash
+        );
+    }
+
+    #[test]
     fn requested_unknown_shells_stay_unknown() {
         for name in [
             "",
@@ -1080,8 +1272,7 @@ mod shell_kind_tests {
     /// `bash.exe` on PATH may be WSL's launcher), `bash` elsewhere.
     fn test_bash() -> Option<PathBuf> {
         let bash = if cfg!(target_os = "windows") {
-            let git = Path::new(&std::env::var_os("ProgramFiles")?).join("Git/bin/bash.exe");
-            git.exists().then_some(git)?
+            find_git_bash()?
         } else {
             PathBuf::from("bash")
         };
@@ -1093,23 +1284,63 @@ mod shell_kind_tests {
             .map(|_| bash)
     }
 
-    /// Run `lines` through an interactive bash that loaded the generated rcfile
-    /// and feed what it printed to the real parser, as the reader thread does.
-    fn run_through_bash(bash: &Path, lines: &str) -> Vec<ShellIntegrationEvent> {
+    /// (major, minor) of `bash`.
+    fn bash_version(bash: &Path) -> (u32, u32) {
+        let out = std::process::Command::new(bash)
+            .args(["-c", "echo ${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"])
+            .output()
+            .expect("bash runs");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let mut parts = text.split_whitespace().map(|n| n.parse().unwrap_or(0));
+        (parts.next().unwrap_or(0), parts.next().unwrap_or(0))
+    }
+
+    /// What an interactive bash printed, and the parser's reading of it.
+    struct BashRun {
+        stdout: String,
+        events: Vec<ShellIntegrationEvent>,
+    }
+
+    impl BashRun {
+        fn started(&self) -> usize {
+            self.events
+                .iter()
+                .filter(|e| matches!(e, ShellIntegrationEvent::CommandStarted(_)))
+                .count()
+        }
+
+        /// (command, exit code) of every block the shell reported complete.
+        fn completed(&self) -> Vec<(String, Option<i32>)> {
+            self.events
+                .iter()
+                .filter_map(|e| match e {
+                    ShellIntegrationEvent::CommandCompleted(block) => {
+                        Some((block.command.clone(), block.exit_code))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    /// Run `lines` through an interactive bash started with the arguments
+    /// `create_process` uses, on the generated rcfile, with `user_bashrc` as the
+    /// user's `~/.bashrc`; feed what it printed to the real parser, as the
+    /// reader thread does.
+    fn run_through_bash(bash: &Path, user_bashrc: &str, lines: &str) -> BashRun {
         use std::io::Write;
         use std::process::{Command, Stdio};
 
         let dir = tempfile::tempdir().expect("temp dir");
-        // An empty $HOME keeps the developer's own ~/.bashrc out of the run.
+        // A $HOME of its own keeps the developer's ~/.bashrc out of the run.
         let home = dir.path().join("home");
         std::fs::create_dir(&home).unwrap();
+        std::fs::write(home.join(".bashrc"), user_bashrc).unwrap();
         let rc_path = dir.path().join("rc");
         std::fs::write(&rc_path, bash_osc133_rcfile(cfg!(target_os = "windows"))).unwrap();
 
         let mut child = Command::new(bash)
-            .args(["--noprofile", "--rcfile"])
-            .arg(&rc_path)
-            .arg("-i")
+            .args(bash_interactive_args(&rc_path))
             .env("HOME", home.to_string_lossy().replace('\\', "/"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1124,10 +1355,15 @@ mod shell_kind_tests {
             .unwrap();
         let out = child.wait_with_output().expect("bash output");
 
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
         let mut parser = ShellIntegrationParser::new();
-        let mut events = parser.process_output(&String::from_utf8_lossy(&out.stdout));
+        let mut events = parser.process_output(&stdout);
         events.extend(parser.flush());
-        events
+        BashRun { stdout, events }
+    }
+
+    fn done(command: &str, code: i32) -> (String, Option<i32>) {
+        (command.to_string(), Some(code))
     }
 
     #[test]
@@ -1137,34 +1373,342 @@ mod shell_kind_tests {
             return;
         };
         // A pipeline and `&&` run several simple commands: still one report each.
-        let events = run_through_bash(&bash, "false\ntrue\ntrue | false\ntrue && false\nexit\n");
-
-        let started = events
-            .iter()
-            .filter(|e| matches!(e, ShellIntegrationEvent::CommandStarted(_)))
-            .count();
-        let completed: Vec<_> = events
-            .iter()
-            .filter_map(|e| match e {
-                ShellIntegrationEvent::CommandCompleted(block) => {
-                    Some((block.command.clone(), block.exit_code))
-                }
-                _ => None,
-            })
-            .collect();
+        let run = run_through_bash(
+            &bash,
+            "",
+            "false\ntrue\ntrue | false\ntrue && false\nexit\n",
+        );
         assert_eq!(
-            completed,
+            run.completed(),
             [
-                ("false".to_string(), Some(1)),
-                ("true".to_string(), Some(0)),
-                ("true".to_string(), Some(1)),
-                ("true".to_string(), Some(1)),
+                done("false", 1),
+                done("true", 0),
+                done("true", 1),
+                done("true", 1)
             ],
-            "{events:?}"
+            "{:?}",
+            run.events
         );
         // `exit` starts a block the closing shell never completes; the four
         // before it each started once.
-        assert_eq!(started, completed.len() + 1, "{events:?}");
+        assert_eq!(run.started(), 5, "{:?}", run.events);
+    }
+
+    #[test]
+    fn bash_hooks_do_not_end_a_shell_running_with_errexit_and_nounset() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // A DEBUG trap or prompt command that returns non-zero ends such a shell.
+        let run = run_through_bash(
+            &bash,
+            "set -eu\n",
+            "echo alive-1\ntrue\n\necho alive-2\nexit\n",
+        );
+        assert_eq!(
+            run.completed(),
+            [
+                done("echo alive-1", 0),
+                done("true", 0),
+                done("echo alive-2", 0)
+            ],
+            "{:?}",
+            run.events
+        );
+        assert!(run.stdout.contains("alive-2"), "{}", run.stdout);
+    }
+
+    #[test]
+    fn bash_hooks_do_not_skip_commands_under_extdebug() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // With extdebug a non-zero DEBUG trap skips the command it fired for,
+        // and the trap also fires inside our own functions.
+        let run = run_through_bash(
+            &bash,
+            "shopt -s extdebug\n",
+            "echo ran-one\n\nfalse\ntrue | false\nexit\n",
+        );
+        assert!(run.stdout.contains("ran-one"), "{}", run.stdout);
+        assert_eq!(
+            run.completed(),
+            [done("echo ran-one", 0), done("false", 1), done("true", 1)],
+            "{:?}",
+            run.events
+        );
+        assert_eq!(run.started(), 4, "{:?}", run.events);
+    }
+
+    #[test]
+    fn bash_hooks_keep_a_string_prompt_command_after_the_status_capture() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        let rc = r#"PROMPT_COMMAND='echo "user:$?"'"#;
+        let run = run_through_bash(&bash, rc, "false\ntrue\nexit\n");
+        assert_eq!(
+            run.completed(),
+            [done("false", 1), done("true", 0)],
+            "{:?}",
+            run.events
+        );
+        // The user's command runs after our report and still sees the real `$?`.
+        assert!(
+            run.stdout.contains("\x1b]133;B;1\x1b\\user:1"),
+            "{:?}",
+            run.stdout
+        );
+        assert!(
+            run.stdout.contains("\x1b]133;B;0\x1b\\user:0"),
+            "{:?}",
+            run.stdout
+        );
+    }
+
+    #[test]
+    fn bash_hooks_keep_every_entry_of_an_array_prompt_command() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        if bash_version(&bash) < (5, 1) {
+            eprintln!("skipped: PROMPT_COMMAND is not an array before bash 5.1");
+            return;
+        }
+        // Entries after ours used to run once the hook was armed, so each of
+        // them was reported as the user's next command.
+        let rc = "PROMPT_COMMAND=('echo \"first:$?\"' 'echo second' 'echo third')\n";
+        let run = run_through_bash(&bash, rc, "false\ntrue\nexit\n");
+        assert_eq!(
+            run.completed(),
+            [done("false", 1), done("true", 0)],
+            "{:?}",
+            run.events
+        );
+        assert_eq!(run.started(), 3, "{:?}", run.events);
+        let after_false = "\x1b]133;B;1\x1b\\first:1";
+        let at = run.stdout.find(after_false).expect("first entry after B");
+        let rest = &run.stdout[at..];
+        assert!(
+            rest.find("second").unwrap() < rest.find("third").unwrap(),
+            "{rest:?}"
+        );
+    }
+
+    #[test]
+    fn bash_hooks_chain_a_debug_trap_the_user_set() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        let rc = r#"trap 'printf "<ud:%s>" "$BASH_COMMAND"' DEBUG"#;
+        let run = run_through_bash(&bash, rc, "false\ntrue | false\nexit\n");
+        // The user's trap still runs for their commands ...
+        assert!(run.stdout.contains("<ud:false>"), "{:?}", run.stdout);
+        assert!(run.stdout.contains("<ud:true>"), "{:?}", run.stdout);
+        // ... and the hooks still report them once.
+        assert_eq!(
+            run.completed(),
+            [done("false", 1), done("true", 1)],
+            "{:?}",
+            run.events
+        );
+        assert_eq!(run.started(), 3, "{:?}", run.events);
+    }
+
+    #[test]
+    fn bash_hooks_pass_the_user_debug_trap_status_on_for_extdebug() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // extdebug: the user's trap returning non-zero skips `echo skipme`.
+        let rc = "shopt -s extdebug\ntrap '[ \"$BASH_COMMAND\" != \"echo skipme\" ]' DEBUG\n";
+        let run = run_through_bash(&bash, rc, "echo skipme\necho kept\nexit\n");
+        // The report names the command; what follows it is its own output.
+        assert!(
+            !run.stdout.contains("echo skipme\x1b\\skipme"),
+            "{:?}",
+            run.stdout
+        );
+        assert!(
+            run.stdout.contains("echo kept\x1b\\kept"),
+            "{:?}",
+            run.stdout
+        );
+    }
+
+    #[test]
+    fn git_bash_is_never_the_wsl_launcher() {
+        for launcher in [
+            "C:\\Windows\\System32\\bash.exe",
+            "c:\\windows\\system32\\BASH.EXE",
+            "C:/Windows/System32/bash.exe",
+            "C:\\Windows\\SysWOW64\\bash.exe",
+            "C:\\Windows\\Sysnative\\bash.exe",
+            "C:\\Users\\a\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe",
+            "C:\\Program Files\\WindowsApps\\Canonical.Ubuntu\\bash.exe",
+        ] {
+            assert!(is_wsl_bash_launcher(launcher), "{launcher}");
+        }
+        for git in [
+            "C:\\Program Files\\Git\\bin\\bash.exe",
+            "C:\\Program Files (x86)\\Git\\bin\\bash.exe",
+            "C:\\Users\\a\\AppData\\Local\\Programs\\Git\\bin\\bash.exe",
+            "C:\\Program Files\\Git\\usr\\bin\\bash.exe",
+            "D:\\tools\\msys64\\usr\\bin\\bash.exe",
+            // Only a whole folder name counts.
+            "C:\\tools\\system32-tools\\bash.exe",
+        ] {
+            assert!(!is_wsl_bash_launcher(git), "{git}");
+        }
+    }
+
+    #[test]
+    fn git_bash_resolution_takes_the_first_installed_non_wsl_candidate() {
+        let candidates: Vec<PathBuf> = [
+            "C:\\Program Files\\Git\\bin\\bash.exe",
+            "C:\\Program Files (x86)\\Git\\bin\\bash.exe",
+            "C:\\Users\\a\\AppData\\Local\\Programs\\Git\\bin\\bash.exe",
+            "C:\\Windows\\System32\\bash.exe",
+            "C:\\Users\\a\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe",
+            "D:\\msys64\\usr\\bin\\bash.exe",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        let installed = |present: &'static [&'static str]| {
+            move |path: &Path| present.contains(&&*path.to_string_lossy())
+        };
+
+        // The Program Files install wins over everything else that exists.
+        assert_eq!(
+            pick_git_bash(
+                &candidates,
+                installed(&[
+                    "C:\\Windows\\System32\\bash.exe",
+                    "C:\\Program Files\\Git\\bin\\bash.exe",
+                    "D:\\msys64\\usr\\bin\\bash.exe",
+                ])
+            ),
+            Some(PathBuf::from("C:\\Program Files\\Git\\bin\\bash.exe"))
+        );
+        // A per-user install is found when there is no machine-wide one.
+        assert_eq!(
+            pick_git_bash(
+                &candidates,
+                installed(&[
+                    "C:\\Windows\\System32\\bash.exe",
+                    "C:\\Users\\a\\AppData\\Local\\Programs\\Git\\bin\\bash.exe",
+                ])
+            ),
+            Some(PathBuf::from(
+                "C:\\Users\\a\\AppData\\Local\\Programs\\Git\\bin\\bash.exe"
+            ))
+        );
+        // A PATH hit outside the WSL folders counts, listed after the installs.
+        assert_eq!(
+            pick_git_bash(
+                &candidates,
+                installed(&[
+                    "C:\\Windows\\System32\\bash.exe",
+                    "D:\\msys64\\usr\\bin\\bash.exe"
+                ])
+            ),
+            Some(PathBuf::from("D:\\msys64\\usr\\bin\\bash.exe"))
+        );
+        // Only WSL's launchers: no Git Bash, so the tab starts as it always did.
+        assert_eq!(
+            pick_git_bash(
+                &candidates,
+                installed(&[
+                    "C:\\Windows\\System32\\bash.exe",
+                    "C:\\Users\\a\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe",
+                ])
+            ),
+            None
+        );
+        assert_eq!(pick_git_bash(&candidates, installed(&[])), None);
+        assert_eq!(pick_git_bash(&[], installed(&[])), None);
+    }
+
+    #[test]
+    fn bash_args_never_switch_the_rcfile_off() {
+        let args = bash_interactive_args(Path::new("/tmp/portal_osc133_dev_bashrc_x"));
+        assert_eq!(
+            args,
+            [
+                "--noprofile",
+                "--rcfile",
+                "/tmp/portal_osc133_dev_bashrc_x",
+                "-i"
+            ]
+        );
+        assert!(!args.iter().any(|a| a == "--norc" || a == "--posix"));
+    }
+
+    #[test]
+    fn temp_rc_names_carry_the_build_flavour() {
+        let prefix = rc_name_prefix();
+        assert!(prefix.starts_with("portal_osc133_"), "{prefix}");
+        assert_eq!(
+            prefix,
+            if cfg!(debug_assertions) {
+                "portal_osc133_dev_"
+            } else {
+                "portal_osc133_rel_"
+            }
+        );
+    }
+
+    #[test]
+    fn sweep_takes_only_its_own_flavour_and_day_old_unflavoured_leftovers() {
+        use std::time::Duration;
+        let own = "portal_osc133_dev_";
+        let day = Duration::from_secs(24 * 60 * 60);
+        let fresh = Duration::from_secs(5);
+        // Own flavour: always, however new (a crashed session of this build).
+        assert!(is_stale_rc("portal_osc133_dev_bashrc_1", fresh, own));
+        assert!(is_stale_rc("portal_osc133_dev_zsh_1", fresh, own));
+        // The other build's live files are left alone, however old.
+        assert!(!is_stale_rc("portal_osc133_rel_bashrc_1", fresh, own));
+        assert!(!is_stale_rc("portal_osc133_rel_ps_1.ps1", day * 30, own));
+        // Unflavoured names from before: only once a day old.
+        assert!(!is_stale_rc("portal_osc133_bashrc_1", fresh, own));
+        assert!(!is_stale_rc("portal_osc133_bashrc_1", day - fresh, own));
+        assert!(is_stale_rc("portal_osc133_bashrc_1", day, own));
+        assert!(is_stale_rc("portal_osc133_ps_1.ps1", day * 3, own));
+        // Not ours at all.
+        assert!(!is_stale_rc("notes.txt", day * 30, own));
+        assert!(!is_stale_rc("portal_osc13_dev_x", day * 30, own));
+    }
+
+    #[test]
+    fn sweep_deletes_by_the_rule_on_disk() {
+        use std::time::{Duration, SystemTime};
+        let dir = tempfile::tempdir().expect("temp dir");
+        let touch = |name: &str, age: Duration| {
+            let path = dir.path().join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_modified(SystemTime::now() - age).unwrap();
+            path
+        };
+        let day = Duration::from_secs(24 * 60 * 60);
+        let mine = touch("portal_osc133_dev_bashrc_a", Duration::ZERO);
+        let theirs = touch("portal_osc133_rel_bashrc_b", day * 9);
+        let old = touch("portal_osc133_bashrc_c", day * 2);
+        let young_old_name = touch("portal_osc133_bashrc_d", Duration::ZERO);
+        let unrelated = touch("keep.txt", day * 9);
+        let own_dir = dir.path().join("portal_osc133_dev_zsh_e");
+        std::fs::create_dir(&own_dir).unwrap();
+        std::fs::write(own_dir.join(".zshrc"), "x").unwrap();
+
+        sweep_stale_temp_rc_in(dir.path(), "portal_osc133_dev_");
+
+        assert!(!mine.exists());
+        assert!(!own_dir.exists());
+        assert!(!old.exists());
+        assert!(theirs.exists());
+        assert!(young_old_name.exists());
+        assert!(unrelated.exists());
     }
 }
 
@@ -1227,22 +1771,76 @@ mod git_bash_tab_tests {
         }
     }
 
-    async fn wait_until(what: &str, events: &Recorded, ready: impl Fn(&Recorded) -> bool) {
+    async fn wait_until(
+        what: &str,
+        events: &Recorded,
+        ready: impl Fn(&Recorded) -> bool,
+    ) -> Result<(), String> {
         for _ in 0..100 {
             if ready(events) {
-                return;
+                return Ok(());
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        panic!(
+        Err(format!(
             "timed out waiting for {what}; terminal output so far: {:?}",
             events.output()
-        );
+        ))
+    }
+
+    /// The part of the test that can fail, as a `Result` so the caller can
+    /// close the tab whatever happens.
+    async fn drive(
+        manager: &TerminalManager,
+        process_id: &str,
+        events: &Recorded,
+    ) -> Result<(), String> {
+        // ConPTY asks where the cursor is and holds all output until answered;
+        // in the app xterm replies, here the test does.
+        wait_until("the cursor query", events, |e| {
+            e.output().contains("\x1b[6n")
+        })
+        .await?;
+        manager
+            .send_input(process_id.to_string(), "\x1b[1;1R".to_string())
+            .await?;
+
+        // The first prompt: hooks loaded, nothing run yet.
+        wait_until("the first prompt", events, |e| {
+            e.output().contains("133;B;0")
+        })
+        .await?;
+
+        for line in ["echo qa-308-a", "false", "ls | grep zzz-no-such-file"] {
+            manager
+                .send_input(process_id.to_string(), format!("{line}\r"))
+                .await?;
+        }
+        wait_until("three reports", events, |e| e.completed().len() == 3).await?;
+
+        let completed = events.completed();
+        let codes: Vec<_> = completed.iter().map(|(_, code)| *code).collect();
+        if codes != [Some(0), Some(1), Some(1)] || completed[2].0 != "ls" {
+            return Err(format!("unexpected reports: {completed:?}"));
+        }
+        if events.started() != 3 {
+            return Err(format!(
+                "expected one start per command, pipeline included, got {}",
+                events.started()
+            ));
+        }
+        Ok(())
     }
 
     #[tokio::test]
     #[ignore = "spawns Git Bash in a ConPTY"]
     async fn git_bash_tab_reports_each_command_with_its_exit_status() {
+        // Git's bash by its install path, as the app resolves it: the
+        // `bash.exe` on PATH may be WSL's launcher.
+        let Some(git_bash) = find_git_bash() else {
+            eprintln!("skipped: Git Bash is not installed");
+            return;
+        };
         // Built field by field: `new()` would sweep every Portal session's temp rc.
         let manager = TerminalManager {
             processes: Arc::new(Mutex::new(HashMap::new())),
@@ -1267,41 +1865,26 @@ mod git_bash_tab_tests {
             .await
             .expect("Git Bash tab starts");
 
-        // ConPTY asks where the cursor is and holds all output until answered;
-        // in the app xterm replies, here the test does.
-        wait_until("the cursor query", &events, |e| e.output().contains("[6n")).await;
+        let outcome = drive(&manager, &process.id, &events).await;
+
+        // Always: close the tab (kills bash, deletes its rcfile), pass or fail.
         manager
-            .send_input(process.id.clone(), "[1;1R".to_string())
+            .kill_process(process.id.clone())
             .await
-            .expect("cursor report is written");
-
-        // The first prompt: hooks loaded, nothing run yet.
-        wait_until("the first prompt", &events, |e| {
-            e.output().contains("133;B;0")
-        })
-        .await;
-
-        for line in ["echo qa-308-a", "false", "ls | grep zzz-no-such-file"] {
-            manager
-                .send_input(process.id.clone(), format!("{line}\r"))
-                .await
-                .expect("input is written");
-        }
-        wait_until("three reports", &events, |e| e.completed().len() == 3).await;
-        let completed = events.completed();
-        let status = |i: usize| completed[i].1;
-        assert_eq!(
-            (status(0), status(1), status(2)),
-            (Some(0), Some(1), Some(1)),
-            "{completed:?}"
+            .expect("tab closes");
+        let rc_name = format!(
+            "{}bashrc_{}",
+            rc_name_prefix(),
+            process.id.replace('-', "_")
         );
-        assert_eq!(completed[2].0, "ls", "{completed:?}");
-        assert_eq!(
-            events.started(),
-            3,
-            "one start per command, pipeline included"
-        );
+        let rc_left = std::env::temp_dir().join(rc_name).exists();
 
-        manager.kill_process(process.id).await.expect("tab closes");
+        assert!(
+            process.command.starts_with(&*git_bash.to_string_lossy()),
+            "{}",
+            process.command
+        );
+        assert!(!rc_left, "the rcfile outlived the tab");
+        outcome.expect("hooks report every command");
     }
 }
