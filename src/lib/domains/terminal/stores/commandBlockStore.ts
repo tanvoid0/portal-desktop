@@ -58,6 +58,10 @@ const initialState: CommandBlockState = {
  */
 export const MAX_BLOCK_OUTPUT = 128 * 1024;
 export const TRUNCATION_NOTICE = '…[earlier output truncated]\n';
+
+/** How many finished-command keys are remembered to drop a repeated report of one. */
+export const MAX_SEEN_COMPLETIONS = 500;
+
 /** How far past the cut point to look for a line boundary before hard-cutting. */
 const LINE_BOUNDARY_SCAN = 4096;
 
@@ -137,6 +141,35 @@ function createCommandBlockStore() {
   const integrationActive = new Set<string>();
   const completionListeners = new Set<(done: CompletedCommand) => void>();
   let unsubs: (() => void)[] = [];
+  /** The registration under way or finished. Every caller of
+   *  `startShellIntegrationListener` gets this same promise, so listeners never stack. */
+  let starting: Promise<void> | null = null;
+  /** Bumped by `reset()`: a registration still pending then tears itself down. */
+  let generation = 0;
+  /** `<process_id>:<command id>` of the completions already handed to listeners. The
+   *  command id counts up per process, so the pair names one command exactly once. */
+  const seenCompletions = new Set<string>();
+
+  /** True the first time `key` is seen. The set is capped; the oldest keys drop first. */
+  function rememberCompletion(key: string): boolean {
+    if (seenCompletions.has(key)) return false;
+    seenCompletions.add(key);
+    if (seenCompletions.size > MAX_SEEN_COMPLETIONS) {
+      const oldest = seenCompletions.values().next().value;
+      if (oldest !== undefined) seenCompletions.delete(oldest);
+    }
+    return true;
+  }
+
+  function unlistenAll(fns: (() => void)[]) {
+    for (const fn of fns) {
+      try {
+        fn();
+      } catch {
+        // ignore
+      }
+    }
+  }
 
   function notifyTab(tabId: string, blocks: CapturedCommand[]) {
     tabSubscribers.get(tabId)?.forEach((cb) => cb(blocks));
@@ -163,10 +196,18 @@ function createCommandBlockStore() {
     return processToTab.get(processId) ?? processId;
   }
 
-  async function startShellIntegrationListener() {
-    const state = get({ subscribe });
-    if (state.listenerStarted) return;
+  function startShellIntegrationListener(): Promise<void> {
+    // BlocksView, TerminalWorkspace and CommandBlocksPanel all call this at mount, before
+    // the first of them has finished registering. The guard therefore has to be taken here,
+    // synchronously, not once the listeners exist — or each caller registers its own set and
+    // every shell report is handled once per caller (three history rows per command).
+    if (starting) return starting;
+    starting = registerShellIntegrationListeners(generation);
+    return starting;
+  }
 
+  async function registerShellIntegrationListeners(startedIn: number): Promise<void> {
+    const registered: (() => void)[] = [];
     try {
       const { listen } = await import('@tauri-apps/api/event');
 
@@ -270,7 +311,11 @@ function createCommandBlockStore() {
           });
           // The backend emits every event twice: bare (no process, filed under 'global'
           // above) and wrapped with its process. Only the wrapped one is a command of a tab.
-          if (normalized.process_id) {
+          // A command is reported to listeners once, however many times its report arrives.
+          if (
+            normalized.process_id &&
+            rememberCompletion(`${normalized.process_id}:${String(completed.id)}`)
+          ) {
             const done: CompletedCommand = {
               tabId,
               processId: normalized.process_id,
@@ -290,13 +335,20 @@ function createCommandBlockStore() {
         }
       };
 
-      unsubs = [
-        (await listen('shell-integration-event-v2', onEvent)) as () => void,
-        (await listen('shell-integration-event', onEvent)) as () => void,
-      ];
+      registered.push((await listen('shell-integration-event-v2', onEvent)) as () => void);
+      registered.push((await listen('shell-integration-event', onEvent)) as () => void);
+      if (startedIn !== generation) {
+        // reset() ran while this was registering: the listeners belong to a torn-down store.
+        unlistenAll(registered);
+        return;
+      }
+      unsubs = registered;
       update((s) => ({ ...s, listenerStarted: true }));
     } catch {
-      // Browser / non-Tauri — blocks stay empty until manual capture.
+      // Browser / non-Tauri — blocks stay empty until manual capture. Drop any half-made
+      // registration and the shared promise so a later call tries again.
+      unlistenAll(registered);
+      if (startedIn === generation) starting = null;
     }
   }
 
@@ -452,14 +504,11 @@ function createCommandBlockStore() {
     },
 
     reset() {
-      for (const unsub of unsubs) {
-        try {
-          unsub();
-        } catch {
-          // ignore
-        }
-      }
+      generation++;
+      starting = null;
+      unlistenAll(unsubs);
       unsubs = [];
+      seenCompletions.clear();
       integrationActive.clear();
       processToTab.clear();
       set(initialState);

@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { listen } = vi.hoisted(() => ({ listen: vi.fn() }));
 vi.mock('@tauri-apps/api/event', () => ({ listen }));
 
-import { appendCapped, MAX_BLOCK_OUTPUT, TRUNCATION_NOTICE } from './commandBlockStore';
+import {
+  appendCapped,
+  MAX_BLOCK_OUTPUT,
+  MAX_SEEN_COMPLETIONS,
+  TRUNCATION_NOTICE,
+} from './commandBlockStore';
 
 describe('appendCapped', () => {
   it('concatenates normally below the cap', () => {
@@ -142,5 +147,204 @@ describe('onCommandCompleted', () => {
     expect(store.getBlocksForTab('tab-1')[0]).toMatchObject({ status: 'completed' });
     expect(error).toHaveBeenCalledWith('Command completion listener failed', expect.any(Error));
     error.mockRestore();
+  });
+
+  it('reports a command once however many times its report arrives', async () => {
+    const { store, wrapped } = await started();
+    const done = vi.fn();
+    store.onCommandCompleted(done);
+
+    // What three stacked registrations did: the same report, handled three times.
+    wrapped({ CommandCompleted: block });
+    wrapped({ CommandCompleted: block });
+    wrapped({ CommandCompleted: block });
+
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(store.getBlocksForTab('tab-1')).toHaveLength(1);
+  });
+
+  it('keeps the first report of a command, not a later repeat of it', async () => {
+    const { store, wrapped } = await started();
+    const done = vi.fn();
+    store.onCommandCompleted(done);
+
+    wrapped({ CommandCompleted: block });
+    wrapped({ CommandCompleted: { ...block, output: 'late repeat\n', exit_code: 1 } });
+
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(done).toHaveBeenCalledWith(expect.objectContaining({ output: 'hi\n', exitCode: 0 }));
+  });
+
+  it('still reports the next command, and the same id from another process', async () => {
+    const { store, wrapped } = await started();
+    const done = vi.fn();
+    store.onCommandCompleted(done);
+
+    wrapped({ CommandCompleted: block });
+    wrapped({ CommandCompleted: { ...block, id: 'cmd_2', command: 'ls' } });
+    handlers['shell-integration-event-v2']({
+      payload: { process_id: 'p2', event: { CommandCompleted: block } },
+    });
+
+    expect(done).toHaveBeenCalledTimes(3);
+    expect(done.mock.calls.map(([d]) => `${d.processId}:${d.command}`)).toEqual([
+      'p1:echo hi',
+      'p1:ls',
+      'p2:echo hi',
+    ]);
+  });
+
+  it('remembers a bounded number of commands, dropping the oldest first', async () => {
+    const { store, wrapped } = await started();
+    const done = vi.fn();
+    store.onCommandCompleted(done);
+
+    for (let i = 1; i <= MAX_SEEN_COMPLETIONS + 1; i++) {
+      wrapped({ CommandCompleted: { ...block, id: `cmd_${i}` } });
+    }
+    expect(done).toHaveBeenCalledTimes(MAX_SEEN_COMPLETIONS + 1);
+
+    // The newest is still remembered; the oldest has been forgotten.
+    wrapped({ CommandCompleted: { ...block, id: `cmd_${MAX_SEEN_COMPLETIONS + 1}` } });
+    expect(done).toHaveBeenCalledTimes(MAX_SEEN_COMPLETIONS + 1);
+    wrapped({ CommandCompleted: { ...block, id: 'cmd_1' } });
+    expect(done).toHaveBeenCalledTimes(MAX_SEEN_COMPLETIONS + 2);
+  });
+});
+
+describe('startShellIntegrationListener', () => {
+  type Handler = (event: { payload: unknown }) => void;
+  const unlisten = vi.fn();
+  const registered: Record<string, Handler[]> = {};
+
+  async function fresh() {
+    vi.resetModules();
+    return (await import('./commandBlockStore')).commandBlockStore;
+  }
+  type Store = Awaited<ReturnType<typeof fresh>>;
+
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  /** Makes `listen` wait for the returned `release()`, so a registration stays in flight. */
+  function holdListen(): () => void {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    listen.mockImplementation(async (name: string, handler: Handler) => {
+      await gate;
+      (registered[name] ??= []).push(handler);
+      return unlisten;
+    });
+    return release;
+  }
+
+  /**
+   * What BlocksView, TerminalWorkspace and CommandBlocksPanel do: each starts the listener at
+   * mount, while the one before is still registering. (Not one `Promise.all`: Vitest hands the
+   * real Tauri module, not the mock, to all but the first of several simultaneous dynamic imports.)
+   */
+  async function mountThree(store: Store) {
+    const release = holdListen();
+    const calls: Promise<void>[] = [];
+    for (let i = 0; i < 3; i++) {
+      calls.push(store.startShellIntegrationListener());
+      await tick();
+    }
+    release();
+    await Promise.all(calls);
+  }
+
+  beforeEach(() => {
+    for (const key of Object.keys(registered)) delete registered[key];
+    unlisten.mockReset();
+    listen.mockReset();
+    listen.mockImplementation(async (name: string, handler: Handler) => {
+      (registered[name] ??= []).push(handler);
+      return unlisten;
+    });
+  });
+
+  it('registers once when callers start it while a registration is under way', async () => {
+    const store = await fresh();
+
+    await mountThree(store);
+
+    expect(listen).toHaveBeenCalledTimes(2);
+    expect(registered['shell-integration-event-v2']).toHaveLength(1);
+    expect(registered['shell-integration-event']).toHaveLength(1);
+  });
+
+  it('has a later caller wait for the registration in flight, and adds nothing after it', async () => {
+    const store = await fresh();
+    const release = holdListen();
+
+    const first = store.startShellIntegrationListener();
+    await tick();
+    const second = store.startShellIntegrationListener();
+    await tick();
+    release();
+    await second;
+    // Done when the second caller is told so, not before the listeners exist.
+    expect(registered['shell-integration-event']).toHaveLength(1);
+    await first;
+
+    await store.startShellIntegrationListener();
+    expect(listen).toHaveBeenCalledTimes(2);
+  });
+
+  it('turns one shell report into one completed command, whoever started the listener', async () => {
+    const store = await fresh();
+    await mountThree(store);
+    store.registerProcessTab('p1', 'tab-1');
+    const done = vi.fn();
+    store.onCommandCompleted(done);
+
+    // Tauri hands the event to every listener registered for it.
+    const payload = {
+      process_id: 'p1',
+      event: {
+        CommandCompleted: { id: 'cmd_1', command: 'echo hi', output: 'hi\n', exit_code: 0 },
+      },
+    };
+    for (const handler of registered['shell-integration-event-v2']) handler({ payload });
+
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a half-made registration and lets a later call try again', async () => {
+    const store = await fresh();
+    listen.mockImplementationOnce(async (name: string, handler: Handler) => {
+      (registered[name] ??= []).push(handler);
+      return unlisten;
+    });
+    listen.mockImplementationOnce(async () => {
+      throw new Error('not in tauri');
+    });
+
+    await store.startShellIntegrationListener();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+
+    await store.startShellIntegrationListener();
+    expect(listen).toHaveBeenCalledTimes(4);
+    await store.startShellIntegrationListener();
+    expect(listen).toHaveBeenCalledTimes(4);
+  });
+
+  it('reset() tears the listeners down, and a start that was still pending as well', async () => {
+    const store = await fresh();
+    await store.startShellIntegrationListener();
+    store.reset();
+    expect(unlisten).toHaveBeenCalledTimes(2);
+
+    const release = holdListen();
+    const pending = store.startShellIntegrationListener();
+    store.reset();
+    release();
+    await pending;
+    expect(unlisten).toHaveBeenCalledTimes(4);
+
+    // And the store can be started again afterwards.
+    listen.mockClear();
+    await store.startShellIntegrationListener();
+    expect(listen).toHaveBeenCalledTimes(2);
   });
 });
