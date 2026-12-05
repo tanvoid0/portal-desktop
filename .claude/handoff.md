@@ -19,15 +19,15 @@ Manager / coder / qa-tester / end-user split, coders in their own worktrees, one
 
 Fixed, merged and **verified live** on a throwaway instance:
 
-| Issues | Area |
-|---|---|
-| QA-135, 223, 209, 210, 276, 278, 279 | coder composer, AI review default, new-project form |
-| QA-211, 212, 213, 282 | run output and Stop, running bar, stop confirm names the project |
-| QA-249, 268, 269, 270, 281 | per-database edit switch, SQL TLS, Redis auth hint and TTL-safe save |
-| QA-280 | `/ai/coder` crashed (duplicate project paths); one row per folder now |
-| QA-277, 285, 283, 286 | Learning settings rewritten; the switch really turns learning off; settings pages obey it |
-| QA-229, 230 | Delete project on the project page; confirm says files stay on disk |
-| QA-224, 226, 287 | project picker on task forms (can clear the link); column titles match status labels |
+| Issues                               | Area                                                                                      |
+| ------------------------------------ | ----------------------------------------------------------------------------------------- |
+| QA-135, 223, 209, 210, 276, 278, 279 | coder composer, AI review default, new-project form                                       |
+| QA-211, 212, 213, 282                | run output and Stop, running bar, stop confirm names the project                          |
+| QA-249, 268, 269, 270, 281           | per-database edit switch, SQL TLS, Redis auth hint and TTL-safe save                      |
+| QA-280                               | `/ai/coder` crashed (duplicate project paths); one row per folder now                     |
+| QA-277, 285, 283, 286                | Learning settings rewritten; the switch really turns learning off; settings pages obey it |
+| QA-229, 230                          | Delete project on the project page; confirm says files stay on disk                       |
+| QA-224, 226, 287                     | project picker on task forms (can clear the link); column titles match status labels      |
 
 Fixed and merged, **not fully verified**: QA-239 (drive update warns before removing drive-only refs, notes, remotes). Backend proven on scratch folders. The confirm and cancel dialogs in `DriveSync.svelte` need a disposable USB drive. QA-089 and QA-156 are fixed on main earlier and need a Kubernetes cluster / a live Diagnose run.
 
@@ -40,12 +40,14 @@ Behaviour changes to confirm with the owner: the board's "Done" column now reads
 204 verified, 69 open, 3 fixed (QA-089, 156, 239), 4 needs-decision, 4 wontfix, 1 not-reproduced.
 
 **Owner decisions waiting:**
+
 - QA-284: learned patterns go into the Online sync snapshot (only the activity history is stripped). Keep with honest copy (current), strip them, or add a switch.
 - QA-290 depends on that: nothing learned can be deleted (no per-row forget, no "forget everything", Clean Up disabled).
 - QA-191 (vault dialog position), QA-205 ("Sync all" label on the drive tab), QA-300 (dev server URL not clickable in Run details).
 - QA-089 and QA-156: need a cluster / a live Diagnose to close.
 
 **Open majors, in suggested order:**
+
 1. QA-304: Terminal command history is never saved. `save_command_history` rejects every entry ("missing field `tab_id`"); the frontend sends camelCase and the Rust struct wants snake_case. Failure is console-only. Small, high value.
 2. QA-306: with the History panel open, the first Terminal command crashes the page to "500" (`state_unsafe_mutation`: `commandHistoryStore.getTabHistory` calls `update()` inside a `$derived.by`). The open state persists, so it crashes again after reload.
 3. QA-289: setting a task to Cancelled makes it vanish into Archive with no toast and no undo; the Cancelled filter shows nothing.
