@@ -41,59 +41,85 @@ Developer pass, reproduced with the real functions; not re-checked by the lead.
 
 Root cause, two refusals that each assumed the other would work:
 
-1. `status()` read an unfinished copy as `DriveBehind` only when this PC had started it
-   (`mine`). Another PC's unfinished copy was always `Diverged`, even with identical files and
-   zero differences (the repro printed `Diverged` with empty counts), so Update drive was
-   refused ("Update this PC first, or overwrite the drive").
+1. `status()` read an unfinished copy as `DriveBehind` only when this PC had started it.
+   Another PC's was always `Diverged`, even with identical files, so Update drive was refused
+   ("Update this PC first, or overwrite the drive").
 2. `to_local` refused any unfinished copy outright ("Update the drive first"), also when the
-   drive held changes this PC lacked. Own or foreign, unfinished plus a drive change meant
-   Merge -> "update the drive first", Update -> "update this PC first": only Overwrite left.
+   drive held changes this PC lacked. Only Overwrite was left.
 
-Fix, `src-tauri/portal-core/src/domains/projects/drive_sync.rs`:
+Fix, `src-tauri/portal-core/src/domains/projects/drive_sync.rs`. An unfinished copy is
+`DriveBehind` unless the drive holds something this PC lacks, and Merge works on what the copy
+adds. "Another PC" is decided by the host name in `writer`, so a copy started from a folder
+since moved on this PC still counts as this PC's.
 
-- `status()`: any unfinished copy is `DriveBehind` unless the drive holds something this PC
-  lacks (then `Diverged`). The note names the PC that started it ("... (started on OTHER-PC)").
-  Drive-side deletions do not count as something to pull while the copy is unfinished.
-- `to_local()`: no longer refuses an unfinished copy. It merges what the copy adds (files and
-  commits in repos both sides have) and adds the note "Update the drive to finish it". With
-  nothing to merge it refuses, naming the working step ("Update the drive to finish it"); with
-  an unreadable replica it says "Overwrite the drive to replace it"; with a repo that only the
-  drive has it says to finish the copy on the PC that started it, or overwrite.
-- Two things are deliberately not taken from an unfinished copy (`Cmp::trusted`), both found in
-  review: files it lacks (an interrupted case rename or file-to-folder swap removes the old file
-  before the new one arrives, which would otherwise recycle this PC's copy) and a repo that only
-  the drive has (half copied, `adopt_repo` could leave an empty `.git`). They are skipped with a
-  note, and the drive-only repo keeps the row `Diverged` so Update drive does not delete it.
+What each case says:
 
-UI: no `DriveSync.svelte` change needed. The offered buttons now work: `DriveBehind` offers
-Update drive, `Diverged` offers Merge, and both succeed in the cases above.
+- Nothing to bring: Merge refuses with "... the drive has nothing this PC lacks. Update the
+  drive to finish it."
+- This PC started it: Merge also adopts a repository that only the drive has. If the copy cannot
+  be compared: "... cannot be checked (...). Overwrite the drive to replace it."
+- Another PC started it, and the drive has a repository this PC lacks, or (in a repository both
+  have) a ref outside `refs/heads`, `refs/stash` and `refs/remotes`, or a remote URL, that this PC
+  lacks: the row is `Diverged`, and the status note and both refusals say "... (started on X),
+  and the drive holds ... this PC does not have. Finish the copy on X ("Update drive" there), or
+  overwrite the drive." A repository only the drive has is not adopted from it.
+- Another PC started it and it cannot be compared (the real interruption: refs are copied before
+  objects, so the drive's branch names a commit it does not hold): note, Merge and Update say
+  "... Finish the copy on X first ("Update drive" there). Overwrite the drive only if that PC
+  cannot." On X the same copy reads `DriveBehind` and Update drive repairs it (tested).
 
-Regression tests (`drive_sync/tests.rs`; the first three and the added assertion failed on the
-original code with the issue's messages, the last two cover the two review findings above):
-`another_pcs_unfinished_copy_of_identical_files_is_finished_by_updating` (the repro),
+Known limits, not changed:
+
+- While a copy is unfinished EVERY file missing from the drive is ignored, not only the ones the
+  interrupted copy removed. A deletion synced earlier by a third PC is not carried here, and the
+  next update puts the file back. An interrupted rename can be undone or leave both names.
+- The tag/note/remote guard protects the drive from this PC only. If those were made on the
+  drive itself, "Update drive" on X still removes them, as it does for any copy (QA-239). The
+  same applies once the copy is finished. A PC whose remote URL differs from the drive's is also
+  held back.
+- Possible follow-up to prevent the dangling-ref state: hold refs and `packed-refs` in memory
+  before listing objects and write them after. Not done: objects are listed after the refs are
+  copied on purpose, so commits made mid-copy arrive whole.
+
+UI: no `DriveSync.svelte` change.
+
+Tests (`drive_sync/tests.rs`):
+`another_pcs_unfinished_copy_of_identical_files_is_finished_by_updating`,
 `another_pcs_unfinished_copy_with_drive_changes_merges_then_updates`,
 `own_unfinished_copy_with_a_drive_edit_merges_then_updates`,
-`an_unfinished_copy_does_not_delete_here`, `an_unfinished_copy_is_not_adopted_as_a_repository`,
-plus an assertion in `unfinished_copy_sees_drive_edits_and_refuses_what_it_cannot_compare`.
+`own_unfinished_copy_with_a_drive_only_repository_adopts_it`,
+`an_unfinished_copy_does_not_delete_here`,
+`an_unfinished_copy_is_not_adopted_as_a_repository`,
+`another_pcs_unfinished_copy_with_drive_only_refs_is_not_updated_over`,
+`a_ref_without_its_objects_is_finished_on_the_pc_that_has_them`,
+`a_failed_adoption_leaves_no_repository_behind` (QA-350),
+`unfinished_copy_sees_drive_edits_and_refuses_what_it_cannot_compare`.
 
-Checks (CARGO_TARGET_DIR and CARGO_BUILD_BUILD_DIR = D:/build/cargo/portal-desktop-qa317):
-`cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml drive_sync` -> 59 passed, 0
-failed (on the original code 4 failed: the first three tests and the added assertion);
-`cargo check --lib` clean; `pnpm check` 0 errors; `pnpm lint` 0 errors (warnings pre-existing).
-`src-tauri` was not rebuilt: the signatures of `to_drive`, `to_local` and `status` are unchanged.
+Checks (CARGO_TARGET_DIR and CARGO_BUILD_BUILD_DIR = D:/build/cargo/portal-desktop-qa317, from
+`src-tauri/portal-core`): `cargo test --lib drive_sync` -> 63 passed, 0 failed (before the review
+fixes the new and extended tests gave 58 passed, 5 failed); `cargo check --lib` clean for
+`drive_sync` (39 warnings elsewhere). Clippy not run. No frontend change after the first commit.
+`src-tauri` not rebuilt: `to_drive`, `to_local` and `status` keep their signatures.
 No MCP impact (`portal.js` has no drive_sync call).
 
-QA-239 (needs-decision, no code yet): not changed. This does widen one thing: an unfinished copy
-by another PC used to be `Diverged`, which blocked a non-force Update drive; it is now
-`DriveBehind` when the drive has nothing this PC lacks, so Update drive drops drive-only tags,
-notes, custom refs and remotes the same way an ordinary `DriveBehind` already does. If QA-239 is
-resolved by refusing or warning in `to_drive`, that guard covers this path too.
+Needs the tester's live run (a real drive, or a folder as the "drive"). Copy a git project from
+this PC; before each step restore a finished copy, then edit `.portal-sync/portal-sync.json` to
+`inProgress: true`, `writer: "OTHER|x"`:
 
-Needs the tester's live run (a real drive or a folder as the "drive"): copy a project with PC
-A, break the copy (edit `.portal-sync/portal-sync.json`: `inProgress: true`, `writer:
-"OTHER|x"`), then on this PC: row should read "Drive is behind · The last copy to the drive did
-not finish (started on OTHER)" and Update drive should work. Then also edit a file inside the
-drive copy: row reads Diverged, Merge into this PC should bring the file, then Update drive.
+1. Row reads "Drive is behind · The last copy to the drive did not finish (started on OTHER)";
+   Update drive works.
+2. Also edit a file inside the drive copy: Diverged; Merge into this PC brings it; then Update
+   drive works.
+3. Also `git tag keep` in the drive copy: Diverged with the "tags, notes, other refs or remotes"
+   note; Merge refuses naming OTHER; the tag is still there.
+4. Dangling ref: write `1111111111111111111111111111111111111111` (plain ASCII) into
+   `.git/refs/heads/<branch>` of the drive copy: "Cannot check the drive copy · ... Finish the
+   copy on OTHER first ...", only Overwrite offered, this PC unchanged.
+5. Same shape on the PC that started it: commit here, write that commit's id into the drive's
+   branch file, set `inProgress: true` and leave `writer` as it is: "Drive is ... behind", and
+   Update drive repairs it.
+
+QA-239 (needs-decision): no general guard added.
 
 ## Verification
 

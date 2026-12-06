@@ -1,8 +1,8 @@
 ---
 id: QA-350
 title: A failed "Merge into this PC" of a repository that exists only on the drive can leave an empty .git behind
-status: open
-severity: minor
+status: fixed
+severity: major
 kind: bug
 area: projects/drive-sync
 mode: backend (found by reading drive_sync.rs, not reproduced)
@@ -27,11 +27,12 @@ The merge fails with a message and this PC is left as it was.
 ## Actual
 
 `adopt_repo` (`drive_sync.rs`, `fn adopt_repo`) runs `git init` in the local folder first, then
-`git fetch`. If the fetch fails, the `?` returns and nothing removes the `.git` it just
-created. Inferred from the code, not reproduced: the next `status` finds a local repo with no
-commits and a drive repo, `compare` errors, and the row stays `Error` ("Cannot check the drive
-copy"), whose only offered action is "Overwrite drive", which would replace the drive repo with
-the empty local one.
+`git fetch`. If a later step fails, the `?` returns and nothing removes the `.git` it just
+created, which blocks any later adopt. The leftover repository has HEAD on git's unborn default
+branch and no `origin`. After a transient fetch failure the next status is `LocalBehind`, not
+`Error`. If the failure persists, `compare` errors and the row turns `Error` ("Cannot check the
+drive copy"), whose only offered action is "Overwrite drive": that deletes the drive repo's
+history in favour of the empty local one.
 
 Seen while fixing QA-240, which now refuses to adopt a drive-only repo from an unfinished copy,
 so that path is closed; a finished copy that fails to fetch still reaches it.
@@ -48,7 +49,22 @@ Manual / `cargo test`: a test that makes the drive repo's `objects` unreadable, 
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: `adopt_repo` had no cleanup for the fallible steps after `git init`.
+
+Fix, `src-tauri/portal-core/src/domains/projects/drive_sync.rs`: the build steps moved to
+`create_repo`; on any error `adopt_repo` removes `.git`, and the folder too if that call made it
+(`unlock_tree` clears the read-only bit on git objects first). If the removal fails, the failure
+line says to remove it by hand. The guard now needs `.git` to be positively absent, so only a
+`.git` made by this call is ever removed. The repository's working files are still copied as
+plain files by the file pass, and a later merge can adopt it.
+
+Since QA-240's review fixes, an unfinished copy started by this PC also adopts, so that path
+relies on this cleanup too.
+
+Test: `a_failed_adoption_leaves_no_repository_behind` (a drive-only nested repository with one
+blob deleted, failing at the first fetch and, with a stash, after objects had arrived). It failed
+before the fix because the folder stayed. `cargo test --lib drive_sync` -> 63 passed, 0 failed;
+`cargo check --lib` clean for `drive_sync`.
 
 ## Verification
 

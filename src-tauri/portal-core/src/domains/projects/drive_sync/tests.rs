@@ -643,14 +643,18 @@ fn unfinished_copy_sees_drive_edits_and_refuses_what_it_cannot_compare() {
     assert_eq!(r.status.state, S::InSync, "{r:?}");
 }
 
-/// The manifest as a copy from another PC leaves it when the cable is pulled.
-fn unfinished_by_another_pc(f: &Fx) {
+/// The manifest as `writer`'s copy leaves it when the cable is pulled.
+fn unfinished_by(f: &Fx, writer: &str) {
     let mut m = load_manifest(f.drive.path()).unwrap();
     for e in m.projects.values_mut() {
         e.in_progress = true;
-        e.writer = Some("OTHER-PC|elsewhere".into());
+        e.writer = Some(writer.into());
     }
     write_meta(f.drive.path(), MANIFEST, &m).unwrap();
+}
+
+fn unfinished_by_another_pc(f: &Fx) {
+    unfinished_by(f, "OTHER-PC|elsewhere");
 }
 
 fn pull_err(f: &Fx) -> String {
@@ -771,8 +775,152 @@ fn an_unfinished_copy_is_not_adopted_as_a_repository() {
 
     let s = f.state();
     assert_eq!(s.state, S::Diverged, "{s:?}");
-    assert!(pull_err(&f).contains("overwrite the drive"));
+    for msg in [s.note.unwrap(), pull_err(&f), f.push_err()] {
+        assert!(msg.contains("Finish the copy on OTHER-PC"), "{msg}");
+        assert!(msg.contains("or overwrite the drive"), "{msg}");
+    }
     assert!(!f.local.join("tool").exists());
+}
+
+/// Our own unfinished copy is no reason to refuse a repository: there is no
+/// other PC to finish it.
+#[test]
+fn own_unfinished_copy_with_a_drive_only_repository_adopts_it() {
+    let f = Fx::git();
+    f.push();
+    let there = f.replica().join("tool");
+    init(&there);
+    commit(&there, "t.txt", "tool");
+    unfinished_by(&f, &owner(&f.local));
+    let s = f.state();
+    assert_eq!(s.state, S::Diverged, "{s:?}");
+    assert!(!s.note.unwrap().contains("started on"));
+    // By host: a copy from a folder since moved on this PC is not another PC's.
+    assert_eq!(other_pc(Some("PC|d:/old"), "PC|d:/new"), None);
+
+    let r = f.pull();
+    assert!(r.conflicts.is_empty(), "{r:?}");
+    assert!(f.local.join("tool/.git").is_dir());
+    assert_eq!(read(&f.local, "tool/t.txt"), "tool");
+    assert_eq!(r.status.state, S::DriveBehind, "{r:?}");
+    assert_eq!(f.push().status.state, S::InSync);
+}
+
+/// `Tips` does not see tags, notes or remotes: another PC's unfinished copy
+/// holding ones this PC lacks must not be updated over.
+#[test]
+fn another_pcs_unfinished_copy_with_drive_only_refs_is_not_updated_over() {
+    let url = "https://example.invalid/backup.git";
+    let adds: [&[&str]; 3] = [
+        &["tag", "keep"],
+        &["notes", "add", "-m", "kept"],
+        &["remote", "add", "backup", url],
+    ];
+    // Each is enough on its own, and so are all three.
+    for set in [&adds[..1], &adds[1..2], &adds[2..], &adds[..]] {
+        let f = Fx::git();
+        f.push();
+        for args in set {
+            sh(&f.replica(), args);
+        }
+        unfinished_by_another_pc(&f);
+
+        let s = f.state();
+        assert_eq!(s.state, S::Diverged, "{set:?}: {s:?}");
+        let before = walk(&f.replica(), true).unwrap().files;
+        for msg in [s.note.unwrap(), pull_err(&f), f.push_err()] {
+            assert!(msg.contains("Finish the copy on OTHER-PC"), "{msg}");
+            assert!(msg.contains("or overwrite the drive"), "{msg}");
+        }
+        assert_eq!(walk(&f.replica(), true).unwrap().files, before);
+        if set.len() < 3 {
+            continue;
+        }
+        let rep = f.replica();
+        sh(&rep, &["rev-parse", "--verify", "refs/tags/keep"]);
+        assert_eq!(sh(&rep, &["notes", "show", "HEAD"]), "kept");
+        assert_eq!(sh(&rep, &["config", "remote.backup.url"]), url);
+
+        // A file the copy adds still comes over; the drive is still not ready.
+        write(&rep, "extra.txt", "only on the drive");
+        let r = f.pull();
+        assert_eq!(read(&f.local, "extra.txt"), "only on the drive");
+        assert_eq!(r.status.state, S::Diverged, "{r:?}");
+        assert!(!r.notes.iter().any(|n| n.contains("Update the drive")));
+        assert!(f.push_err().contains("Finish the copy on OTHER-PC"));
+    }
+}
+
+/// A real interruption: refs arrive before objects, so the drive's branch can
+/// name a commit it does not hold. The PC that started the copy has it.
+#[test]
+fn a_ref_without_its_objects_is_finished_on_the_pc_that_has_them() {
+    let f = Fx::git();
+    f.push();
+    let main = f.replica().join(".git/refs/heads/main");
+    fs::write(&main, format!("{}\n", "1".repeat(40))).unwrap();
+    unfinished_by_another_pc(&f);
+    let before = walk(&f.local, true).unwrap().files;
+
+    let s = f.state();
+    assert_eq!(s.state, S::Error, "{s:?}");
+    for msg in [s.note.unwrap(), pull_err(&f), f.push_err()] {
+        assert!(
+            msg.contains("Finish the copy on OTHER-PC first (\"Update drive\" there)"),
+            "{msg}"
+        );
+        assert!(msg.contains("only if that PC cannot"), "{msg}");
+    }
+    assert_eq!(walk(&f.local, true).unwrap().files, before);
+
+    // On the PC that started it the commit exists, and updating repairs the drive.
+    commit(&f.local, "b.txt", "two");
+    let head = sh(&f.local, &["rev-parse", "HEAD"]);
+    fs::write(&main, format!("{head}\n")).unwrap();
+    unfinished_by(&f, &owner(&f.local));
+    let s = f.state();
+    assert_eq!(s.state, S::DriveBehind, "{s:?}");
+    assert_eq!(f.push().status.state, S::InSync);
+    fsck(&f.replica(), &f.local).unwrap();
+}
+
+/// QA-350: a failed adoption must not leave a `.git` that blocks the next one
+/// and can then be mirrored over the drive's history.
+#[test]
+fn a_failed_adoption_leaves_no_repository_behind() {
+    // Breaks the first fetch, then a later one, when objects have already arrived.
+    for stashed in [false, true] {
+        let f = Fx::git();
+        f.push();
+        let there = f.replica().join("tool");
+        init(&there);
+        commit(&there, "t.txt", "tool");
+        if stashed {
+            write(&there, "t.txt", "work in progress");
+            sh(&there, &["stash", "-q"]);
+        }
+        let rev = if stashed { "stash:t.txt" } else { "HEAD:t.txt" };
+        let blob = sh(&there, &["rev-parse", rev]);
+        let object = there.join(".git/objects").join(&blob[..2]).join(&blob[2..]);
+        remove_file(&object).unwrap();
+        let before = walk(&there, true).unwrap().files;
+
+        // A folder the call made goes; one that was there only loses the `.git`.
+        let here = f.local.join("tool");
+        assert!(adopt_repo(&here, &there, "", &mut Log::default()).is_err());
+        assert!(!here.exists());
+        write(&here, "mine.txt", "mine");
+        assert!(adopt_repo(&here, &there, "", &mut Log::default()).is_err());
+        assert!(!here.join(".git").exists());
+        assert_eq!(read(&here, "mine.txt"), "mine");
+        fs::remove_dir_all(&here).unwrap();
+
+        let r = to_local(&f.local, f.drive.path()).unwrap();
+        assert!(r.failures.iter().any(|e| e.starts_with("tool: ")), "{r:?}");
+        assert!(!here.join(".git").exists());
+        assert_ne!(r.status.state, S::Error, "{r:?}");
+        assert_eq!(walk(&there, true).unwrap().files, before);
+    }
 }
 
 #[test]
