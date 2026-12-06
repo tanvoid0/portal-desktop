@@ -223,6 +223,10 @@ describe('foreach steps (QA-199)', () => {
       '{ items: [1.0, 1] }',
       '{ items_file: "" }',
       '{ items: [a], as: "" }',
+      // Text to the backend, which reports a bad name per workflow.
+      '{ items: [a], as: 4 }',
+      '{ items_file: 3 }',
+      '{ items: [a, ~] }',
       '~',
     ]) {
       expect(() => fan(foreach), foreach).not.toThrow();
@@ -253,8 +257,8 @@ describe('foreach steps (QA-199)', () => {
       ['{ items: [[a]] }', /`items` must be a list of strings/],
       ['{ items: [{ a: 1 }] }', /`items` must be a list of strings/],
       ['{ items: a }', /`items` must be a list of strings/],
-      ['{ items_file: 3 }', /`items_file` must be a path string/],
-      ['{ items: [a], as: 4 }', /`as` must be a variable name/],
+      ['{ items_file: [l.txt] }', /`items_file` must be a path string/],
+      ['{ items: [a], as: [APP] }', /`as` must be a variable name/],
       ['[a, b]', /foreach on 'qa-fan' must be an object/],
       ['just-text', /foreach on 'qa-fan' must be an object/],
     ] as const) {
@@ -276,7 +280,7 @@ workflows:
   ci:
     steps:
       - { action: qa-fan, foreach: { items: "a,b" } }
-      - { action: qa-fan, foreach: { items: [a], as: 1 } }
+      - { action: qa-fan, foreach: { items: [a], as: [x] } }
       - { action: publish, needs: [qa-fan] }
   good:
     steps:
@@ -293,6 +297,12 @@ workflows:
     expect(parsed.warnings).toHaveLength(1);
     expect(parsed.warnings?.[0]).toMatch(
       /Workflow "ci": foreach on 'qa-fan': `items` must be a list of strings/
+    );
+  });
+
+  it('says the release and the other foreach workflows are blocked too', () => {
+    expect(parsePortalPipelineFile(raw).warnings?.[0]).toMatch(
+      /The workflow is left out, and until it is fixed releases and the file's other foreach workflows cannot run either\.$/
     );
   });
 

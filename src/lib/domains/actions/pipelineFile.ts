@@ -38,11 +38,16 @@ export function parsePortalPipelineFile(raw: string, strict = false): PortalPipe
 // references a *custom* DB action is the only false-reject; mergeCatalog still warns.
 const RESERVED_ACTION_IDS = ['install', 'build', 'test', 'dev', 'lint', 'typecheck'];
 
+/** A list or map where Rust reads text; any scalar (`as: 4`) it takes as its text. */
+function isNested(value: unknown): boolean {
+  return value !== null && typeof value === 'object';
+}
+
 /**
- * Throws on a `foreach` of the wrong shape, and when `strict` also on what Rust's
- * `parse` rejects (no items at all, a repeated item); otherwise the run refuses those
- * with the backend's message. The caller decides what a throw costs: the whole file
- * when `strict`, only that workflow otherwise.
+ * Throws on a `foreach` of a shape Rust cannot read, which fails the whole file there,
+ * and when `strict` also on what else its `parse` rejects (no items at all, a repeated
+ * item). Those also block the file; unless `strict`, the run says so with the backend's
+ * message. A bad `as` name is `pipeline_check`'s to report, not a shape.
  */
 function validateForeach(
   workflow: string,
@@ -55,18 +60,14 @@ function validateForeach(
     throw new Error(`${where} must be an object with \`items\` or an \`items_file\``);
   }
   const { items, items_file: itemsFile, as: asVar } = foreach as Record<string, unknown>;
-  if (itemsFile != null && typeof itemsFile !== 'string') {
+  if (isNested(itemsFile)) {
     throw new Error(`${where}: \`items_file\` must be a path string`);
   }
-  if (asVar != null && typeof asVar !== 'string') {
+  if (isNested(asVar)) {
     throw new Error(`${where}: \`as\` must be a variable name`);
   }
   // YAML reads `[1, 2]` as numbers; the Rust parser takes them as the text "1", "2".
-  if (
-    items != null &&
-    (!Array.isArray(items) ||
-      items.some((i) => !['string', 'number', 'boolean'].includes(typeof i)))
-  ) {
+  if (items != null && (!Array.isArray(items) || items.some(isNested))) {
     throw new Error(`${where}: \`items\` must be a list of strings`);
   }
   if (!strict) return;
@@ -129,8 +130,10 @@ export function validatePortalPipelineFile(data: unknown, strict = false): Porta
           if (strict) throw e;
           // One warning per workflow: the UI keys the list by its text.
           if (!skipped.has(id)) {
-            const problem = (e as Error).message;
-            warnings.push(`${problem}. The workflow is left out until the file is fixed.`);
+            // The backend cannot read the file at all, so this is not the only loss.
+            warnings.push(
+              `${(e as Error).message}. The workflow is left out, and until it is fixed releases and the file's other foreach workflows cannot run either.`
+            );
           }
           skipped.set(id, def);
         }

@@ -577,6 +577,34 @@ workflows:
         }
     }
 
+    /// `pipelineFile.ts` warns that these block the whole file, so they must; and it
+    /// must not warn about the ones that load.
+    #[test]
+    fn only_a_foreach_rust_cannot_read_fails_the_whole_file() {
+        let with =
+            |foreach: &str| parse(&FANOUT.replace("{ items_file: apps.txt, as: APP }", foreach));
+        for foreach in [
+            "just-text",
+            "[a, b]",
+            "{ items: a }",
+            "{ items: [[a]] }",
+            "{ items: [{ a: 1 }] }",
+            "{ items: [a], as: [APP] }",
+            "{ items_file: [l.txt] }",
+        ] {
+            assert!(with(foreach).is_err(), "{foreach}");
+        }
+        // A scalar is read as its text.
+        for foreach in [
+            "{ items: [a], as: 4 }",
+            "{ items_file: 3 }",
+            "{ items: [a, ~] }",
+            "{ items: [1, true] }",
+        ] {
+            assert!(with(foreach).is_ok(), "{foreach}");
+        }
+    }
+
     const FANOUT: &str = r#"
 actions:
   plan: { run: echo plan }
