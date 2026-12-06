@@ -249,16 +249,30 @@ export class TerminalService {
   }
 
   /**
-   * The shell reported that a command ended (OSC 133), so history has it now rather than
-   * when the process exits. Learning still runs only from `completeCurrentCommand`.
+   * The shell reported that a command ended (OSC 133), so history has it, and learning
+   * sees it, now rather than when the process exits.
    */
   static recordCompletedCommand(tabId: string, result: CommandResult): void {
     // The shell may word the command differently from what was submitted, so this completes
     // the oldest submitted entry, which keeps the submitted text. That text, not the shell's,
     // is what identifies the tracked command below.
     const entry = commandHistoryStore.recordCompleted(tabId, result, { anyPending: true });
-    if (entry && this.currentCommand?.command === entry.command.trim()) {
+    if (!entry) return;
+    if (this.currentCommand?.command === entry.command.trim()) {
       this.currentCommand.recorded = true;
+    }
+    void this.learnCommand(entry.command.trim(), result.exitCode);
+  }
+
+  private static async learnCommand(command: string, exitCode?: number): Promise<void> {
+    try {
+      const success = exitCode === 0 || exitCode === undefined;
+      // Extract context from working directory if available
+      const context = undefined; // Could be extracted from working directory
+      await patternCollector.collectCommandPattern(command, success, context);
+    } catch (error) {
+      // Don't fail command completion if learning fails
+      console.warn('Failed to collect command pattern', error);
     }
   }
 
@@ -280,25 +294,18 @@ export class TerminalService {
       const detectedExitCode = exitCode;
 
       // A shell with integration already reported this command's end; recording it again
-      // would list it twice. Otherwise the process exit is the only end there is.
-      if (tabId && !current.recorded) {
-        commandHistoryStore.recordCompleted(tabId, {
-          command: current.command,
-          output: current.output,
-          exitCode: detectedExitCode,
-          duration,
-        });
-      }
-
-      // Learn from command pattern
-      try {
-        const success = detectedExitCode === 0 || detectedExitCode === undefined;
-        // Extract context from working directory if available
-        const context = undefined; // Could be extracted from working directory
-        await patternCollector.collectCommandPattern(current.command, success, context);
-      } catch (error) {
-        // Don't fail command completion if learning fails
-        console.warn('Failed to collect command pattern', error);
+      // would list it twice and learn it twice. Otherwise the process exit is the only
+      // end there is.
+      if (!current.recorded) {
+        if (tabId) {
+          commandHistoryStore.recordCompleted(tabId, {
+            command: current.command,
+            output: current.output,
+            exitCode: detectedExitCode,
+            duration,
+          });
+        }
+        await this.learnCommand(current.command, detectedExitCode);
       }
     }
   }

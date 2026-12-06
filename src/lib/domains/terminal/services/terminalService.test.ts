@@ -66,7 +66,7 @@ describe('a command the shell reported ended, then the process exits', () => {
     expect(entries[0]).toMatchObject({ command: 'echo hi', exitCode: 0, duration: 4 });
   });
 
-  it('is still learned from at exit, exactly as before', async () => {
+  it('is learned from when the shell reports it, and not again at exit', async () => {
     const env = await fresh();
     submit(env, 'echo hi');
     env.TerminalService.recordCompletedCommand('t1', {
@@ -74,11 +74,33 @@ describe('a command the shell reported ended, then the process exits', () => {
       output: '',
       exitCode: 0,
     });
+    // QA-305: while the shell is still running, nothing waits for it to exit.
+    expect(collectCommandPattern).toHaveBeenCalledWith('echo hi', true, undefined);
 
     await env.TerminalService.completeCurrentCommand(0, 't1');
 
     expect(collectCommandPattern).toHaveBeenCalledTimes(1);
-    expect(collectCommandPattern).toHaveBeenCalledWith('echo hi', true, undefined);
+  });
+
+  it('learns every command the shell reports, with its own outcome', async () => {
+    const env = await fresh();
+    submit(env, 'echo one');
+    env.TerminalService.recordCompletedCommand('t1', {
+      command: 'echo one',
+      output: '',
+      exitCode: 0,
+    });
+    submit(env, 'false');
+    env.TerminalService.recordCompletedCommand('t1', {
+      command: 'false',
+      output: '',
+      exitCode: 1,
+    });
+
+    expect(collectCommandPattern.mock.calls).toEqual([
+      ['echo one', true, undefined],
+      ['false', false, undefined],
+    ]);
   });
 
   it('is not listed twice when the shell worded the command differently', async () => {
@@ -168,6 +190,7 @@ describe('the next command after a reported one', () => {
       ['exit', false],
       ['sleep 5', false],
     ]);
+    expect(collectCommandPattern.mock.calls.map((c) => c[0])).toEqual(['sleep 5', 'exit']);
   });
 });
 

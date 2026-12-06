@@ -1,7 +1,7 @@
 ---
 id: QA-305
 title: "Learning records Terminal commands only when the shell exits, and only the last one typed (usually \"exit\"), not the commands you run"
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: learning / terminal
@@ -38,7 +38,15 @@ Each command you run is learned when it finishes (or at least a commands history
 
 ## Fix
 
-<!-- coder -->
+Root cause: learning ran only in `completeCurrentCommand` (shell process exit); the per-command end report added for history (`recordCompletedCommand`, QA-304) never learned.
+
+- `terminalService.ts`: `recordCompletedCommand` now learns each command the shell reports as ended, with its own exit code. The exit path learns only a command that was never reported, so nothing is learned twice.
+- Shells with integration (PowerShell, bash, zsh) are covered. Shells without it (cmd.exe) have no end-of-command signal and still learn only at process exit: filed as QA-360.
+- A typed `exit` is still learned once when the shell ends (it is never reported as finished).
+
+Files: `src/lib/domains/terminal/services/{terminalService.ts,terminalService.test.ts}`.
+
+Checks: vitest `terminalService.test.ts` (learned on report, each command with its outcome, not again at exit), `pnpm check`, eslint and prettier on the touched files. Not run live.
 
 ## Verification
 
