@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultTerminalConfig } from '../config/defaultTerminalConfig';
 import type { TerminalTab } from '../stores/terminalStore';
 import {
+  inputBarAddsBlock,
   migratedProjectTabFields,
   projectTabNeedsMigration,
   resolveSessionSettings,
@@ -102,5 +103,23 @@ describe('project tab migration', () => {
     expect(
       migratedProjectTabFields(project({ shell: undefined }), 'C:\\p', 'powershell.exe')
     ).toEqual({ shell: 'powershell.exe', workingDirectory: 'C:\\p' });
+  });
+});
+
+describe('inputBarAddsBlock (QA-326)', () => {
+  const shellOf = (shell: string) => resolveSessionSettings(tab({ shell }), workspace).defaultShell;
+
+  it('adds no block for a shell without hooks, since it never reports the end', () => {
+    for (const shell of ['cmd.exe', 'wsl.exe -d Ubuntu', 'wsl.exe -d Debian', 'fish']) {
+      expect(inputBarAddsBlock(shellOf(shell), false), shell).toBe(false);
+    }
+  });
+
+  it('keeps the hooked shells as they were: a block until their hooks have reported', () => {
+    const hooked = ['powershell.exe', 'pwsh.exe', 'C:\\Program Files\\Git\\bin\\bash.exe', 'zsh'];
+    for (const shell of hooked) {
+      expect(inputBarAddsBlock(shellOf(shell), false), shell).toBe(true);
+      expect(inputBarAddsBlock(shellOf(shell), true), shell).toBe(false);
+    }
   });
 });
