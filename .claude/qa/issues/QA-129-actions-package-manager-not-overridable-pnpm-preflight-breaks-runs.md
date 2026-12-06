@@ -105,8 +105,24 @@ Checks: `pnpm check` 0 errors; `pnpm lint` exit 0 (0 errors); vitest
 `packageManager.test.ts`, `normalizeProject.test.ts`, `profile.test.ts`, extended
 `failure.test.ts`); `cargo check --manifest-path src-tauri/Cargo.toml` clean; portal-core
 `cargo test --lib -- override pinned_package_manager` pass (validation, clear, rejection,
-survives re-detect and update, pin beats lockfile in the runner). `ProjectResponse.ts` was
-hand-edited to what ts-rs emits; `pnpm gen:types` should be a no-op.
+survives re-detect and update, pin beats lockfile in the runner).
+
+Review follow-up (independent review of c63046c8):
+
+- **Switch to npm only when it can help:** offered for commands the profile defaults build (and
+  commands that read `${PACKAGE_MANAGER}`). For a hard-coded command (`.portal/pipeline.yml`, a
+  custom action, or a literal project command like `pnpm --filter web build`) the card says to edit
+  it there.
+- **Pin applies to JS projects only:** the "Runs with" select shows only when the detected manager is
+  npm, pnpm, yarn or bun (or a pin exists, so it can be cleared), and a pin no longer replaces a
+  cargo project's default actions. An undetected manager still takes the pin. Known limits: a
+  project whose first detected manager is cargo (possible for Tauri) cannot be pinned, and the Rust
+  pipeline runner still applies a stored pin whatever the ecosystem.
+- `pnpm gen:types` run once: no-op, the hand-edited `ProjectResponse.ts` matches the generator.
+
+Follow-up gates: `pnpm check` 0 errors; vitest `src/lib/domains/{actions,projects}` 24 files / 206
+tests pass; portal-core `cargo test` (31 tests) and `cargo check` clean; prettier and eslint on the
+touched files with 0 errors (full `pnpm lint` not rerun).
 
 Needs a live run (tester): on a pnpm project that hits the lockfile policy (Expo Todo), run Test:
 expect a fast failure card with the hint, "Show output" with the ERR_PNPM lines and a "Switch to

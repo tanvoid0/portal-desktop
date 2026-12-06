@@ -87,6 +87,25 @@ pass (new: `actionsService.foreach.test.ts`, `workflowPlan.test.ts`, foreach blo
 passthrough, foreach on undefined action, release env gating, strict `items_file` errors,
 no DB rows written by the plan).
 
+Review follow-up (independent review of c63046c8):
+
+- Fan-out runs with a `cwd` now show in the project's Actions > History: a run is listed when its
+  working directory is the project folder or inside it (`projectScope.ts`; a sibling like
+  `D:/project2` does not match `D:/proj`). Side effect: runs of a separately registered
+  sub-project nested inside the folder show too.
+- `foreach.as` is validated once, in Rust `pipeline_file::parse` (a valid env var name, not a
+  reserved one such as `PATH`, `PROJECT_PATH`, `TEST_COMMAND`, `CI`, `BUMP`); the TS copy is gone.
+- A fan-out step is capped at 100 items (`MAX_FANOUT_ITEMS`, documented in `ACTIONS.md`), for
+  catalog runs, release preview and release runs, with an error naming the step and the limit.
+- A malformed `foreach` (for example `items: "a,b"`) drops only that workflow and adds a visible
+  catalog warning instead of hiding the whole `pipeline.yml` (strict doctor verify still throws).
+  Rust `parse` still rejects the whole file for such a shape, a duplicate item or a bad `as`, so
+  the other `foreach` workflows and Release in that file refuse with its message until fixed.
+
+Follow-up gates: `pnpm check` 0 errors; vitest `src/lib/domains/{actions,projects}` 24 files / 206
+tests pass; portal-core `cargo test` (31 tests) and `cargo check` clean; prettier and eslint on the
+touched files with 0 errors (full `pnpm lint` not rerun).
+
 Not covered here (needs the live app): run `node .claude/qa/scripts/QA-199.mjs` against a dev
 build; expect `item.js runs (expected 3): 3`, each with `ITEM` set, and the preview listing 3
 steps. Also try an `items_file` that is missing/empty (expect a refusal toast, nothing started)
