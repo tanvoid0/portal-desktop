@@ -1,7 +1,7 @@
 ---
 id: QA-205
 title: On the External drive tab the main button is still "Sync all", which syncs git repos, not the drive
-status: needs-decision
+status: fixed
 severity: minor
 kind: ux
 area: projects/sync
@@ -41,8 +41,22 @@ Manual, view only.
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: the page header on `/projects/sync` was one fixed set of actions for all three tabs, so the git "Sync all" (env backup, then pull and push every repo), its follow-ups and the git subtitle stayed on the External drive tab, above the drive's own "Copy / update selected". Fix per the owner decision (per-tab header action):
+
+- New `syncHeader(tab)` (`projects/utils/syncTabs.ts`) decides per tab: the header description, and whether the git actions (Sync all, Apply all ready, Open all in Coder) show. Only the Projects (git) tab has them; the drive and Environments tabs get their own one-line description ("Mirror your projects to an external drive").
+- The drive tab's primary header button is now "Copy / update selected (N)" (Stop while a bulk copy runs). The selection and the copy job live in `DriveSync`, so it hands its header snippet up through a new `onActions` callback prop (set on mount, cleared on unmount) and the page renders it in `PageHeader`. The toolbar keeps the "Copying n of N", "N need attention" and "Checking" text.
+- Cancel for a running Sync all still shows on every tab (the progress bar above the tabs does too), so a run started on the Projects tab can be stopped from the drive tab.
+- `start()` needed no change: it is now only reachable from the Projects tab button.
+
+Files: `src/routes/projects/sync/+page.svelte`, `src/lib/domains/projects/components/DriveSync.svelte`, `src/lib/domains/projects/utils/syncTabs.ts` (+ `syncTabs.test.ts`).
+Checks: `vitest --project server` on the new test (3 pass); `pnpm check` 0 errors (123 existing warnings, none new); `pnpm lint` exit 0 (prettier clean, eslint 0 errors, only the repo's existing prefer-const warnings on $props(), shadcn check passed).
+Not run live (no app started): on `/projects/sync`, drive tab shows no "Sync all" and a primary "Copy / update selected (0)" (disabled until a project that needs copying is ticked); Projects tab still shows "Sync all"; Environments tab shows no header button; start a Sync all, switch to the drive tab, Cancel is still there.
+Other ids: none.
 
 ## Verification
 
 <!-- qa-tester: date, mode, what was rerun, result -->
+
+## Owner decision (2026-12-06)
+
+Per-tab header action: on the External drive tab the primary action is the drive action ('Copy / update selected'); 'Sync all' (git repos + env backup) appears only on the Git tab.
