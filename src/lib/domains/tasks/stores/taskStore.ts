@@ -182,7 +182,7 @@ export const taskActions = {
     }
   },
 
-  async toggleTaskStatus(taskId: string): Promise<void> {
+  async toggleTaskStatus(taskId: string): Promise<Task> {
     if (!taskId?.trim()) {
       const errorMsg = 'Task ID is required';
       error.set(errorMsg);
@@ -202,7 +202,7 @@ export const taskActions = {
       const currentIndex = statusOrder.indexOf(task.status);
       const nextStatus = statusOrder[(currentIndex + 1) % statusOrder.length] as Task['status'];
 
-      await this.updateTask(taskId, { status: nextStatus });
+      return await this.updateTask(taskId, { status: nextStatus });
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to toggle task status';
       error.set(errorMessage);

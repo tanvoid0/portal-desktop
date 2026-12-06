@@ -1,6 +1,6 @@
 # Handoff: QA board pass merged into main, not pushed
 
-_Written 2026-12-06 by the manager session, updated the same day after QA-317 (terminal profiles) was fixed and merged. Replaces the 2026-12-05 handoff; the 2026-12-04 one (integration branch ready for live QA) is in git: `git show d5b9f70:.claude/handoff.md`._
+_Written 2026-12-06 by the manager session, updated the same day after QA-317 (terminal profiles) was fixed and merged, and again after QA-289 (cancelled tasks) was fixed in the working tree. Replaces the 2026-12-05 handoff; the 2026-12-04 one (integration branch ready for live QA) is in git: `git show d5b9f70:.claude/handoff.md`._
 
 Fresh session: start with "read .claude/handoff.md".
 
@@ -9,7 +9,7 @@ Fresh session: start with "read .claude/handoff.md".
 - Repo `D:\projects\portal-desktop`, branch `main`, code tip is the merge of `fix/qa-317-terminal-profiles` (QA-317; the one before it was `eae29ec1`, the QA-320 Ctrl+C fix). **Ahead of `origin/main` by about 57 commits (`git log --oneline origin/main..main`), nothing pushed.** Pushing needs the owner.
 - The installed release is behind HEAD (`pnpm release:status`). Not installed on purpose: installing restarts the shared daemon on 18420. The owner decides when.
 - Every QA branch was merged into `main` and the worktrees (`../portal-desktop-qa-*`) were removed. If a leftover empty directory remains, delete it by hand.
-- Uncommitted in the main checkout: `docs/development/INSTINCT_LIFECYCLE_PLAN.md` (the ECC session's file) and, found at the end of the QA-317 pass, edits to `src-tauri/portal-core/src/domains/agents/transcripts.rs` and `src-tauri/src/lib.rs` that are not from this pass (probably the "Claude session import log duplicates" session). Leave all three; they do not overlap the QA-317 files. Everything else was committed with this handoff.
+- Uncommitted in the main checkout: `docs/development/INSTINCT_LIFECYCLE_PLAN.md` (the ECC session's file) and, found at the end of the QA-317 pass, edits to `src-tauri/portal-core/src/domains/agents/transcripts.rs` and `src-tauri/src/lib.rs` that are not from this pass (probably the "Claude session import log duplicates" session). Leave all three; they do not overlap the QA-317 files. Also uncommitted, ours: the QA-289 fix (`TaskManager.svelte`, `taskManager.svelte.ts`, `taskStore.ts`, the QA-289 issue file, `scripts/QA-289.mjs`, three shots). Everything else was committed with this handoff.
 - The merged `fix/qa-*` and `qa/integration-wip` branches and the safety stash were deleted after `merge-base --is-ancestor` proved them merged.
 - Throwaway instance 2 is torn down: exe, vite, webview, data dir `...dev.instance-2`, its keychain entry. Ports 1420, 9223 and 18422 are free. **No Portal is running now:** the release (pid 12572 in the earlier version of this file, port 18420) was already gone when the QA-317 pass ended; that pass stopped only its own three processes, by exact PID. Start the shared daemon with `pnpm portal:ensure` if you need it.
 
@@ -54,7 +54,7 @@ Behaviour changes to confirm with the owner: the board's "Done" column now reads
 
 ## Board
 
-233 verified, 80 open, 4 fixed (QA-089, 156, 239, 317; QA-317 waits for a qa-tester re-run), 4 needs-decision, 4 wontfix, 1 not-reproduced (counted with `grep -l "^status: <s>" .claude/qa/issues/*.md`; the earlier 208/78 in this file was stale).
+233 verified, 79 open, 5 fixed (QA-089, 156, 239, 289, 317; QA-289 and QA-317 wait for a qa-tester re-run), 4 needs-decision, 4 wontfix, 1 not-reproduced (counted with `grep -l "^status: <s>" .claude/qa/issues/*.md`; the earlier 208/78 in this file was stale).
 
 **Owner decisions waiting:**
 
@@ -63,10 +63,11 @@ Behaviour changes to confirm with the owner: the board's "Done" column now reads
 - QA-191 (vault dialog position), QA-205 ("Sync all" label on the drive tab), QA-300 (dev server URL not clickable in Run details).
 - QA-089 and QA-156: need a cluster / a live Diagnose to close.
 
-**Open majors, in suggested order** (QA-317 is done, see above):
+**QA-289 (cancelled task vanishes into Archive) is fixed, uncommitted in the main checkout** (not yet merged; commit from a worktree, see the shared-checkout note). Cancelling from the context menu or the card checkbox now toasts "Moved to Archive" with Undo; a Cancelled filter, a search that only hits archived tasks, or a project with only archived tasks shows "These tasks are in Archive" with a Show in Archive button instead of empty columns. Frontend only (`taskManager.svelte.ts`, `taskStore.ts` `toggleTaskStatus` now returns the task, `TaskManager.svelte`), no MCP impact. Live on a throwaway instance (vite from the tree, the QA-320 debug exe): `.claude/qa/scripts/QA-289.mjs`, 11 of 11; shots `QA-289-after-*.png` (gitignored folder: `git add --sparse -f`). Torn down by exact PID, ports 1420/9223/18422 free, `.instance-2` credential removed. Not changed: Restore in Archive still returns a task to To Do; status changes in the detail editor and the edit form do not toast. `pnpm check` 0 errors and full `pnpm lint` exit 0 (0 errors; the 3217 warnings are older code).
 
-1. QA-289: setting a task to Cancelled makes it vanish into Archive with no toast and no undo; the Cancelled filter shows nothing.
-2. QA-312 (bash subshell `( ... )` and function definitions get no start marker, so the next rows shift; fix direction: start the marker from `PS0`, which would also fix QA-315 pipeline labels), QA-314 (the PowerShell Core tab is dead in every tab; suspected `PSConsoleHostReadLine` override), QA-290 (see above), QA-199 (workflow `foreach` ignored), QA-200 (dark-theme error text 1.87:1), QA-129 (pnpm preflight breaks runs), QA-198, QA-240.
+**Open majors, in suggested order** (QA-289 and QA-317 are done, see above):
+
+1. QA-312 (bash subshell `( ... )` and function definitions get no start marker, so the next rows shift; fix direction: start the marker from `PS0`, which would also fix QA-315 pipeline labels), QA-314 (the PowerShell Core tab is dead in every tab; suspected `PSConsoleHostReadLine` override), QA-290 (see above), QA-199 (workflow `foreach` ignored), QA-200 (dark-theme error text 1.87:1), QA-129 (pnpm preflight breaks runs), QA-198, QA-240.
 
 Terminal follow-ups from the QA-304/306/307/308 live runs: QA-313 (typing `exit` leaves a messy row and a spinning block), QA-315 (Git Bash block titled by its first command for `a | b`), QA-316 (with `shopt -s extdebug` a phantom `__git_ps1` block follows every command), QA-318 (typing into a dead tab is accepted; history row stays pending, console-only error), QA-319 (the input bar sends CRLF on Windows; bash shows an empty prompt after each command), QA-310 (History panel average prints an unrounded float and pushes Clear off the edge), QA-311 (every page reload leaves the old PowerShell and conhost running), QA-305. Rows of tabs removed through `cleanupStaleData`, `closeTabsForResource`, `clearAll` or `clearStorage` stay in the DB (only the close button and Ctrl+W delete them).
 

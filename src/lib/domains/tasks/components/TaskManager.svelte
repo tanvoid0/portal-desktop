@@ -7,6 +7,7 @@
   import FaPlus from '~icons/fa6-solid/plus';
   import FaMagnifyingGlass from '~icons/fa6-solid/magnifying-glass';
   import FaFilter from '~icons/fa6-solid/filter';
+  import FaBoxArchive from '~icons/fa6-solid/box-archive';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
   import { Input } from '$lib/components/ui/input';
@@ -34,6 +35,10 @@
 
   const m = new TaskManagerState();
   const { navigate, closeTask, openTask } = m;
+
+  const archivedCountLabel = $derived(
+    `${taskUi.archivedTasks.length} ${taskUi.archivedTasks.length === 1 ? 'task' : 'tasks'}`
+  );
 </script>
 
 <svelte:window onkeydowncapture={m.noteDialogState} onkeydown={m.handleKeydown} />
@@ -228,6 +233,17 @@
               description="No tasks match the current project, search or filters."
               actionLabel="Clear filters"
               onAction={m.clearAllFilters}
+            />
+          {:else if taskUi.boardTasks.length === 0}
+            <!-- Cancelled tasks live in Archive, so a Cancelled filter, a search that only
+               hits archived tasks, or a project with nothing but archived tasks leaves the
+               board empty; point at where they are (QA-289). -->
+            <PageEmpty
+              icon={FaBoxArchive}
+              title="These tasks are in Archive"
+              description={`${archivedCountLabel} here ${taskUi.archivedTasks.length === 1 ? 'is' : 'are'} archived: cancelled, or completed more than 7 days ago.`}
+              actionLabel="Show in Archive"
+              onAction={() => navigate(m.selectedProject, 'archive')}
             />
           {:else if m.currentView === 'board'}
             <KanbanBoard
