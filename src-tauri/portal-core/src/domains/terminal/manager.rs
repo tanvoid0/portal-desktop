@@ -1,14 +1,15 @@
 use crate::domains::projects::move_lock;
 use crate::domains::terminal::shell_integration::{
-    ShellIntegrationEventV2, ShellIntegrationParser,
+    ShellIntegrationEvent, ShellIntegrationEventV2, ShellIntegrationParser,
 };
+use crate::domains::terminal::startup_cursor_query::{self, StartupCursorQuery};
 use crate::domains::terminal::types::*;
 use crate::events::{EventSink, EventSinkExt};
 use portable_pty::{CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -24,10 +25,15 @@ use uuid::Uuid;
 struct PtySessionResources {
     child: Box<dyn portable_pty::Child + Send>,
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    writer: PtyWriter,
     /// zsh: temp ZDOTDIR directory; bash: temp rcfile. Deleted on teardown.
     temp_rc_path: Option<PathBuf>,
 }
+
+/// The PTY's stdin. `send_input` and the reader thread (which answers ConPTY's
+/// startup cursor query) both write to it, so it is shared; the reader holds a
+/// `Weak`, so removing the session still drops the writer.
+type PtyWriter = Arc<std::sync::Mutex<Box<dyn Write + Send>>>;
 
 pub type ProcessMap = Arc<Mutex<HashMap<String, TerminalProcess>>>;
 type SessionMap = Arc<Mutex<HashMap<String, PtySessionResources>>>;
@@ -37,6 +43,10 @@ pub struct TerminalManager {
     sessions: SessionMap,
     command_interceptors: Arc<Mutex<Vec<CommandInterceptor>>>,
     output_parsers: Arc<Mutex<Vec<OutputParser>>>,
+    /// Whether the reader thread answers ConPTY's startup cursor query itself
+    /// (Windows only). Always true; only tests build a manager without it, to
+    /// watch a shell that nobody answers.
+    answer_startup_cursor_query: bool,
 }
 
 impl TerminalManager {
@@ -45,11 +55,18 @@ impl TerminalManager {
         // in a previous run (normal teardown deletes them per-session).
         sweep_stale_temp_rc();
 
+        Self::without_sweep(true)
+    }
+
+    /// A manager with no temp-rc sweep (the sweep would delete every Portal
+    /// session's rc files); tests pass false to watch a shell that nobody answers.
+    fn without_sweep(answer_startup_cursor_query: bool) -> Self {
         Self {
             processes: Arc::new(Mutex::new(HashMap::new())),
             sessions: Arc::new(Mutex::new(HashMap::new())),
             command_interceptors: Arc::new(Mutex::new(Vec::new())),
             output_parsers: Arc::new(Mutex::new(Vec::new())),
+            answer_startup_cursor_query,
         }
     }
 
@@ -372,9 +389,11 @@ add-zsh-hook precmd __portal_precmd
         let reader = master
             .try_clone_reader()
             .map_err(|e| format!("Failed to clone PTY reader: {}", e))?;
-        let writer = master
-            .take_writer()
-            .map_err(|e| format!("Failed to take PTY writer: {}", e))?;
+        let writer: PtyWriter = Arc::new(std::sync::Mutex::new(
+            master
+                .take_writer()
+                .map_err(|e| format!("Failed to take PTY writer: {}", e))?,
+        ));
 
         // Update metadata with the real PID / running status.
         let pid = child.process_id();
@@ -385,6 +404,10 @@ add-zsh-hook precmd __portal_precmd
                 proc.status = "running".to_string();
             }
         }
+
+        // The reader thread only borrows the writer, so closing the session still
+        // drops it.
+        let writer_for_reader = Arc::downgrade(&writer);
 
         // Store the whole session under one key.
         {
@@ -405,54 +428,19 @@ add-zsh-hook precmd __portal_precmd
 
         // Start PTY output streaming. The shell-integration parser is owned by
         // this thread (no shared map / lock needed) since it is only touched here.
+        // ConPTY only exists on Windows, and so does its startup cursor query.
+        let startup_query = (cfg!(target_os = "windows") && self.answer_startup_cursor_query)
+            .then(StartupCursorQuery::new);
         let pid_for_thread = process_id.clone();
         let events_for_reader = Arc::clone(&events);
         std::thread::spawn(move || {
-            let mut reader = reader;
-            let mut parser = ShellIntegrationParser::new();
-            let mut buf = [0u8; 8192];
-            loop {
-                match reader.read(&mut buf) {
-                    Ok(0) => {
-                        // EOF: flush any buffered shell-integration events.
-                        for event in parser.flush() {
-                            events_for_reader.emit("shell-integration-event", &event);
-                            let v2 = ShellIntegrationEventV2 {
-                                process_id: pid_for_thread.clone(),
-                                event,
-                            };
-                            events_for_reader.emit("shell-integration-event-v2", &v2);
-                        }
-                        break;
-                    }
-                    Ok(n) => {
-                        let chunk = String::from_utf8_lossy(&buf[..n]).to_string();
-
-                        for event in parser.process_output(&chunk) {
-                            events_for_reader.emit("shell-integration-event", &event);
-                            let v2 = ShellIntegrationEventV2 {
-                                process_id: pid_for_thread.clone(),
-                                event,
-                            };
-                            events_for_reader.emit("shell-integration-event-v2", &v2);
-                        }
-
-                        let output = TerminalOutput {
-                            process_id: pid_for_thread.clone(),
-                            content: chunk,
-                            output_type: "stdout".to_string(),
-                            timestamp: chrono::Utc::now().to_rfc3339(),
-                        };
-                        if !events_for_reader.emit("terminal-output", &output) {
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!("PTY read error for process {}: {}", pid_for_thread, e);
-                        break;
-                    }
-                }
-            }
+            pump_pty_output(
+                reader,
+                &pid_for_thread,
+                &*events_for_reader,
+                writer_for_reader,
+                startup_query,
+            );
         });
 
         // Start process monitoring (detects exit, reports real code, tears down).
@@ -463,18 +451,20 @@ add-zsh-hook precmd __portal_precmd
 
     pub async fn send_input(&self, process_id: String, input: String) -> Result<(), String> {
         // NOTE: intentionally does NOT log `input` — it can contain secrets.
-        let mut sessions = self.sessions.lock().await;
+        let sessions = self.sessions.lock().await;
 
-        let Some(session) = sessions.get_mut(&process_id) else {
+        let Some(session) = sessions.get(&process_id) else {
             return Err("No stdin handle found for process".to_string());
         };
 
-        session
+        let mut writer = session
             .writer
+            .lock()
+            .map_err(|_| "Failed to send input: the stdin handle is poisoned".to_string())?;
+        writer
             .write_all(input.as_bytes())
             .map_err(|e| format!("Failed to send input: {}", e))?;
-        session
-            .writer
+        writer
             .flush()
             .map_err(|e| format!("Failed to flush stdin: {}", e))?;
 
@@ -635,6 +625,116 @@ add-zsh-hook precmd __portal_precmd
                 break;
             }
         });
+    }
+}
+
+/// The PTY reader thread: forwards a process's output until it ends or nobody is
+/// listening, as shell-integration events and `terminal-output`.
+///
+/// With `startup_query` set it first takes conhost's startup cursor query out of
+/// the stream and answers it on `writer` (see `startup_cursor_query`), so a shell
+/// starts whether or not a terminal is attached to it.
+fn pump_pty_output(
+    mut reader: impl Read,
+    process_id: &str,
+    events: &dyn EventSink,
+    writer: Weak<std::sync::Mutex<Box<dyn Write + Send>>>,
+    mut startup_query: Option<StartupCursorQuery>,
+) {
+    let mut parser = ShellIntegrationParser::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => {
+                // EOF: what was held back while looking for the query is output too.
+                if let Some(held) = startup_query.as_mut().map(StartupCursorQuery::finish) {
+                    if !held.is_empty() {
+                        forward_output(&mut parser, events, process_id, &held);
+                    }
+                }
+                // Flush any buffered shell-integration events.
+                emit_shell_events(events, process_id, parser.flush());
+                break;
+            }
+            Ok(n) => {
+                let fed;
+                let bytes: &[u8] = match startup_query.as_mut() {
+                    Some(query) => {
+                        fed = query.feed(&buf[..n]);
+                        if fed.answer {
+                            answer_startup_cursor_query(&writer, process_id);
+                        }
+                        if query.is_done() {
+                            startup_query = None;
+                        }
+                        &fed.pass
+                    }
+                    None => &buf[..n],
+                };
+                if !bytes.is_empty() && !forward_output(&mut parser, events, process_id, bytes) {
+                    break;
+                }
+            }
+            Err(e) => {
+                eprintln!("PTY read error for process {}: {}", process_id, e);
+                break;
+            }
+        }
+    }
+}
+
+/// Emits one piece of output; false once nobody is listening.
+fn forward_output(
+    parser: &mut ShellIntegrationParser,
+    events: &dyn EventSink,
+    process_id: &str,
+    bytes: &[u8],
+) -> bool {
+    let chunk = String::from_utf8_lossy(bytes).to_string();
+    emit_shell_events(events, process_id, parser.process_output(&chunk));
+    let output = TerminalOutput {
+        process_id: process_id.to_string(),
+        content: chunk,
+        output_type: "stdout".to_string(),
+        timestamp: chrono::Utc::now().to_rfc3339(),
+    };
+    events.emit("terminal-output", &output)
+}
+
+fn emit_shell_events(events: &dyn EventSink, process_id: &str, parsed: Vec<ShellIntegrationEvent>) {
+    for event in parsed {
+        events.emit("shell-integration-event", &event);
+        let v2 = ShellIntegrationEventV2 {
+            process_id: process_id.to_string(),
+            event,
+        };
+        events.emit("shell-integration-event-v2", &v2);
+    }
+}
+
+/// Writes the reply to conhost's startup cursor query. A failure is logged and
+/// left at that: the reader goes on, and the shell that was not told stays
+/// blocked, which the log line says.
+fn answer_startup_cursor_query(
+    writer: &Weak<std::sync::Mutex<Box<dyn Write + Send>>>,
+    process_id: &str,
+) {
+    let Some(writer) = writer.upgrade() else {
+        eprintln!(
+            "PTY {process_id}: the startup cursor query was not answered, the session is already closed"
+        );
+        return;
+    };
+    let written = match writer.lock() {
+        Ok(mut writer) => writer
+            .write_all(startup_cursor_query::REPLY)
+            .and_then(|()| writer.flush()),
+        Err(_) => Err(std::io::Error::other("the stdin handle is poisoned")),
+    };
+    if let Err(e) = written {
+        eprintln!(
+            "PTY {process_id}: could not answer the startup cursor query, the shell will not start: {e}"
+        );
     }
 }
 
@@ -1712,16 +1812,14 @@ mod shell_kind_tests {
     }
 }
 
-/// QA-308 end to end: a Git Bash tab, started through `create_process` in a
-/// real ConPTY, must report each command's end. Spawns Git Bash, so it only
-/// runs on request: `cargo test --lib terminal::manager -- --ignored`.
-#[cfg(all(test, windows))]
-mod git_bash_tab_tests {
-    use super::*;
+/// An event sink that records what was emitted, for the terminal tests.
+#[cfg(test)]
+mod test_events {
+    use crate::events::EventSink;
     use serde_json::Value;
 
     #[derive(Debug, Default)]
-    struct Recorded(std::sync::Mutex<Vec<(String, Value)>>);
+    pub struct Recorded(std::sync::Mutex<Vec<(String, Value)>>);
 
     impl EventSink for Recorded {
         fn emit_json(&self, event: &str, payload: Value) -> bool {
@@ -1732,7 +1830,7 @@ mod git_bash_tab_tests {
 
     impl Recorded {
         /// (command, exit code) of every block the shell reported complete.
-        fn completed(&self) -> Vec<(String, Option<i64>)> {
+        pub fn completed(&self) -> Vec<(String, Option<i64>)> {
             self.0
                 .lock()
                 .unwrap()
@@ -1748,7 +1846,7 @@ mod git_bash_tab_tests {
                 .collect()
         }
 
-        fn started(&self) -> usize {
+        pub fn started(&self) -> usize {
             self.0
                 .lock()
                 .unwrap()
@@ -1760,7 +1858,7 @@ mod git_bash_tab_tests {
                 .count()
         }
 
-        fn output(&self) -> String {
+        pub fn output(&self) -> String {
             self.0
                 .lock()
                 .unwrap()
@@ -1770,6 +1868,17 @@ mod git_bash_tab_tests {
                 .collect()
         }
     }
+}
+
+/// Real-ConPTY tests: QA-308 (a Git Bash tab, started through `create_process`,
+/// must report each command's end), QA-309 (a shell waits for the cursor query's
+/// answer) and QA-321 (the reader answers it, no terminal needed). They spawn
+/// shells, so they only run on request:
+/// `cargo test --lib terminal::manager -- --ignored --test-threads=1`.
+#[cfg(all(test, windows))]
+mod git_bash_tab_tests {
+    use super::test_events::Recorded;
+    use super::*;
 
     async fn wait_until(
         what: &str,
@@ -1795,17 +1904,9 @@ mod git_bash_tab_tests {
         process_id: &str,
         events: &Recorded,
     ) -> Result<(), String> {
-        // ConPTY asks where the cursor is and holds all output until answered;
-        // in the app xterm replies, here the test does.
-        wait_until("the cursor query", events, |e| {
-            e.output().contains("\x1b[6n")
-        })
-        .await?;
-        manager
-            .send_input(process_id.to_string(), "\x1b[1;1R".to_string())
-            .await?;
-
-        // The first prompt: hooks loaded, nothing run yet.
+        // ConPTY holds all output until its cursor query is answered. Nobody
+        // here answers it: the reader thread does, so the shell starts anyway.
+        // First prompt: hooks loaded, nothing run yet.
         wait_until("the first prompt", events, |e| {
             e.output().contains("133;B;0")
         })
@@ -1829,6 +1930,13 @@ mod git_bash_tab_tests {
                 events.started()
             ));
         }
+        // The startup query was answered in Rust and kept out of the terminal's stream.
+        if events.output().contains("[6n") {
+            return Err(format!(
+                "the startup cursor query reached the terminal: {:?}",
+                events.output()
+            ));
+        }
         Ok(())
     }
 
@@ -1841,13 +1949,8 @@ mod git_bash_tab_tests {
             eprintln!("skipped: Git Bash is not installed");
             return;
         };
-        // Built field by field: `new()` would sweep every Portal session's temp rc.
-        let manager = TerminalManager {
-            processes: Arc::new(Mutex::new(HashMap::new())),
-            sessions: Arc::new(Mutex::new(HashMap::new())),
-            command_interceptors: Arc::new(Mutex::new(Vec::new())),
-            output_parsers: Arc::new(Mutex::new(Vec::new())),
-        };
+        // Not `new()`: it would sweep every Portal session's temp rc.
+        let manager = TerminalManager::without_sweep(true);
         let events = Arc::new(Recorded::default());
         let process = manager
             .create_process(
@@ -1912,8 +2015,9 @@ mod git_bash_tab_tests {
         ))
     }
 
-    /// Starts `shell` in a ConPTY the way a tab does, then plays a terminal that
-    /// answers the cursor query only after `hold`. Shows that (1) ConPTY keeps the
+    /// Starts `shell` in a ConPTY the way a tab does, with the reader's own answer
+    /// to the cursor query switched off, then plays a terminal that answers it only
+    /// after `hold`. Shows that (1) ConPTY keeps the
     /// shell from running anything until the answer arrives, with the process
     /// signature QA-309 saw on dead tabs (1 thread, few handles, no child), and
     /// (2) a late answer still starts the shell, so what kills a tab is an answer
@@ -1922,12 +2026,8 @@ mod git_bash_tab_tests {
         shell: &str,
         hold: std::time::Duration,
     ) -> Result<(), String> {
-        let manager = TerminalManager {
-            processes: Arc::new(Mutex::new(HashMap::new())),
-            sessions: Arc::new(Mutex::new(HashMap::new())),
-            command_interceptors: Arc::new(Mutex::new(Vec::new())),
-            output_parsers: Arc::new(Mutex::new(Vec::new())),
-        };
+        // The reader's own answer is off: this test is the terminal, and answers late.
+        let manager = TerminalManager::without_sweep(false);
         let events = Arc::new(Recorded::default());
         let process = manager
             .create_process(
@@ -2034,5 +2134,333 @@ mod git_bash_tab_tests {
         shell_waits_for_the_cursor_reply("powershell.exe", std::time::Duration::from_secs(3))
             .await
             .expect("a late cursor reply starts PowerShell");
+    }
+
+    // ---- QA-321: the reader thread answers the cursor query, no terminal needed ----
+
+    fn request(shell: &str, command: Option<&str>) -> CreateProcessRequest {
+        CreateProcessRequest {
+            tab_id: "qa-321".to_string(),
+            shell: shell.to_string(),
+            working_directory: std::env::temp_dir().to_string_lossy().to_string(),
+            environment: HashMap::new(),
+            cols: 120,
+            rows: 30,
+            command: command.map(str::to_string),
+        }
+    }
+
+    /// An interactive shell in a ConPTY with nobody attached: the events are only
+    /// recorded, nothing sends input. The shell has to reach its first prompt on
+    /// the reader thread's answer alone, and the query must stay out of the stream.
+    async fn shell_starts_with_nobody_answering(shell: &str) -> Result<(), String> {
+        let manager = TerminalManager::without_sweep(true);
+        let events = Arc::new(Recorded::default());
+        let process = manager
+            .create_process(request(shell, None), events.clone())
+            .await?;
+
+        let outcome = async {
+            let pid = manager
+                .get_process(process.id.clone())
+                .await?
+                .and_then(|p| p.pid)
+                .ok_or_else(|| "the shell has no pid".to_string())?;
+            wait_until("the first prompt, nobody answering", &events, |e| {
+                e.output().contains("133;B;0")
+            })
+            .await?;
+            let started = probe(pid);
+            eprintln!("{shell}: first prompt with nobody answering; process {started:?} (threads, handles, children)");
+            // The QA-309 / QA-321 stall was 1 thread, 25 handles, no child.
+            match started {
+                Some((threads, handles, _)) if threads > 1 && handles > 25 => {}
+                other => return Err(format!("{shell} looks stalled: {other:?}")),
+            }
+            let seen = events.output();
+            if seen.contains("\x1b[6n") {
+                return Err(format!("the startup query reached the terminal: {seen:?}"));
+            }
+            Ok(())
+        }
+        .await;
+
+        let _ = manager.kill_process(process.id.clone()).await;
+        outcome
+    }
+
+    #[tokio::test]
+    #[ignore = "spawns Git Bash in a ConPTY and waits for it"]
+    async fn git_bash_starts_with_nobody_answering_the_cursor_query() {
+        if find_git_bash().is_none() {
+            eprintln!("skipped: Git Bash is not installed");
+            return;
+        }
+        shell_starts_with_nobody_answering("bash.exe")
+            .await
+            .expect("Git Bash starts without a terminal");
+    }
+
+    #[tokio::test]
+    #[ignore = "spawns PowerShell in a ConPTY and waits for it"]
+    async fn powershell_starts_with_nobody_answering_the_cursor_query() {
+        shell_starts_with_nobody_answering("powershell.exe")
+            .await
+            .expect("PowerShell starts without a terminal");
+    }
+
+    /// What a oneshot command ended as: (status, exit code, everything it emitted).
+    async fn run_oneshot(
+        manager: &TerminalManager,
+        shell: &str,
+        command: &str,
+        wait: std::time::Duration,
+    ) -> Result<(String, Option<i32>, String), String> {
+        let events = Arc::new(Recorded::default());
+        let process = manager
+            .create_process(request(shell, Some(command)), events.clone())
+            .await?;
+        let started = std::time::Instant::now();
+        let mut last = None;
+        while started.elapsed() < wait {
+            last = manager.get_process(process.id.clone()).await?;
+            if last.as_ref().is_some_and(|p| p.status == "exited") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let _ = manager.kill_process(process.id.clone()).await;
+        let last = last.ok_or_else(|| "the process vanished".to_string())?;
+        Ok((last.status, last.exit_code, events.output()))
+    }
+
+    /// The QA-321 scenario itself: a oneshot command (what the coder agent and an RPC
+    /// caller start) with no terminal attached and nobody answering anything.
+    async fn oneshot_runs_with_no_terminal(shell: &str) {
+        let manager = TerminalManager::without_sweep(true);
+        let (status, code, output) = run_oneshot(
+            &manager,
+            shell,
+            "echo qa-321-hello",
+            std::time::Duration::from_secs(20),
+        )
+        .await
+        .expect("the command starts");
+        assert_eq!(status, "exited", "{shell}: it never finished: {output:?}");
+        assert_eq!(code, Some(0), "{shell}: {output:?}");
+        assert!(output.contains("qa-321-hello"), "{shell}: {output:?}");
+        assert!(!output.contains("\x1b[6n"), "{shell}: {output:?}");
+    }
+
+    #[tokio::test]
+    #[ignore = "spawns Git Bash in a ConPTY and waits for it"]
+    async fn git_bash_oneshot_runs_with_no_terminal_attached() {
+        if find_git_bash().is_none() {
+            eprintln!("skipped: Git Bash is not installed");
+            return;
+        }
+        oneshot_runs_with_no_terminal("bash.exe").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "spawns PowerShell in a ConPTY and waits for it"]
+    async fn powershell_oneshot_runs_with_no_terminal_attached() {
+        oneshot_runs_with_no_terminal("powershell.exe").await;
+    }
+
+    /// The control: the same command with the reader's answer off is the QA-321 hang.
+    /// It keeps the test above honest (it can fail), and shows the query is what blocks.
+    #[tokio::test]
+    #[ignore = "spawns PowerShell in a ConPTY and waits for it"]
+    async fn a_oneshot_with_no_terminal_hangs_when_nothing_answers() {
+        let manager = TerminalManager::without_sweep(false);
+        let (status, code, output) = run_oneshot(
+            &manager,
+            "powershell.exe",
+            "echo qa-321-hello",
+            std::time::Duration::from_secs(4),
+        )
+        .await
+        .expect("the command starts");
+        assert_eq!((status.as_str(), code), ("running", None), "{output:?}");
+        assert_eq!(output, "\x1b[6n");
+    }
+}
+
+/// QA-321: what the reader thread does with the startup cursor query, without a
+/// real ConPTY: scripted reads in, recorded events and PTY input out.
+#[cfg(test)]
+mod startup_query_pump_tests {
+    use super::test_events::Recorded;
+    use super::*;
+    use std::collections::VecDeque;
+
+    /// Each item is one `read`; an `Err` fails that read. Then EOF.
+    struct Reads(VecDeque<std::io::Result<Vec<u8>>>);
+
+    impl Read for Reads {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.pop_front() {
+                Some(Ok(bytes)) => {
+                    buf[..bytes.len()].copy_from_slice(&bytes);
+                    Ok(bytes.len())
+                }
+                Some(Err(e)) => Err(e),
+                None => Ok(0),
+            }
+        }
+    }
+
+    /// The PTY's stdin: keeps what was written, or refuses every write.
+    #[derive(Clone, Default)]
+    struct Stdin {
+        written: Arc<std::sync::Mutex<Vec<u8>>>,
+        broken: bool,
+    }
+
+    impl Write for Stdin {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.broken {
+                return Err(std::io::Error::other("the pipe is closed"));
+            }
+            self.written.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct Run {
+        output: String,
+        written: Vec<u8>,
+        events: Recorded,
+    }
+
+    fn pump(reads: &[&[u8]], with_filter: bool, stdin: Stdin, session_open: bool) -> Run {
+        let events = Arc::new(Recorded::default());
+        let writer: PtyWriter = Arc::new(std::sync::Mutex::new(Box::new(stdin.clone())));
+        let weak = Arc::downgrade(&writer);
+        if !session_open {
+            drop(writer);
+        }
+        pump_pty_output(
+            Reads(reads.iter().map(|r| Ok(r.to_vec())).collect()),
+            "p1",
+            &*events,
+            weak,
+            with_filter.then(StartupCursorQuery::new),
+        );
+        let written = stdin.written.lock().unwrap().clone();
+        Run {
+            output: events.output(),
+            written,
+            events: Arc::try_unwrap(events).expect("the pump is done with the sink"),
+        }
+    }
+
+    #[test]
+    fn the_query_is_answered_once_and_a_later_one_reaches_the_terminal() {
+        let run = pump(
+            &[b"\x1b[?9001h\x1b[?1004h\x1b[6n", b"PS C:\\> ", b"\x1b[6n"],
+            true,
+            Stdin::default(),
+            true,
+        );
+        assert_eq!(run.written, startup_cursor_query::REPLY);
+        assert_eq!(run.output, "\x1b[?9001h\x1b[?1004hPS C:\\> \x1b[6n");
+    }
+
+    #[test]
+    fn a_query_split_across_reads_is_still_taken() {
+        let run = pump(
+            &[b"\x1b", b"[", b"6", b"n", b"$ "],
+            true,
+            Stdin::default(),
+            true,
+        );
+        assert_eq!(run.written, startup_cursor_query::REPLY);
+        assert_eq!(run.output, "$ ");
+    }
+
+    #[test]
+    fn a_split_that_is_not_the_query_is_released_when_the_next_read_shows_it() {
+        let run = pump(&[b"\x1b[6", b";3Hx"], true, Stdin::default(), true);
+        assert!(run.written.is_empty());
+        assert_eq!(run.output, "\x1b[6;3Hx");
+    }
+
+    #[test]
+    fn what_is_held_back_is_released_at_eof() {
+        let run = pump(&[b"\x1b[6"], true, Stdin::default(), true);
+        assert!(run.written.is_empty());
+        assert_eq!(run.output, "\x1b[6");
+    }
+
+    #[test]
+    fn a_process_that_starts_with_text_never_has_a_query_taken() {
+        let run = pump(&[b"hello\r\n", b"\x1b[6n"], true, Stdin::default(), true);
+        assert!(run.written.is_empty());
+        assert_eq!(run.output, "hello\r\n\x1b[6n");
+    }
+
+    #[test]
+    fn without_the_filter_the_query_stays_in_the_stream() {
+        let run = pump(&[b"\x1b[6n", b"x"], false, Stdin::default(), true);
+        assert!(run.written.is_empty());
+        assert_eq!(run.output, "\x1b[6nx");
+    }
+
+    #[test]
+    fn a_failed_reply_does_not_stop_the_reader() {
+        let stdin = Stdin {
+            broken: true,
+            ..Stdin::default()
+        };
+        let run = pump(&[b"\x1b[6n", b"prompt> ", b"more"], true, stdin, true);
+        assert_eq!(run.output, "prompt> more");
+    }
+
+    #[test]
+    fn a_closed_session_does_not_stop_the_reader_either() {
+        let run = pump(&[b"\x1b[6n", b"prompt> "], true, Stdin::default(), false);
+        assert!(run.written.is_empty());
+        assert_eq!(run.output, "prompt> ");
+    }
+
+    #[test]
+    fn shell_integration_markers_next_to_the_query_are_still_parsed() {
+        let run = pump(
+            &[b"\x1b[?9001h\x1b[6n\x1b]133;A;/tmp\x1b\\\x1b]133;C;ls\x1b\\"],
+            true,
+            Stdin::default(),
+            true,
+        );
+        assert_eq!(run.events.started(), 1);
+        assert_eq!(
+            run.output,
+            "\x1b[?9001h\x1b]133;A;/tmp\x1b\\\x1b]133;C;ls\x1b\\"
+        );
+    }
+
+    #[test]
+    fn a_read_error_ends_the_reader_after_what_came_before() {
+        let events = Arc::new(Recorded::default());
+        let writer: PtyWriter = Arc::new(std::sync::Mutex::new(Box::new(Stdin::default())));
+        let reads = Reads(VecDeque::from([
+            Ok(b"\x1b[6n".to_vec()),
+            Ok(b"a".to_vec()),
+            Err(std::io::Error::other("gone")),
+            Ok(b"never".to_vec()),
+        ]));
+        pump_pty_output(
+            reads,
+            "p1",
+            &*events,
+            Arc::downgrade(&writer),
+            Some(StartupCursorQuery::new()),
+        );
+        assert_eq!(events.output(), "a");
     }
 }

@@ -2,10 +2,11 @@
  * Singleton terminal output event bus — survives Vite HMR without duplicate listeners.
  *
  * Output for a process nobody has subscribed to yet is held, bounded, and replayed in order
- * to the first handler that subscribes. A shell's first output can be emitted before the
- * caller that created it has its handler in place, and on Windows that first output is
- * ConPTY's cursor query: the shell does not start until the terminal answers it, so a
- * dropped query is a dead tab (QA-309).
+ * to the first handler that subscribes. A shell's first output (its first prompt, the `133;`
+ * markers) can be emitted before the caller that created it has its handler in place. On
+ * Windows that output used to open with ConPTY's cursor query, and a dropped query was a dead
+ * tab (QA-309); the Rust reader answers that query itself now and keeps it out of the stream
+ * (QA-321).
  */
 
 import { isTauriEnvironment } from '$lib/utils/tauri';
