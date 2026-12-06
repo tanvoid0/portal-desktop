@@ -3,7 +3,7 @@ use sea_orm::DatabaseConnection;
 // FUTURE: ActionClassifier is imported directly for now, will be re-exported when autonomous actions are fully implemented
 use crate::domains::autonomy::services::action_classifier::ActionClassifier;
 use crate::domains::learning::repositories::LearnedPatternRepository;
-use crate::domains::learning::services::LearningService;
+use crate::domains::learning::services::{LearningService, LearningSettings};
 use serde::{Deserialize, Serialize};
 
 /// Autonomous action request
@@ -196,15 +196,18 @@ impl AutonomyService {
             feedback,
         );
 
-        // Learn pattern
-        self.learning_service
-            .learn_pattern(
-                db,
-                action_type.to_string(),
-                serde_json::json!({ "action_type": action_type, "success": success }),
-                Some(context.to_string()),
-            )
-            .await?;
+        // Learn pattern. The decision above is not learning data and still stands when the
+        // user has turned learning off; only the learned pattern is skipped.
+        if LearningSettings::is_enabled(db).await? {
+            self.learning_service
+                .learn_pattern(
+                    db,
+                    action_type.to_string(),
+                    serde_json::json!({ "action_type": action_type, "success": success }),
+                    Some(context.to_string()),
+                )
+                .await?;
+        }
 
         Ok(())
     }
@@ -232,5 +235,33 @@ impl AutonomyService {
     /// Get approval statistics
     pub fn get_approval_stats(&self) -> std::collections::HashMap<String, (u32, u32)> {
         self.approval_manager.get_approval_stats()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::DatabaseManager;
+
+    /// Turning learning off must stop the outcome from being learned, without failing the
+    /// approval decision that is recorded alongside it.
+    #[tokio::test]
+    async fn outcome_is_not_learned_while_learning_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = DatabaseManager::new(dir.path().to_path_buf()).await.unwrap();
+        let db = mgr.get_connection();
+        let mut svc = AutonomyService::new();
+
+        LearningSettings::set_enabled(db, false).await.unwrap();
+        svc.record_action_outcome(db, "a1", "run_tests", "global", true, None)
+            .await
+            .unwrap();
+        assert!(LearnedPatternRepository::get_all(db).await.unwrap().is_empty());
+
+        LearningSettings::set_enabled(db, true).await.unwrap();
+        svc.record_action_outcome(db, "a2", "run_tests", "global", true, None)
+            .await
+            .unwrap();
+        assert_eq!(LearnedPatternRepository::get_all(db).await.unwrap().len(), 1);
     }
 }

@@ -1,7 +1,7 @@
 use crate::domains::learning::repositories::{
     LearnedPatternRepository, LearningEventRepository, UserPreferenceRepository,
 };
-use crate::domains::learning::services::{MLIntensity, MLIntensityManager};
+use crate::domains::learning::services::{LearningSettings, MLIntensity, MLIntensityManager};
 use sea_orm::DatabaseConnection;
 use serde_json::{json, Value};
 // FUTURE: PreferenceEngine is imported directly for now, will be re-exported when advanced learning features are fully implemented
@@ -70,6 +70,7 @@ impl LearningService {
         outcome: Option<String>,
         context: Option<String>,
     ) -> Result<i32, String> {
+        LearningSettings::ensure_enabled(db).await?;
         let event = LearningEventRepository::create(
             db,
             event_type,
@@ -92,6 +93,7 @@ impl LearningService {
         pattern_data: Value,
         context: Option<String>,
     ) -> Result<i32, String> {
+        LearningSettings::ensure_enabled(db).await?;
         if !self.should_analyze_pattern(&pattern_type) {
             // The UI matches on this exact text to tell a deliberate skip from a
             // real failure (like "Vault is locked"). Do not reword it.
@@ -124,6 +126,7 @@ impl LearningService {
         pattern_id: i32,
         success: bool,
     ) -> Result<(), String> {
+        LearningSettings::ensure_enabled(db).await?;
         LearnedPatternRepository::increment_frequency(db, pattern_id, success)
             .await
             .map_err(|e| format!("Failed to update pattern outcome: {}", e))?;
@@ -196,7 +199,8 @@ impl LearningService {
         Ok(suggestions)
     }
 
-    /// Learn user preference
+    /// Learn user preference. Not for the user's own settings: those go through
+    /// [`LearningSettings`], which is never refused while Learning is off.
     /// Uses preference engine to calculate confidence based on context and frequency
     pub async fn learn_preference(
         &self,
@@ -206,6 +210,7 @@ impl LearningService {
         preference_value: Value,
         learned_from: Option<String>,
     ) -> Result<i32, String> {
+        LearningSettings::ensure_enabled(db).await?;
         let value_str = serde_json::to_string(&preference_value)
             .map_err(|e| format!("Failed to serialize preference value: {}", e))?;
 
@@ -303,5 +308,128 @@ mod tests {
         assert!(analyzes(None, "config"));
         assert!(analyzes(Some(json!({"intensity": 5})), "config"));
         assert!(!analyzes(None, "code"));
+    }
+
+    // The gate: Off means off for every caller of the service, not only the frontend.
+
+    use crate::database::DatabaseManager;
+    use crate::domains::learning::services::learning_settings::{
+        LEARNING_OFF_MESSAGE, ML_ENABLED, ML_INTENSITY,
+    };
+    use crate::domains::learning::services::LearningSettings;
+
+    async fn temp_db() -> (DatabaseManager, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(dir.path().to_path_buf()).await.unwrap();
+        (db, dir)
+    }
+
+    async fn learn(svc: &LearningService, db: &DatabaseConnection) -> Result<i32, String> {
+        svc.learn_pattern(db, "command".into(), json!({"command": "ls"}), None)
+            .await
+    }
+
+    async fn stored(db: &DatabaseConnection) -> (usize, usize, usize) {
+        (
+            LearnedPatternRepository::get_all(db).await.unwrap().len(),
+            LearningEventRepository::get_all(db).await.unwrap().len(),
+            UserPreferenceRepository::get_by_type(db, "sdk_version")
+                .await
+                .unwrap()
+                .len(),
+        )
+    }
+
+    #[tokio::test]
+    async fn learning_is_on_until_the_user_turns_it_off() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        assert!(LearningSettings::is_enabled(db).await.unwrap());
+        assert!(learn(&LearningService::with_default(), db).await.is_ok());
+        assert_eq!(stored(db).await.0, 1);
+    }
+
+    #[tokio::test]
+    async fn off_refuses_every_learning_write_and_stores_nothing() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        let svc = LearningService::with_default();
+        LearningSettings::set_enabled(db, false).await.unwrap();
+
+        let refused = |r: Result<_, String>| assert_eq!(r.map(|_: i32| ()), Err(LEARNING_OFF_MESSAGE.to_string()));
+        refused(learn(&svc, db).await);
+        refused(
+            svc.record_event(db, "command_executed".into(), json!({"command": "ls"}), None, None)
+                .await,
+        );
+        refused(
+            svc.learn_preference(
+                db,
+                "sdk_version".into(),
+                None,
+                json!({"version": "1"}),
+                Some("user_selection".into()),
+            )
+            .await,
+        );
+        assert_eq!(
+            svc.record_pattern_outcome(db, 1, true).await,
+            Err(LEARNING_OFF_MESSAGE.to_string())
+        );
+        assert_eq!(stored(db).await, (0, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn off_leaves_what_was_already_learned_untouched_and_on_resumes() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        let svc = LearningService::with_default();
+        let id = learn(&svc, db).await.unwrap();
+
+        LearningSettings::set_enabled(db, false).await.unwrap();
+        assert!(svc.record_pattern_outcome(db, id, false).await.is_err());
+        assert!(learn(&svc, db).await.is_err());
+        let row = LearnedPatternRepository::get_by_id(db, id).await.unwrap().unwrap();
+        assert_eq!((row.frequency, row.success_rate), (1, 1.0));
+
+        // Switching it back on has to work while it is off: settings are not learning writes.
+        LearningSettings::set_enabled(db, true).await.unwrap();
+        assert!(svc.record_pattern_outcome(db, id, true).await.is_ok());
+        assert_eq!(
+            LearnedPatternRepository::get_by_id(db, id).await.unwrap().unwrap().frequency,
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn a_setting_that_cannot_be_read_fails_closed() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        UserPreferenceRepository::create(
+            db,
+            ML_ENABLED.into(),
+            Some("global".into()),
+            "not json".into(),
+            0.9,
+            None,
+        )
+        .await
+        .unwrap();
+
+        let err = learn(&LearningService::with_default(), db).await.unwrap_err();
+        assert!(err.contains("Could not read the learning setting"), "{err}");
+        assert_eq!(stored(db).await, (0, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn the_level_can_be_saved_while_learning_is_off() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        LearningSettings::set_enabled(db, false).await.unwrap();
+        LearningSettings::save(db, ML_INTENSITY, json!({"intensity": "deep"}))
+            .await
+            .unwrap();
+        let saved = LearningService::with_saved_intensity(db).await;
+        assert!(saved.should_analyze_pattern("code"));
     }
 }
