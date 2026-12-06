@@ -1,7 +1,7 @@
 ---
 id: QA-317
 title: "The WSL, Ubuntu and Command Prompt profiles silently open Windows PowerShell (frontend swaps any shell without hooks for the workspace default)"
-status: open
+status: fixed
 severity: major
 kind: bug
 area: terminal (profiles, resolveSessionSettings.ts)
@@ -46,8 +46,27 @@ Ubuntu: tab.shell=Ubuntu ... -> IT IS WINDOWS POWERSHELL
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+**Root cause.** `resolveSessionSettings()` swapped any tab shell without OSC 133 hooks (wsl, cmd, a WSL distro profile) for the workspace default, PowerShell. The tab recorded `wsl.exe` / `cmd.exe`, the icon followed it, and Portal started PowerShell. Two things sat behind it: `ProjectTerminal` did the same swap in the store (`projectTabNeedsMigration`, and `migratedProjectTabFields` overwrote a recorded shell whenever only the folder was stale), and the Windows Terminal "Ubuntu" profile reaches Portal as the bare name `Ubuntu`, which the Rust side cannot start (it would answer "not a recognised shell" once the swap was gone).
+
+**Product call (owner, 2026-12-06):** start the shell the user picked. A shell without hooks loses the blocks view only (`TerminalSession` starts it in the plain Terminal view). The "stale default" exception was dropped, not narrowed: a persisted `cmd.exe` tab cannot be told from a deliberate Command Prompt pick, and the swap dates from v0.2.3. A tab with **no** recorded shell still gets the workspace default, and a project tab with no shell or a stale folder is still migrated, keeping any shell it records.
+
+**Changes.**
+
+- `src/lib/domains/terminal/utils/resolveSessionSettings.ts`: the swap is gone; `projectTabNeedsMigration(tab, projectId, projectPath)` (no shell argument) migrates only a missing shell or a stale folder; `migratedProjectTabFields(tab, ...)` keeps the recorded shell.
+- `src/lib/domains/terminal/components/ProjectTerminal.svelte`: new call shapes.
+- `src/lib/domains/terminal/utils/terminalProfiles.ts` (new): `windowsTerminalProfileCommand()`. A profile with a `commandline` is used when it starts a shell Portal knows; a WSL distro profile (`source: Microsoft.WSL`) becomes `wsl.exe -d <name>`; the PowerShell Core profile becomes `pwsh.exe`; anything else returns `null`.
+- `src/lib/domains/terminal/components/TabBar.svelte`: uses it, so **profiles Portal cannot start are no longer offered**: Azure Cloud Shell and the "Developer Command Prompt / PowerShell for VS" profiles, which used to open PowerShell too. The skipped ones are logged at debug level.
+- `src-tauri/portal-core/src/domains/terminal/manager.rs`: `wsl_distro_args()` passes `-d <name>` (or `--distribution`) on to `wsl.exe`, for interactive tabs and for oneshots. Only plain names (`[A-Za-z0-9][A-Za-z0-9._-]*`) are accepted; a `-d` with no name or a bad one is an error instead of the default distribution.
+- `useXtermSession.ts` `showStartError()` and `components/core/Terminal.svelte`: when the shell cannot be started, the reason is now written **inside the terminal** (red, control bytes stripped) next to the existing log line. This matters for tabs saved before this fix: the old dropdown stored the bare profile name (`tab.shell=Ubuntu`, also Azure Cloud Shell and the VS prompts), which used to open PowerShell silently and now fails in the backend; without this such a tab was a blank screen with the error only in the console. The user closes it and opens a new one from the profile menu. (QA-318 still covers typing into such a dead tab.)
+
+**Checks.** `pnpm check` 0 errors, `pnpm lint` 0 errors (existing warnings only; the changed files add none), vitest `src/lib/domains/terminal` 161 passed (new: `resolveSessionSettings.test.ts`, `terminalProfiles.test.ts`, three cases in `useXtermSession.test.ts`), `cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml domains::terminal::manager` 42 passed (new: `a_wsl_profile_keeps_its_distribution`, `a_wsl_distribution_must_be_a_plain_name`), rustfmt clean.
+
+**Limits.** There is no dropdown profile for a non-default distro on this machine, so the `-d` check below adds a tab that records `wsl.exe -d docker-desktop` to the saved terminal state instead of picking it from the menu. Saved tabs that record the bare name `Ubuntu` are not migrated to `wsl.exe -d Ubuntu`: the app cannot know a bare name is a WSL distro, so they show the start error instead.
+
+**Related, not fixed:** QA-324 (the `powershell_ise` entry). Not touched: QA-314 (the "PowerShell Core" tab is dead).
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-06, mode tauri, throwaway instance 2 (debug exe from main's Rust at QA-320, vite from this branch's worktree on 1420; exe, vite, `agent-platformd`, data dir `...dev.instance-2`, its keychain entry and the webview folder removed afterwards). `CDP_PORT=9223 node .claude/qa/scripts/QA-317.mjs` (rewritten to assert the fixed behaviour): the dropdown is `Command Prompt, PowerShell, powershell_ise, PowerShell Core, Git Bash, WSL, Windows PowerShell, Ubuntu` (no Azure Cloud Shell, no VS developer prompts). Command Prompt answers `ver` with `Microsoft Windows [Version 10.0.26300.9974]` at a `C:\Users\tanvo>` prompt. WSL answers `uname -s` with `Linux` at `tan@Zenbook:/mnt/c/Users/tanvo$`. Ubuntu (tab shell `wsl.exe -d Ubuntu`) answers `distro=Ubuntu`. No console errors. Regression: the PowerShell and Git Bash tabs still open their shell with the blocks input bar and run a command. Shot: `.claude/qa/shots/QA-317-after-wsl-profile-opens-wsl.png`.
+
+Second pass, same day, with a debug exe **built from this branch** (`cargo build` in `src-tauri`, target dir `D:/build/cargo/portal-desktop-qa317`; same teardown). `CDP_PORT=9223 node .claude/qa/scripts/QA-317-wsl-distro.mjs`: a tab that records `wsl.exe -d docker-desktop` (a non-default distro) opens it and answers `distro=docker-desktop` (`QA-317-wsl-d-docker-desktop.png`); a tab that records `wsl.exe -d Ubuntu;calc` is refused by the backend and the terminal says "Could not start the shell: `Ubuntu;calc` is not a valid WSL distribution name" (before the on-screen message it was blank: `QA-317-wsl-d-bad-name-before-blank.png`, after: `QA-317-wsl-d-bad-name-after-says-why.png`); a tab saved with the old bare name `Ubuntu` says "`Ubuntu` is not a recognised shell" (`QA-317-legacy-ubuntu-tab-says-why.png`). Status stays `fixed` until a qa-tester re-runs it.

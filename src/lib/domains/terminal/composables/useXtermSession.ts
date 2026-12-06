@@ -128,6 +128,20 @@ export class XtermSession {
     requestAnimationFrame(() => this.fit());
   }
 
+  /**
+   * Say, inside the terminal, why its shell did not start. Without it a tab whose process
+   * could not be created (a profile Portal cannot open, a saved shell name that no longer
+   * means anything) is a blank screen with the reason only in the console (QA-317).
+   */
+  showStartError(reason: string): void {
+    // The reason can carry the saved shell name, so it never goes to xterm as raw control bytes.
+    const text = reason.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
+    this.terminal?.write(
+      `\x1b[31mCould not start the shell: ${text}\x1b[0m\r\n` +
+        `\x1b[90mClose this tab and open a new one from the profile menu.\x1b[0m\r\n`
+    );
+  }
+
   private restoreSession(session: Awaited<ReturnType<typeof sessionStore.loadSession>>) {
     if (!this.terminal || !session) return;
     this.terminal.clear();

@@ -32,20 +32,18 @@ export function canonicalShellExecutable(shell?: string): string {
 
 /**
  * Merge tab + workspace settings for a TerminalSession.
- * Prefers the workspace default when a persisted tab still references cmd.exe
- * but the host (e.g. ProjectTerminal) defaults to PowerShell.
+ *
+ * A tab opens the shell it records, whatever it is: picking WSL or Command
+ * Prompt in the profile dropdown must open that shell, not a PowerShell the user
+ * did not ask for (QA-317). A shell without OSC 133 hooks only loses the blocks
+ * view (`TerminalSession` starts it in the plain terminal view). The workspace
+ * default applies only to a tab that records no shell at all.
  */
 export function resolveSessionSettings(
   tab: TerminalTab,
   workspaceSettings: TerminalConfig
 ): TerminalConfig {
-  const tabShell = tab.shell?.trim() || '';
-  const workspaceShell = workspaceSettings.defaultShell;
-
-  let shell = tabShell || workspaceShell;
-  if (!shellSupportsIntegration(shell) && shellSupportsIntegration(workspaceShell)) {
-    shell = workspaceShell;
-  }
+  const shell = tab.shell?.trim() || workspaceSettings.defaultShell;
 
   const workingDirectory = tab.workingDirectory?.trim() || workspaceSettings.workingDirectory;
 
@@ -56,28 +54,31 @@ export function resolveSessionSettings(
   };
 }
 
-/** Upgrade stale tabs (cmd / wrong cwd) when opening a project terminal. */
+/**
+ * Upgrade stale project tabs when opening a project terminal: one that records
+ * no shell, or a working directory that is not the project's. A tab that records
+ * a shell keeps it (a user's WSL or cmd pick), see `migratedProjectTabFields`.
+ */
 export function projectTabNeedsMigration(
   tab: TerminalTab,
   projectId: string,
-  projectPath: string,
-  preferredShell: string
+  projectPath: string
 ): boolean {
   if (tab.resourceName !== 'project' || tab.resourceId !== projectId) {
     return false;
   }
-  const shellStale =
-    !shellSupportsIntegration(tab.shell) && shellSupportsIntegration(preferredShell);
+  const shellMissing = !tab.shell?.trim();
   const cwdStale = !!projectPath && !!tab.workingDirectory && tab.workingDirectory !== projectPath;
-  return shellStale || cwdStale;
+  return shellMissing || cwdStale;
 }
 
 export function migratedProjectTabFields(
+  tab: TerminalTab,
   projectPath: string,
   preferredShell: string
 ): Pick<TerminalTab, 'shell' | 'workingDirectory'> {
   return {
-    shell: canonicalShellExecutable(preferredShell),
+    shell: tab.shell?.trim() || canonicalShellExecutable(preferredShell),
     workingDirectory: projectPath,
   };
 }

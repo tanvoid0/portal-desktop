@@ -53,10 +53,10 @@
     terminalActions.cleanupStaleData();
 
     for (const tab of $terminalStore.tabs) {
-      if (projectTabNeedsMigration(tab, projectId, projectPath, settings.defaultShell)) {
+      if (projectTabNeedsMigration(tab, projectId, projectPath)) {
         terminalActions.updateTab(
           tab.id,
-          migratedProjectTabFields(projectPath, settings.defaultShell)
+          migratedProjectTabFields(tab, projectPath, settings.defaultShell)
         );
       }
     }

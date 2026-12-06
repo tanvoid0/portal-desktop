@@ -89,14 +89,17 @@
   export async function start(): Promise<void> {
     if (started || !containerEl) return;
     started = true;
+    let s: XtermSession | null = null;
     try {
-      const s = buildSession();
+      s = buildSession();
       await s.mount(containerEl);
       session = s;
       onReady?.(s.currentProcess);
     } catch (e) {
       started = false;
       log.error('Terminal init failed', { e });
+      // Show it in the tab as well: the log alone left a blank terminal (QA-317).
+      s?.showStartError(e instanceof Error ? e.message : String(e));
     }
   }
 
