@@ -58,11 +58,14 @@ What each case says:
   drive to finish it."
 - This PC started it: Merge also adopts a repository that only the drive has. If the copy cannot
   be compared: "... cannot be checked (...). Overwrite the drive to replace it."
-- Another PC started it, and the drive has a repository this PC lacks, or (in a repository both
-  have) a ref outside `refs/heads`, `refs/stash` and `refs/remotes`, or a remote URL, that this PC
-  lacks: the row is `Diverged`, and the status note and both refusals say "... (started on X),
-  and the drive holds ... this PC does not have. Finish the copy on X ("Update drive" there), or
-  overwrite the drive." A repository only the drive has is not adopted from it.
+- Another PC started it, and the drive has a repository this PC lacks that holds new commits or
+  differing files (also one with no commit yet), or, in a repository both have, a branch name this
+  PC lacks while the drive has no new commits there, a ref outside `refs/heads`, `refs/stash` and
+  `refs/remotes`, or a remote URL: the row is `Diverged`, and the status note and both refusals say
+  "... (started on X), and the drive holds ... this PC does not have. Finish the copy on X
+  ("Update drive" there), or overwrite the drive." A repository only the drive has is not adopted
+  from it. With new commits Merge runs first; a branch name at a commit this PC already has is not
+  created by it, and holds the row afterwards.
 - Another PC started it and it cannot be compared (the real interruption: refs are copied before
   objects, so the drive's branch names a commit it does not hold): note, Merge and Update say
   "... Finish the copy on X first ("Update drive" there). Overwrite the drive only if that PC
@@ -77,6 +80,10 @@ Known limits, not changed:
   drive itself, "Update drive" on X still removes them, as it does for any copy (QA-239). The
   same applies once the copy is finished. A PC whose remote URL differs from the drive's is also
   held back.
+- The base records commit ids, not branch names, so a branch deleted or renamed on this PC since
+  the last sync is also held during another PC's unfinished copy. Conservative, and accepted.
+- Merge creates a drive branch only when it brings new commits (`pull_repo`). Outside another PC's
+  unfinished copy nothing holds a drive-only branch at a known commit, and Update drive removes it.
 - Possible follow-up to prevent the dangling-ref state: hold refs and `packed-refs` in memory
   before listing objects and write them after. Not done: objects are listed after the refs are
   copied on purpose, so commits made mid-copy arrive whole.
@@ -91,13 +98,15 @@ Tests (`drive_sync/tests.rs`):
 `an_unfinished_copy_does_not_delete_here`,
 `an_unfinished_copy_is_not_adopted_as_a_repository`,
 `another_pcs_unfinished_copy_with_drive_only_refs_is_not_updated_over`,
+`another_pcs_unfinished_drive_only_repository_without_new_commits_is_finished_there`,
+`another_pcs_unfinished_copy_with_a_drive_only_branch_is_not_updated_over`,
 `a_ref_without_its_objects_is_finished_on_the_pc_that_has_them`,
 `a_failed_adoption_leaves_no_repository_behind` (QA-350),
 `unfinished_copy_sees_drive_edits_and_refuses_what_it_cannot_compare`.
 
 Checks (CARGO_TARGET_DIR and CARGO_BUILD_BUILD_DIR = D:/build/cargo/portal-desktop-qa317, from
-`src-tauri/portal-core`): `cargo test --lib drive_sync` -> 63 passed, 0 failed (before the review
-fixes the new and extended tests gave 58 passed, 5 failed); `cargo check --lib` clean for
+`src-tauri/portal-core`): `cargo test --lib drive_sync` -> 65 passed, 0 failed (63 after the first
+review round, before which its new and extended tests gave 58 passed, 5 failed); `cargo check --lib` clean for
 `drive_sync` (39 warnings elsewhere). Clippy not run. No frontend change after the first commit.
 `src-tauri` not rebuilt: `to_drive`, `to_local` and `status` keep their signatures.
 No MCP impact (`portal.js` has no drive_sync call).

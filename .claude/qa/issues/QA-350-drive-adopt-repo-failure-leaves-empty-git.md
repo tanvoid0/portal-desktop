@@ -52,9 +52,11 @@ Manual / `cargo test`: a test that makes the drive repo's `objects` unreadable, 
 Root cause: `adopt_repo` had no cleanup for the fallible steps after `git init`.
 
 Fix, `src-tauri/portal-core/src/domains/projects/drive_sync.rs`: the build steps moved to
-`create_repo`; on any error `adopt_repo` removes `.git`, and the folder too if that call made it
-(`unlock_tree` clears the read-only bit on git objects first). If the removal fails, the failure
-line says to remove it by hand. The guard now needs `.git` to be positively absent, so only a
+`create_repo`; on any error `adopt_repo` removes `.git` (`unlock_tree` clears the read-only bit
+on git objects first), then the folders that call made, the repository's and any missing parents,
+deepest first and only while empty, so anything written there during a long fetch stays. If
+removing `.git` fails, the failure line says to remove it by hand. Notes about the repository are
+shown only when it was created; its conflicts and failures always are. The guard now needs `.git` to be positively absent, so only a
 `.git` made by this call is ever removed. The repository's working files are still copied as
 plain files by the file pass, and a later merge can adopt it.
 
@@ -62,8 +64,8 @@ Since QA-240's review fixes, an unfinished copy started by this PC also adopts, 
 relies on this cleanup too.
 
 Test: `a_failed_adoption_leaves_no_repository_behind` (a drive-only nested repository with one
-blob deleted, failing at the first fetch and, with a stash, after objects had arrived). It failed
-before the fix because the folder stayed. `cargo test --lib drive_sync` -> 63 passed, 0 failed;
+blob deleted, failing at the first fetch and, with a stash, after objects had arrived; also that
+missing parent folders go). It failed before the fix because the folder stayed. `cargo test --lib drive_sync` -> 65 passed, 0 failed;
 `cargo check --lib` clean for `drive_sync`.
 
 ## Verification

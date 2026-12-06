@@ -851,6 +851,68 @@ fn another_pcs_unfinished_copy_with_drive_only_refs_is_not_updated_over() {
     }
 }
 
+/// A drive-only repository with files but no new commit, whether never committed
+/// or removed here and then edited on the drive: merge and update must not each
+/// say to do the other first.
+#[test]
+fn another_pcs_unfinished_drive_only_repository_without_new_commits_is_finished_there() {
+    for known in [false, true] {
+        let f = Fx::git();
+        let here = f.local.join("tool");
+        if known {
+            init(&here);
+            commit(&here, "t.txt", "tool");
+        }
+        f.push();
+        let there = f.replica().join("tool");
+        if known {
+            unlock_tree(&here);
+            fs::remove_dir_all(&here).unwrap();
+        } else {
+            init(&there);
+        }
+        write(&there, "t.txt", "only on the drive");
+        unfinished_by_another_pc(&f);
+
+        let s = f.state();
+        assert_eq!((s.state, s.drive_ahead), (S::Diverged, 0), "{s:?}");
+        for msg in [s.note.unwrap(), pull_err(&f), f.push_err()] {
+            assert!(msg.contains("Finish the copy on OTHER-PC"), "{msg}");
+            assert!(msg.contains("or overwrite the drive"), "{msg}");
+            assert!(!msg.contains("Update this PC first"), "{msg}");
+            assert!(!msg.contains("Update the drive"), "{msg}");
+        }
+        assert!(!here.exists());
+    }
+}
+
+/// A drive-only branch at a commit this PC has leaves nothing to merge, and
+/// updating would remove it.
+#[test]
+fn another_pcs_unfinished_copy_with_a_drive_only_branch_is_not_updated_over() {
+    // Merging a new commit does not bring the branch, so the guard must still hold.
+    for new_commit in [false, true] {
+        let f = Fx::git();
+        f.push();
+        sh(&f.replica(), &["branch", "x"]);
+        if new_commit {
+            commit(&f.replica(), "d.txt", "drive");
+        }
+        unfinished_by_another_pc(&f);
+        if new_commit {
+            f.pull();
+        }
+
+        let s = f.state();
+        assert_eq!(s.state, S::Diverged, "{s:?}");
+        for msg in [s.note.unwrap(), pull_err(&f), f.push_err()] {
+            assert!(msg.contains("Finish the copy on OTHER-PC"), "{msg}");
+            assert!(msg.contains("or overwrite the drive"), "{msg}");
+        }
+        sh(&f.replica(), &["rev-parse", "--verify", "refs/heads/x"]);
+    }
+}
+
 /// A real interruption: refs arrive before objects, so the drive's branch can
 /// name a commit it does not hold. The PC that started the copy has it.
 #[test]
@@ -909,6 +971,10 @@ fn a_failed_adoption_leaves_no_repository_behind() {
         let here = f.local.join("tool");
         assert!(adopt_repo(&here, &there, "", &mut Log::default()).is_err());
         assert!(!here.exists());
+        // So do the parents it made.
+        let deep = f.local.join("deep");
+        assert!(adopt_repo(&deep.join("er/tool"), &there, "", &mut Log::default()).is_err());
+        assert!(!deep.exists());
         write(&here, "mine.txt", "mine");
         assert!(adopt_repo(&here, &there, "", &mut Log::default()).is_err());
         assert!(!here.join(".git").exists());

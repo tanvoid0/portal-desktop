@@ -1284,6 +1284,14 @@ impl Cmp {
         self.drive.files.contains_key(rel)
             && (!theirs || repo_of(&self.repos, rel).is_none_or(|(r, _)| r.local.is_some()))
     }
+
+    /// A repo only the drive has, holding commits or files this PC lacks.
+    fn only_there(&self, r: &Repo) -> bool {
+        let holds = |rel| repo_of(&self.repos, rel).is_some_and(|(o, _)| o.rel == r.rel);
+        r.local.is_none()
+            && r.drive.is_some()
+            && (r.drive_ahead > 0 || self.drive_only.iter().any(|rel| holds(rel)))
+    }
 }
 
 fn differs(a: &(u64, i64), b: &(u64, i64), slack: i64) -> bool {
@@ -1595,13 +1603,17 @@ fn stranded(local: &Path, replica: &Path, cmp: &Cmp, host: &str) -> Result<Optio
         format!("{UNFINISHED} (started on {host}), and the drive holds {what} this PC does not have. Finish the copy on {host} {THERE}, or overwrite the drive.")
     };
     for r in &cmp.repos {
-        if r.local.is_none() && r.drive_ahead > 0 {
+        if cmp.only_there(r) {
             return Ok(Some(note("a repository (maybe only half there)")));
         }
-        if r.local.is_some()
-            && r.drive.is_some()
-            && !extras(&join(replica, &r.rel))?.is_subset(&extras(&join(local, &r.rel))?)
-        {
+        let (Some(here), Some(there)) = (&r.local, &r.drive) else {
+            continue;
+        };
+        // With new commits there is something to merge first; this is asked again after.
+        if r.drive_ahead == 0 && there.heads.keys().any(|b| !here.heads.contains_key(b)) {
+            return Ok(Some(note("branches")));
+        }
+        if !extras(&join(replica, &r.rel))?.is_subset(&extras(&join(local, &r.rel))?) {
             return Ok(Some(note("tags, notes, other refs or remotes")));
         }
     }
@@ -2525,23 +2537,32 @@ fn adopt_repo(local: &Path, drive: &Path, label: &str, log: &mut Log) -> Result<
         return Ok(());
     }
     let theirs = tips(drive)?;
-    let made = gone(local);
-    let Err(e) = create_repo(local, drive, &theirs, label, log) else {
+    // The folders about to be made, deepest first.
+    let made: Vec<&Path> = local.ancestors().take_while(|p| gone(p)).collect();
+    let mut new = Log::default();
+    let done = create_repo(local, drive, &theirs, label, &mut new);
+    log.conflicts.append(&mut new.conflicts);
+    log.failures.append(&mut new.failures);
+    let Err(e) = done else {
+        // Only now: notes about a repository that is then removed would mislead.
+        log.notes.append(&mut new.notes);
         return Ok(());
     };
     // A leftover `.git` blocks every later adopt, and overwriting the drive would
     // then replace its history with it (QA-350). The guard above proves it is ours.
-    let ours = if made {
-        local.to_path_buf()
-    } else {
-        local.join(".git")
-    };
+    let ours = local.join(".git");
     unlock_tree(&ours);
     match fs::remove_dir_all(&ours) {
         Err(left) if left.kind() != io::ErrorKind::NotFound => {
             Err(format!("{e}. Remove {} by hand: {left}", ours.display()))
         }
-        _ => Err(e),
+        _ => {
+            // Never `_all`: what was written here during a long fetch stays.
+            for dir in made {
+                let _ = fs::remove_dir(dir);
+            }
+            Err(e)
+        }
     }
 }
 
@@ -2651,7 +2672,8 @@ pub fn to_local(local: &Path, mount: &Path) -> Result<DriveSyncResult, String> {
     }
 
     let mut log = Log::default();
-    for r in before.repos.iter().filter(|r| r.drive_ahead > 0) {
+    let bring = |r: &&Repo| r.drive_ahead > 0 || (other.is_some() && before.only_there(r));
+    for r in before.repos.iter().filter(bring) {
         let (lp, dp) = (join(local, &r.rel), join(&replica, &r.rel));
         let label = if r.rel.is_empty() {
             String::new()
