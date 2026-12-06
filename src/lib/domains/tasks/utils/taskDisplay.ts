@@ -1,4 +1,13 @@
-import type { Task } from '../types';
+import { taskStatusLabel, type Task } from '../types';
+
+/**
+ * Name of the icon-only control that moves a task along its statuses. The icon shows
+ * the status by shape and colour only, so the name says which task and where it is now.
+ * Keeps the Kanban card's "Toggle task status" wording.
+ */
+export function taskStatusToggleLabel(title: string, status: string): string {
+  return `Toggle task status: ${title} (${taskStatusLabel(status)})`;
+}
 
 export function getTaskStatusColor(status: string): string {
   switch (status) {
