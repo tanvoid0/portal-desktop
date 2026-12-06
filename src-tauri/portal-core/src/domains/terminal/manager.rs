@@ -1943,14 +1943,16 @@ mod git_bash_tab_tests {
                 events.clone(),
             )
             .await?;
-        // `create_process` hands back the record as it was before the spawn; the pid is in the map.
-        let pid = manager
-            .get_process(process.id.clone())
-            .await?
-            .and_then(|p| p.pid)
-            .ok_or("the shell has no pid")?;
 
+        // Everything after the spawn that can fail is in here, so the kill below always runs.
         let outcome = async {
+            // `create_process` hands back the record as it was before the spawn; the pid is in the map.
+            let pid = manager
+                .get_process(process.id.clone())
+                .await?
+                .and_then(|p| p.pid)
+                .ok_or_else(|| "the shell has no pid".to_string())?;
+
             // How soon after `create_process` returns the query is already out: the
             // window a listener registered later than the spawn would miss.
             let returned = std::time::Instant::now();
@@ -1973,15 +1975,6 @@ mod git_bash_tab_tests {
             if seen.contains("133;") {
                 return Err(format!("the shell ran before the cursor reply: {seen:?}"));
             }
-            match held {
-                Some((threads, _, children)) if threads <= 2 && children == 0 => {}
-                other => {
-                    return Err(format!(
-                        "expected the dead-tab signature (1 thread, no child), got {other:?}"
-                    ))
-                }
-            }
-
             // What `fit()` does right after the subscription, while ConPTY still waits.
             manager.resize_terminal(process.id.clone(), 100, 30).await?;
 
@@ -1993,11 +1986,27 @@ mod git_bash_tab_tests {
                 e.output().contains("133;B;0")
             })
             .await?;
+            let healthy = probe(pid);
             eprintln!(
-                "{shell}: first prompt {:?} after the late reply; now {:?}",
+                "{shell}: first prompt {:?} after the late reply; now {healthy:?}",
                 answered.elapsed(),
-                probe(pid)
             );
+
+            // The dead-tab signature, judged against the same shell once it runs (QA saw 1
+            // thread and 25 handles on a dead tab, a started one far more of both), not
+            // against numbers that differ per Windows and shell version.
+            let (Some(held), Some(healthy)) = (held, healthy) else {
+                return Err(format!(
+                    "could not read the process: unanswered {held:?}, started {healthy:?}"
+                ));
+            };
+            let (threads, handles, children) = held;
+            let idle = children == 0 && threads < healthy.0 && handles * 2 < healthy.1;
+            if !idle {
+                return Err(format!(
+                    "unanswered {held:?}, started {healthy:?}: not the dead-tab signature"
+                ));
+            }
             Ok(())
         }
         .await;

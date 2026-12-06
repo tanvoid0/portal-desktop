@@ -11,8 +11,14 @@ type TauriDelivery = (event: { payload: unknown }) => void;
 /** What Tauri does when the Rust side emits `terminal-output` to a registered listener. */
 let deliver: TauriDelivery;
 
+type Bus = typeof import('./terminalOutputBus');
+
+/** The bus under test, so `afterEach` can dispose it (its sweep timer is real unless faked). */
+let current: Bus | null = null;
+
 /** The bus keeps its state on `globalThis` (to survive HMR): each test starts from nothing. */
 async function freshBus() {
+  current?.disposeTerminalOutputBus();
   delete (globalThis as Record<string, unknown>)['__portal_terminal_output_bus__'];
   vi.resetModules();
   listen.mockReset();
@@ -20,7 +26,8 @@ async function freshBus() {
     deliver = handler;
     return () => {};
   });
-  return import('./terminalOutputBus');
+  current = await import('./terminalOutputBus');
+  return current;
 }
 
 function chunk(processId: string, content: string, type = 'stdout'): TerminalOutput {
@@ -37,6 +44,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Before the clock is restored, so a faked sweep timer is cleared by the fake clearTimeout.
+  current?.disposeTerminalOutputBus();
+  current = null;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -132,6 +142,23 @@ describe('two subscribers to one process', () => {
 
     expect(first).toEqual(['early', 'live']);
     expect(second).toEqual(['live']);
+  });
+
+  it('keeps one throwing handler from stopping the others on live output', async () => {
+    const bus = await freshBus();
+    await bus.ensureTerminalOutputListener();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await bus.subscribeTerminalOutput('p1', () => {
+      throw new Error('boom');
+    });
+    const seen: string[] = [];
+    await bus.subscribeTerminalOutput('p1', (o) => seen.push(o.content));
+
+    emit(chunk('p1', 'one'));
+    emit(chunk('p1', 'two'));
+
+    expect(seen).toEqual(['one', 'two']);
+    expect(logged).toHaveBeenCalledTimes(2);
   });
 
   it('survives a replay handler that throws, handing over the rest', async () => {
@@ -308,15 +335,26 @@ describe('the Tauri listener', () => {
   it('is registered by the time ensureTerminalOutputListener resolves', async () => {
     const bus = await freshBus();
     let registered = false;
+    let reached!: () => void;
+    const listenCalled = new Promise<void>((resolve) => (reached = resolve));
+    let finish!: () => void;
+    const registration = new Promise<void>((resolve) => (finish = resolve));
     listen.mockImplementation(async (_event: string, handler: TauriDelivery) => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      reached();
+      await registration;
       deliver = handler;
       registered = true;
       return () => {};
     });
 
-    await bus.ensureTerminalOutputListener();
+    let resolved = false;
+    const ready = bus.ensureTerminalOutputListener().then(() => (resolved = true));
+    await listenCalled;
+    // The IPC call is out and has not come back: the caller is still waiting.
+    expect(resolved).toBe(false);
 
+    finish();
+    await ready;
     expect(registered).toBe(true);
   });
 

@@ -165,7 +165,14 @@ function emit(output: TerminalOutput): void {
     holdEarly(output);
     return;
   }
-  for (const handler of handlers) handler(output);
+  // One handler throwing must not keep the process's other subscribers from this chunk.
+  for (const handler of handlers) {
+    try {
+      handler(output);
+    } catch (error) {
+      console.error('Terminal output handler failed', error);
+    }
+  }
 }
 
 function normalizeOutput(raw: TerminalOutput & { processId?: string }): TerminalOutput {

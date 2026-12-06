@@ -40,6 +40,8 @@ Observation 2026-12-05 on the QA-307/308 fix build (commit 47b83108): the PowerS
 
 Fixed in code on branch `fix/qa-309-dead-restored-tabs`. Not run in the live app (the coder cannot); the cause is confirmed at the OS and unit level, the live rate is for the tester.
 
+**Scope: this fix covers terminal tabs, the shells that have an xterm.** Only an xterm answers ConPTY's cursor query. Other users of `createProcess` have no terminal to answer it, so on Windows their shells stay blocked exactly as in this issue, whatever the bus does; see "Not covered" below. Those are a separate open problem, not fixed here.
+
 **Root cause (one line).** The shell does not start until the terminal answers ConPTY's cursor query (`ESC[6n`), and the app could lose that query between the spawn and the first subscription: the `terminal-output` listener was registered after `create_terminal_process` returned and the handler after that, so the first terminal of a page load (a restored tab, or the first start of the app) emitted its query into nothing. Tabs made later find the listener in place, which is why they never stalled.
 
 ### What is proven and what is inferred
@@ -63,7 +65,7 @@ Inferred, needs the live run:
 3. `XtermSession.startInteractive` sets `isConnected` and maps the process to its tab before subscribing, so a reply produced while the held output is replayed is forwarded.
 4. `ensureListener` no longer caches a failed registration for the life of the page.
 
-Why A and not a client-generated process id (B): all five callers (interactive and oneshot terminals, the coder's oneshot, the script runner, the running-scripts view) go through `createProcess` and `subscribeTerminalOutput`, so one fix at that choke point covers them and any later caller; B needs every caller to subscribe before creating, widens the Rust and `/rpc` contract and still needs the listener-before-spawn change. Nothing is timing-based. The residual window of A is only the TTL and the caps, which are far beyond the milliseconds between the spawn and the subscription.
+Why A and not a client-generated process id (B): every shell start goes through `createProcess` and every output subscription through `subscribeTerminalOutput`, so one fix at that choke point stops output being lost for all callers, present and future; B needs every caller to subscribe before creating, widens the Rust and `/rpc` contract and still needs the listener-before-spawn change. Nothing is timing-based. The residual window of A is only the TTL and the caps, which are far beyond the milliseconds between the spawn and the subscription. Losing no output is not the same as answering the query, though: see "Not covered".
 
 No MCP impact: `create_terminal_process` and `terminal-output` are not used in `portal.js` (grep), and no command, parameter or event changed.
 
@@ -72,14 +74,34 @@ No MCP impact: `create_terminal_process` and `terminal-output` are not used in `
 - `src/lib/domains/terminal/services/terminalOutputBus.ts` (hold and replay, release memory, retry after a failed registration)
 - `src/lib/domains/terminal/services/terminalService.ts` (listener before spawn; the post-spawn `setupOutputListener` is gone)
 - `src/lib/domains/terminal/composables/useXtermSession.ts` (connected and tab-mapped before subscribing)
-- tests: `services/terminalOutputBus.test.ts` (new, 21), `composables/useXtermSession.test.ts` (new, 5), `services/terminalService.test.ts` (+2), and in `src-tauri/portal-core/src/domains/terminal/manager.rs` two real-ConPTY tests (`git_bash_waits_for_the_cursor_reply_and_starts_when_it_comes_late`, `powershell_waits_for_the_cursor_reply_and_starts_when_it_comes_late`; `#[ignore]` like the existing Git Bash tab test because they spawn shells: `cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml waits_for_the_cursor_reply -- --ignored --nocapture`).
+- tests: `services/terminalOutputBus.test.ts` (new, 22), `composables/useXtermSession.test.ts` (new, 5), `services/terminalService.test.ts` (+2), and in `src-tauri/portal-core/src/domains/terminal/manager.rs` two real-ConPTY tests (`git_bash_waits_for_the_cursor_reply_and_starts_when_it_comes_late`, `powershell_waits_for_the_cursor_reply_and_starts_when_it_comes_late`; `#[ignore]` like the existing Git Bash tab test because they spawn shells: `cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml waits_for_the_cursor_reply -- --ignored --nocapture`).
 
 ### Checked
 
 - `pnpm check`: 0 errors. `pnpm lint`: prettier clean, eslint 0 errors (the repo carries about 3200 warnings; none from the new files, the three in `terminalService.ts` were there before), shadcn check passed.
-- `pnpm exec vitest run src/lib/domains/terminal`: 10 files, 136 tests pass (3 touched files: 39 tests).
-- `cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml domains::terminal -- --include-ignored --test-threads=1`: 29 passed, 0 failed (includes the existing Git Bash tab test and both new ones).
+- `pnpm exec vitest run src/lib/domains/terminal src/lib/domains/learning src/lib/domains/coder src/lib/domains/custom_scripts`: 17 files, 179 tests pass (the 3 touched test files: 40 tests).
+- `cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml domains::terminal -- --include-ignored --test-threads=1`: 29 passed, 0 failed (includes the existing Git Bash tab test and both new ones). After the review follow-up the two new tests were rerun one at a time and pass; they now judge the unanswered shell against the same shell once started (fewer threads, under half the handles, no child) instead of a fixed thread count, and always kill the shell. `cargo clippy --lib --tests` on portal-core: no findings in `terminal/manager.rs`.
 - Other restored-tab causes looked for and not found: no double mount for one tab in the restore path (`TerminalWorkspace` mounts a tab's session once, on first activation, and its `{#key}` only changes with the tab's shell or directory); a hidden xterm is not an issue (the session sits in a `visibility: hidden` box with its real size, and xterm answers the query in its parser either way); the `resize` after subscribing is harmless (tested above). The shell-integration listener (`shell-integration-event-v2`) can lose events the same way, but only from the first prompt on, which is seconds after the spawn: a lost first prompt only delays `hasIntegration` until the first command's own `133;A/C`, which supersedes the manual block, so it is not part of this cause and was left alone.
+
+### Not covered: shells without an xterm (found in review, not fixed here)
+
+On Windows a `createProcess` shell stays blocked until something answers its cursor query. In the app only an `XtermSession` does (xterm's parser replies through `onData`). These consumers have no xterm bound to the process, so nothing answers and the shell stays at 1 thread, 25 handles, as in this issue:
+
+- `src/lib/domains/custom_scripts/state/scriptRunner.svelte.ts` (`handleRun`, about lines 182 to 210): creates a `bash` process, subscribes to the output, then sends the script text.
+- `src/lib/domains/custom_scripts/components/ScriptRunner/RunningInstancesView.svelte` (line 58): a second subscriber to the script runner's process, with no terminal either.
+- `runOneshotPty` in `src/lib/domains/coder/services/coderTerminalCoordinator.ts` (about lines 169 to 198): the coder agent's terminal command. The oneshot process has no xterm of its own; its output is written into the coder tab's interactive xterm with `ref.write`. So the query that replay now delivers deterministically (before, whenever the subscribe won the race) is parsed by that xterm and its reply `ESC[1;1R` goes to the coder tab's interactive shell as stray typed input (`^[[1;1R`), not to the oneshot process, which stays blocked.
+- Terminals created over RPC on the daemon (no webview, no xterm).
+
+None of this is a regression of the change: before it the query was either lost (same hang), or delivered and left unanswered (script runner), or answered by the wrong xterm (coder oneshot, whenever its subscribe won the race). The fix does not make them worse; it also does not fix them.
+
+What would: answer `ESC[6n` with `ESC[1;1R` in the Rust reader thread and strip it from the stream the first time it appears, so a shell never depends on a webview. That covers all of the above (and tabs too), at the cost of the real cursor position `INHERIT_CURSOR` exists for (a tab's xterm would start at 1;1). That is a design call; it is to be filed as its own issue.
+
+### Known residuals (reviewed, deliberately left)
+
+- The destroy-during-await leak in `useXtermSession.ts` (a session destroyed while its create is in flight keeps its process): QA-311.
+- A generation-token race in the bus across Vite HMR: dev only.
+- The osc8 tail hold in `handleOutput` can keep back the end of a chunk: it does not trigger for the cursor query today (a complete CSI), so tabs are not affected.
+- The released-id memory in the bus is more machinery than strictly needed; kept as is.
 
 ### Residual risk
 
@@ -101,6 +123,7 @@ window.__TAURI_INTERNALS__.invoke = (cmd, args, opts) =>
 
 Tauri's `listen` calls `window.__TAURI_INTERNALS__.invoke('plugin:event|listen', { event, target, handler })` late-bound (checked in `@tauri-apps/api` 2), so this holds the listener back by 1.5 s. Expectation: a build without this fix stalls the restored tab on nearly every load (the query is out 24 to 286 ms after the spawn); with it the create waits for the listener and the tab starts 1.5 s later, 0 stalls. I could not run this; try it on the fixed build first, and on main (or the earlier installed release) as the control.
 3. While a tab is stalled (if one ever is): `Get-Process -Id <shell pid>` showing 1 thread and 25 handles means the query was not answered; any other state is a different problem.
+4. The consumers that are not covered, on this build: run a script from the Utilities script runner, and run a terminal command through a coder agent (an agent thread whose tool calls the terminal). For each, report whether the command starts and prints, or hangs (then check the shell with `Get-Process`: 1 thread and 25 handles is this problem). For the coder command also look at the coder tab's own terminal for a stray `^[[1;1R` typed into its prompt. The expectation is that they hang on Windows; the result decides how urgent the Rust-side answer is. If the script runner fails earlier on its fixed `/home/tan` working directory, that is a separate matter; note it.
 
 ## Verification
 
