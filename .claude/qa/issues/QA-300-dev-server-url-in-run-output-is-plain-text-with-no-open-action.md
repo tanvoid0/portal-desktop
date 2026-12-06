@@ -1,7 +1,7 @@
 ---
 id: QA-300
 title: A dev server prints "ready on http://localhost:5187" in Run details but there is no way to open it
-status: fixed
+status: verified
 severity: polish
 kind: ux
 area: pipeline-runs/[id]
@@ -54,7 +54,17 @@ Other ids: none.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-07, tauri (throwaway instance 2, vite from the worktree at `9a0647e3`, debug exe `D:\build\qa-exe-main`). **Verified.** Fixture project "QA 300 fixture" in a temp folder, run with the project's Run button (`npm run dev`), then "View output". Scripts in the main checkout: `QA-300-verify.mjs` (live), `QA-300-verify-after.mjs` (ended, rail, project tab, copy), `QA-300-verify-edges.mjs`.
+
+- Linked, while running and after "success · exit 0": `http://localhost:5187`, `http://127.0.0.1:5188/a/b?x=1` (trailing full stop left out), `http://localhost:5187/ok`, and the URL on the last line.
+- Plain text: `https://example.com/x`, `http://localhost.evil.test`, `http://user@localhost:5187/secret`, the 192.168 address; `<img src=x onerror=alert(1)>` stays literal.
+- Click calls `plugin:opener|open_url` with `{"url":"http://localhost:5187/"}`; Portal stays on the page; the system browser gained a tab (Edge window title "and 6 more pages" to "and 7 more pages"). Middle click: no call, no navigation.
+- Same on `/pipeline-runs/[id]`, the `/pipeline-runs` rail and the project Actions > History detail.
+- "Command" copies `npm run dev`; "Output" copies the raw lines with no markup.
+- Keyboard: Tab from "Output" lands on the link with a visible outline, Enter opens it. A forced opener failure shows an error toast (opener intercepted for these two checks).
+- Link contrast: 4.74:1 light, 4.11:1 dark (the `text-primary` token, underlined).
+
+Shots: `QA-300-after-run-details-live-link.png`, `QA-300-after-run-details-ended-link.png`, `QA-300-after-pipeline-runs-rail-link.png`, `QA-300-after-project-actions-tab-link.png`, `QA-300-after-link-keyboard-focus.png`, `QA-300-after-open-failure-toast.png`, `QA-300-after-run-details-dark.png`.
 
 ## Owner decision (2026-12-06)
 

@@ -1,7 +1,7 @@
 ---
 id: QA-326
 title: Command Prompt / WSL tabs (shells without hooks) record a Command Block for every input-bar command that spins forever, with the echoed command and the prompt as its "output"
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: terminal (TerminalSession.svelte, Command Blocks panel)
@@ -61,4 +61,11 @@ Other ids: none.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-07, tauri (throwaway instance 2, vite from the worktree at `9a0647e3`, debug exe `D:\build\qa-exe-main`). **Verified.** Script: `QA-326-verify.mjs` in the main checkout (the probe of `QA-326.mjs`, shots renamed, plus the checks below); all pass, no console errors.
+
+- Command Prompt and WSL: 0 spinners 10 s after two input-bar `echo` commands; "0 total" and "Command blocks need shell integration, which this shell does not have..."; both outputs appear in the terminal.
+- PowerShell and Git Bash: both commands listed as finished blocks with their output, in the blocks view and after switching to the Terminal view and back.
+- Seen once and not reproduced: a PowerShell block with no command title (`QA-326-after-powershell-terminal-view-bottom.png`); three later fresh tabs doing the same steps had the title. The fix does not change the code path for shells with hooks.
+- Filed separately: QA-328 (black strip under the plain Terminal view; also in the before shot, so not from this fix).
+
+Shots: `QA-326-after-command-prompt-blocks-panel.png`, `QA-326-after-wsl-blocks-panel.png`, `QA-326-after-powershell-blocks-panel.png`, `QA-326-after-git-bash-blocks-panel.png`.

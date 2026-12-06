@@ -1,7 +1,7 @@
 ---
 id: QA-325
 title: Tasks List view - the per-row status-toggle button is an icon-only button with no accessible name (the Kanban one is "Toggle task status")
-status: fixed
+status: verified
 severity: minor
 kind: a11y
 area: tasks (TaskList.svelte)
@@ -54,4 +54,11 @@ Other ids: none (QA-295's "name the result" idea is not done: the name states th
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-07, tauri (throwaway instance 2, vite from the worktree at `9a0647e3`, debug exe `D:\build\qa-exe-main`). **Verified.** Script: `QA-325-verify.mjs` in the main checkout (the probe of `QA-325.mjs` unchanged, shot renamed so nothing is overwritten, plus the checks below).
+
+- `/tasks?view=list`: 0 visible buttons without a name (was 117), 119 buttons matching "Toggle task status" (was 0); `title` equals `aria-label` on each.
+- Fixture task: `Toggle task status: QA 325 parent task (To Do)`, one press `(In Progress)`, next `(Completed)`; the old name is gone each time. Its subtask row is named the same way. The fourth press (Cancelled) was not made.
+- Kanban view still has its "Toggle task status" buttons (44).
+- `/github/issues`: 0 unnamed buttons, but the list itself could not be shown ("Stored GitHub token can't be read" on this instance), so its row names were not seen live.
+
+Shots: `QA-325-after-list-view-status-toggle-named.png`, `QA-325-after-list-view-status-name-follows-status.png`, `QA-325-after-list-view-subtask-toggle-named.png`, `QA-325-after-github-issues.png`.
