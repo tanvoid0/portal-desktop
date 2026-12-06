@@ -32,7 +32,10 @@
   import PanelRight from '~icons/fa6-solid/table-columns';
   import type { TerminalTab } from '../stores/terminalStore';
   import type { TerminalConfig } from '../types';
-  import { resolveSessionSettings } from '../utils/resolveSessionSettings';
+  import {
+    resolveSessionSettings,
+    shellSupportsIntegration,
+  } from '../utils/resolveSessionSettings';
   import { TERMINAL_ICONS } from '../utils/shellIcons';
 
   interface Props {
@@ -242,6 +245,7 @@
                         <div class="min-h-0 flex-1">
                           <CommandBlocksPanel
                             tabId={tab.id}
+                            integrated={shellSupportsIntegration(sessionSettings.defaultShell)}
                             onRerun={(cmd) => handleRerun(tab.id, cmd)}
                             onExplain={(block) => sessionRefs[tab.id]?.explainError(block)}
                           />

@@ -33,8 +33,12 @@
     getExecutionStatusColor,
     getExecutionStatusIcon,
   } from '$lib/domains/projects/pipelines/utils/executionDisplay';
+  import { toast } from '$lib/utils/toast';
+  import { getErrorMessage } from '$lib/utils/errorMessage';
+  import { openExternalUrl } from '$lib/utils/tauri';
   import { copyRunText, isActive, rerun, stopRun } from '../runActions';
   import { runRequester, toTerminalText } from '../runOutput';
+  import { linkifyLocalUrls } from '../outputLinks';
   import { createWorkflowRunQuery } from '../queries/workflowRunQueries';
   import WorkflowTree from './WorkflowTree.svelte';
 
@@ -80,6 +84,7 @@
   const active = $derived(exec ? isActive(exec) : false);
   const requester = $derived(runRequester(exec?.triggeredBy));
   const text = $derived(toTerminalText(active ? live : (exec?.output ?? '')));
+  const segments = $derived(linkifyLocalUrls(text));
 
   // Load the run, then poll its status + live buffer once a second while it runs.
   $effect(() => {
@@ -127,6 +132,17 @@
   function onScroll() {
     if (!outputEl) return;
     follow = outputEl.scrollTop + outputEl.clientHeight >= outputEl.scrollHeight - 16;
+  }
+
+  // Through the system opener, never the webview itself: a plain click on the
+  // anchor would navigate Portal away from the app to the dev server.
+  async function openLink(e: Event, href: string) {
+    e.preventDefault();
+    try {
+      await openExternalUrl(href);
+    } catch (err) {
+      toast.error(getErrorMessage(err, `Could not open ${href}`));
+    }
   }
 
   async function stop() {
@@ -316,7 +332,14 @@
           <pre
             bind:this={outputEl}
             onscroll={onScroll}
-            class="max-h-[60vh] overflow-auto rounded bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap">{text}</pre>
+            class="max-h-[60vh] overflow-auto rounded bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap">{#each segments as { text, href }, i (i)}{#if href}<a
+                  {href}
+                  title="Open {href} in your browser"
+                  class="text-primary underline underline-offset-2 hover:no-underline"
+                  rel="noreferrer"
+                  onclick={(e) => void openLink(e, href)}
+                  onauxclick={(e) => e.preventDefault()}>{text}</a
+                >{:else}{text}{/if}{/each}</pre>
         </div>
       {:else if active}
         <p class="text-xs text-muted-foreground">Running… no output yet.</p>

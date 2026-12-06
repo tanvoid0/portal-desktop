@@ -118,6 +118,7 @@
 </script>
 
 <script lang="ts">
+  import { onMount, type Snippet } from 'svelte';
   import { createQueries, createQuery } from '@tanstack/svelte-query';
   import { Button } from '$lib/components/ui/button';
   import { Checkbox } from '$lib/components/ui/checkbox';
@@ -129,6 +130,23 @@
   import { fetchDriveStatus, fetchSyncDrives } from '../api/driveSyncApi';
   import { createProjectsQuery } from '../queries/projectQueries';
   import type { DriveProjectStatus } from '../generated/DriveProjectStatus';
+
+  interface Props {
+    /**
+     * Hands the page header this tab's primary action ("Copy / update selected", or
+     * Stop while a bulk copy runs), and null once the tab is left. The selection and
+     * the job live here, so the header renders what this component builds. Required:
+     * without it the tab has no way to start or stop a bulk copy.
+     */
+    onActions: (actions: Snippet | null) => void;
+  }
+
+  let { onActions }: Props = $props();
+
+  onMount(() => {
+    onActions(headerActions);
+    return () => onActions(null);
+  });
 
   const STORAGE_KEY = 'drive-sync:drive';
 
@@ -326,6 +344,18 @@
   }
 </script>
 
+{#snippet headerActions()}
+  {#if job.bulk}
+    <Button variant="outline" onclick={() => (job.stop = true)} disabled={job.stop}>
+      {job.stop ? 'Stopping after this one' : 'Stop'}
+    </Button>
+  {:else}
+    <Button onclick={copySelected} disabled={!idle || copyable.length === 0}>
+      <HardDrive class="mr-2 h-4 w-4" /> Copy / update selected ({copyable.length})
+    </Button>
+  {/if}
+{/snippet}
+
 <div class="space-y-4">
   <div class="flex flex-wrap items-center gap-2">
     <div class="w-full sm:w-96">
@@ -385,16 +415,8 @@
         <span class="text-sm tabular-nums" role="status">
           Copying {Math.min(job.done + 1, job.total)} of {job.total}
         </span>
-        <Button variant="outline" onclick={() => (job.stop = true)} disabled={job.stop}>
-          {job.stop ? 'Stopping after this one' : 'Stop'}
-        </Button>
-      {:else}
-        <Button onclick={copySelected} disabled={!idle || copyable.length === 0}>
-          Copy / update selected ({copyable.length})
-        </Button>
-        {#if needAttention}
-          <span class="text-sm text-muted-foreground">{needAttention} need attention</span>
-        {/if}
+      {:else if needAttention}
+        <span class="text-sm text-muted-foreground">{needAttention} need attention</span>
       {/if}
       {#if checking}
         <span class="text-sm text-muted-foreground tabular-nums">Checking {checking}...</span>

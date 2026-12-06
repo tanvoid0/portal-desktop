@@ -9,9 +9,11 @@
     tabId: string;
     onRerun?: (command: string) => void;
     onExplain?: (block: CapturedCommand) => void;
+    /** False for a shell without OSC 133 hooks (Command Prompt, WSL): it has no blocks to list. */
+    integrated?: boolean;
   }
 
-  let { tabId, onRerun, onExplain }: Props = $props();
+  let { tabId, onRerun, onExplain, integrated = true }: Props = $props();
 
   let blocks = $state<CapturedCommand[]>([]);
 
@@ -50,7 +52,12 @@
   <div class="min-h-0 flex-1 overflow-y-auto p-2">
     {#if blocks.length === 0}
       <div class="py-6 text-center text-xs text-muted-foreground">
-        No structured commands yet. Run commands in the terminal or use the input bar below.
+        {#if integrated}
+          No structured commands yet. Run commands in the terminal or use the input bar below.
+        {:else}
+          Command blocks need shell integration, which this shell does not have. Commands still run
+          in the terminal and from the input bar.
+        {/if}
       </div>
     {:else}
       <div class="space-y-2">

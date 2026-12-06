@@ -9,7 +9,7 @@
   import { commandHistoryStore } from '../../stores/commandHistoryStore';
   import { aiChatService } from '$lib/domains/ai/services/aiChatService';
   import { buildTerminalContext, buildExplainPrompt } from '../../services/terminalAiContext';
-  import { shellSupportsIntegration } from '../../utils/resolveSessionSettings';
+  import { inputBarAddsBlock, shellSupportsIntegration } from '../../utils/resolveSessionSettings';
   import { isTauriEnvironment } from '$lib/utils/tauri';
   import { toast } from '$lib/utils/toast';
 
@@ -66,18 +66,22 @@
     if (!currentProcess || !isTauri) return;
 
     // With shell integration (OSC 133) active, blocks are created/completed
-    // by the shell hooks — creating one here would duplicate it. Manual block
-    // only for shells without hooks (e.g. cmd.exe).
-    const hasIntegration = commandBlockStore.hasIntegration(currentProcess.id);
-    const blockId = hasIntegration
-      ? null
-      : commandBlockStore.addBlock(tabId, {
+    // by the shell hooks — creating one here would duplicate it. A shell with
+    // hooks that has not reported yet still gets a manual block. A shell without
+    // hooks (cmd.exe, WSL) gets none: it never reports the end, so the block would
+    // spin forever. It only loses the blocks view; the input bar still sends.
+    const blockId = inputBarAddsBlock(
+      settings.defaultShell,
+      commandBlockStore.hasIntegration(currentProcess.id)
+    )
+      ? commandBlockStore.addBlock(tabId, {
           command,
           output: '',
           source: 'pty',
           status: 'running',
           processId: currentProcess.id,
-        });
+        })
+      : null;
 
     TerminalService.startCommandTracking(command, tabId);
     // Completed (output, exit code, duration) when the shell reports its end, see onMount.

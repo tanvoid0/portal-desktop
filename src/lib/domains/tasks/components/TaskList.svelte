@@ -13,7 +13,7 @@
     getSubtaskCount,
     type TaskUiState,
   } from '../state/taskUi.svelte';
-  import { defaultDisplay, type TaskDisplay } from '../utils/taskDisplay';
+  import { defaultDisplay, taskStatusToggleLabel, type TaskDisplay } from '../utils/taskDisplay';
   import { stripMarkdown } from '../utils/stripMarkdown';
   import { taskStatusLabel, type Task, type TaskStatus } from '../types';
   import ContextMenuList from '$lib/components/menu/ContextMenuList.svelte';
@@ -135,6 +135,8 @@
                       variant="ghost"
                       size="sm"
                       class="h-8 w-8 p-0"
+                      aria-label={taskStatusToggleLabel(task.title, task.status)}
+                      title={taskStatusToggleLabel(task.title, task.status)}
                     >
                       <Icon
                         icon={display.icon(task)}
@@ -241,6 +243,8 @@
                         variant="ghost"
                         size="sm"
                         class="h-8 w-8 p-0"
+                        aria-label={taskStatusToggleLabel(subtask.title, subtask.status)}
+                        title={taskStatusToggleLabel(subtask.title, subtask.status)}
                       >
                         <Icon
                           icon={display.icon(subtask)}

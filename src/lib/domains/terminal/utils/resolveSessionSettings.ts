@@ -10,6 +10,17 @@ export function shellSupportsIntegration(shell?: string): boolean {
   return INTEGRATION_FAMILIES.has(resolveShellMetadata(shell).family);
 }
 
+/**
+ * Whether the input bar must add a "running" block itself for a command it sends.
+ * A shell with hooks adds and finishes its own blocks, so a second one would duplicate
+ * it. A shell without them (cmd.exe, a WSL distribution) never reports a command's end:
+ * a block added here would spin forever beside the plain terminal's own output. That tab
+ * only loses the blocks view (QA-317), so it gets no block (QA-326).
+ */
+export function inputBarAddsBlock(shell: string | undefined, integrationActive: boolean): boolean {
+  return !integrationActive && shellSupportsIntegration(shell);
+}
+
 /** Map a shell path/name to the executable the backend expects. */
 export function canonicalShellExecutable(shell?: string): string {
   switch (resolveShellMetadata(shell).family) {

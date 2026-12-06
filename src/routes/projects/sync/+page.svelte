@@ -5,7 +5,7 @@
 -->
 
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import { PageHeader, PageStats } from '$lib/components/shell';
   import type { PageStat } from '$lib/components/shell';
   import { Button } from '$lib/components/ui/button';
@@ -32,11 +32,16 @@
   import { syncAll, PHASE_LABEL } from '$lib/domains/projects/state/syncAll.svelte';
   import { syncTriage } from '$lib/domains/projects/state/syncTriage.svelte';
   import { openSteps } from '$lib/domains/projects/utils/syncTriage';
+  import { syncHeader } from '$lib/domains/projects/utils/syncTabs';
   import { coderProblems, openAllInCoder } from '$lib/domains/projects/utils/syncCoder';
 
   const syncStatus = createSyncStatusQuery();
   const projectsQuery = createProjectsQuery();
   let pwOpen = $state(false);
+  // Each tab owns its header action: Sync all is the Projects tab's, and the drive
+  // tab's "Copy / update selected" is handed up by DriveSync, which holds its state.
+  const header = $derived(syncHeader(syncAll.tab));
+  let driveActions = $state.raw<Snippet | null>(null);
 
   onMount(() => {
     breadcrumbActions.setCustomBreadcrumbs([
@@ -122,31 +127,37 @@
 
 <!-- No PageContainer: the app shell already provides the gutter and width cap. -->
 <div class="max-w-5xl space-y-4">
-  <PageHeader title="Sync projects" description="Back up env files, then pull and push every repo">
+  <PageHeader title="Sync projects" description={header.description}>
     {#snippet actions()}
-      {#if stuck.length > 1 && !syncAll.running}
-        <Button variant="ghost" onclick={() => openAllInCoder(stuck)}>
-          Open all in Coder ({stuck.length})
-        </Button>
-      {/if}
-      {#if syncTriage.ready.length}
-        <Button
-          variant="outline"
-          disabled={syncTriage.applyingAll || syncAll.running}
-          onclick={applyReady}
-        >
-          Apply all ready ({syncTriage.ready.length})
-        </Button>
+      {#if header.gitActions}
+        {#if stuck.length > 1 && !syncAll.running}
+          <Button variant="ghost" onclick={() => openAllInCoder(stuck)}>
+            Open all in Coder ({stuck.length})
+          </Button>
+        {/if}
+        {#if syncTriage.ready.length}
+          <Button
+            variant="outline"
+            disabled={syncTriage.applyingAll || syncAll.running}
+            onclick={applyReady}
+          >
+            Apply all ready ({syncTriage.ready.length})
+          </Button>
+        {/if}
       {/if}
       {#if syncAll.running}
+        <!-- The progress bar below shows on every tab, so the run can be cancelled from any. -->
         <Button variant="outline" onclick={() => syncAll.cancel()}>Cancel</Button>
-      {:else}
+      {:else if header.gitActions}
         <Button
           disabled={syncStatus.isPending || syncTriage.applying || syncAll.busy.length > 0}
           onclick={start}
         >
           <RefreshCw class="mr-2 h-4 w-4" /> Sync all
         </Button>
+      {/if}
+      {#if syncAll.tab === 'drive'}
+        {@render driveActions?.()}
       {/if}
     {/snippet}
   </PageHeader>
@@ -171,7 +182,7 @@
   </Tabs.Root>
 
   {#if syncAll.tab === 'drive'}
-    <DriveSync />
+    <DriveSync onActions={(actions) => (driveActions = actions)} />
   {:else if syncAll.tab === 'env'}
     <EnvBackupSection bind:filter={syncAll.envFilter} bind:lastRun={syncAll.envLastRun} />
   {:else}
