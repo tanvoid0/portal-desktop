@@ -1,6 +1,9 @@
 use crate::entities::user_preference;
 use crate::entities::user_preference::{ActiveModel, Entity, Model};
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    Set,
+};
 
 pub struct UserPreferenceRepository;
 
@@ -102,6 +105,18 @@ impl UserPreferenceRepository {
     pub async fn delete(db: &DatabaseConnection, id: i32) -> Result<(), sea_orm::DbErr> {
         Entity::delete_by_id(id).exec(db).await?;
         Ok(())
+    }
+
+    /// Delete every preference except the types in `keep`. Returns how many went.
+    pub async fn delete_all_except<C: ConnectionTrait>(
+        db: &C,
+        keep: &[&str],
+    ) -> Result<u64, sea_orm::DbErr> {
+        let result = Entity::delete_many()
+            .filter(user_preference::Column::PreferenceType.is_not_in(keep.iter().copied()))
+            .exec(db)
+            .await?;
+        Ok(result.rows_affected)
     }
 
     /// Find or create preference by type and context

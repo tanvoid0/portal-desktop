@@ -2,7 +2,7 @@
  * Pattern collector service for automatically recording learning events
  */
 
-import { learningService, isIntensitySkip } from './learningService';
+import { learningService, isIntensitySkip, isSecretSkip } from './learningService';
 import { toast } from '$lib/utils/toast';
 import { goto } from '$app/navigation';
 import type { LearnPatternRequest, PatternType } from '$lib/domains/learning/types';
@@ -39,6 +39,16 @@ const SETTINGS_PATTERNS: Record<SettingsItemKind, PatternType> = {
 
 export class PatternCollector {
   private enabled = true;
+  /** Commands typed with a leading space and not yet reported as run. */
+  private unremembered = new Set<string>();
+
+  /**
+   * Told what was typed. A leading space is the shell's "do not remember this", and it is
+   * gone by the time the command is learned (Portal trims, and bash reports it without).
+   */
+  noteTyped(typed: string): void {
+    if (typed.startsWith(' ') && typed.trim()) this.unremembered.add(typed.trim());
+  }
 
   /**
    * Enable or disable automatic pattern collection
@@ -65,27 +75,30 @@ export class PatternCollector {
   }
 
   /**
-   * learnPattern, tolerating the ML intensity gate. Richer pattern types are refused
-   * below "medium" intensity, which is the user's setting working as intended and not
-   * a failure (learningService already logs it at debug). Returns true when skipped so
-   * the caller can tell the user once; the write sequence carries on.
+   * learnPattern, tolerating the two deliberate refusals: richer pattern types below
+   * "medium" intensity, and data holding a credential. Neither is a failure
+   * (learningService logs them at debug). Returns which one, so the caller can tell the
+   * user once; the write sequence carries on.
    */
-  private async tryLearn(request: LearnPatternRequest): Promise<boolean> {
+  private async tryLearn(request: LearnPatternRequest): Promise<'intensity' | 'secret' | null> {
     try {
       await learningService.learnPattern(request);
-      return false;
     } catch (error) {
-      if (isIntensitySkip(error)) return true;
+      if (isIntensitySkip(error)) return 'intensity';
+      if (isSecretSkip(error)) return 'secret';
       log.error('Failed to learn pattern', { pattern_type: request.pattern_type, error });
-      return false;
     }
+    return null;
   }
 
   /**
    * Collect command pattern (from terminal)
    */
-  async collectCommandPattern(command: string, success: boolean, context?: string): Promise<void> {
-    if (!(await this.canCollect())) return;
+  async collectCommandPattern(typed: string, success: boolean, context?: string): Promise<void> {
+    const command = typed.trim();
+    // Taken off the list even when nothing is learned, so it covers this one run.
+    const unremembered = this.unremembered.delete(command) || typed.startsWith(' ');
+    if (unremembered || !command || !(await this.canCollect())) return;
 
     try {
       // Learn the command pattern
@@ -105,7 +118,9 @@ export class PatternCollector {
 
       log.debug('Command pattern collected', { command, success, context });
     } catch (error) {
-      log.error('Failed to collect command pattern', error);
+      // The command text stays out of the log: it is what was refused.
+      if (isSecretSkip(error)) log.info('A command holding a credential was not learned');
+      else log.error('Failed to collect command pattern', error);
     }
   }
 
@@ -117,10 +132,11 @@ export class PatternCollector {
 
     const { framework, packageManager, buildCommand, startCommand, devPort } = setup;
 
-    // One notice per submit, however many writes the intensity gate refused.
-    let skipped = false;
+    // One notice per submit, however many writes were refused.
+    const skipped = new Set<'intensity' | 'secret'>();
     const learn = async (request: LearnPatternRequest) => {
-      if (await this.tryLearn(request)) skipped = true;
+      const why = await this.tryLearn(request);
+      if (why) skipped.add(why);
     };
 
     try {
@@ -162,28 +178,38 @@ export class PatternCollector {
         });
       }
 
-      await learningService.recordEvent({
-        event_type: 'project_created',
-        event_data: {
-          framework,
-          package_manager: packageManager,
-          build_command: buildCommand ?? null,
-          start_command: startCommand ?? null,
-          dev_port: devPort ?? null,
-        },
-        outcome: 'success',
-        context,
-      });
+      try {
+        await learningService.recordEvent({
+          event_type: 'project_created',
+          event_data: {
+            framework,
+            package_manager: packageManager,
+            build_command: buildCommand ?? null,
+            start_command: startCommand ?? null,
+            dev_port: devPort ?? null,
+          },
+          outcome: 'success',
+          context,
+        });
+      } catch (error) {
+        if (!isSecretSkip(error)) throw error;
+        skipped.add('secret');
+      }
 
-      if (skipped) {
+      if (skipped.has('intensity')) {
         toast.show('Learning is off for project setups at the current ML intensity', {
           description:
             'This project was saved, but its setup was not remembered. Raise the intensity to Medium or higher in Learning settings.',
           action: { label: 'Open settings', onClick: () => void goto('/settings/learning') },
         });
       }
+      if (skipped.has('secret')) {
+        toast.show('Part of this setup was not remembered', {
+          description: 'It looks like it holds a password or token. The project itself was saved.',
+        });
+      }
 
-      log.debug('Project setup pattern collected', { ...setup, context });
+      log.debug('Project setup pattern collected', { framework, packageManager, context });
     } catch (error) {
       log.error('Failed to collect project setup pattern', error);
     }

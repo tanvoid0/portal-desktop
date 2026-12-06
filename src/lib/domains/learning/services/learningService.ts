@@ -13,9 +13,13 @@ import type {
   RecordLearningEventRequest,
   LearnPatternRequest,
   LearnPreferenceRequest,
+  ForgetSummary,
 } from '$lib/domains/learning/types';
 import { logger } from '$lib/domains/shared/services/logger';
 import { cache } from '$lib/domains/shared/services/cache';
+import { toast } from '$lib/utils/toast';
+import { getErrorMessage } from '$lib/utils/errorMessage';
+import { forgetAllLearning, forgetLearnedPattern } from '../api/learningDataApi';
 import { memoryService } from './memoryService';
 
 const log = logger.createScoped('LearningService');
@@ -26,6 +30,14 @@ const INTENSITY_SKIP_MESSAGE = 'not analyzed at current intensity';
 export function isIntensitySkip(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return message.includes(INTENSITY_SKIP_MESSAGE);
+}
+
+/** The refusal Rust returns for data that looks like it holds a credential. */
+const SECRET_SKIP_MESSAGE = 'looks like it holds a password or token';
+
+export function isSecretSkip(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes(SECRET_SKIP_MESSAGE);
 }
 
 class LearningService {
@@ -82,7 +94,7 @@ class LearningService {
         }
 
         // Small cleanup, proceed automatically
-        await memoryService.cleanup();
+        await this.cleanUpQuietly();
       } catch (error) {
         log.error('Scheduled cleanup failed', error);
       }
@@ -100,7 +112,7 @@ class LearningService {
 
           // Only auto-clean if minimal
           if (totalToDelete <= 50) {
-            await memoryService.cleanup();
+            await this.cleanUpQuietly();
           } else {
             log.info('Initial cleanup skipped - needs authorization', preview);
           }
@@ -110,6 +122,17 @@ class LearningService {
       },
       60 * 60 * 1000
     ); // 1 hour
+  }
+
+  /** A background cleanup says nothing when it works, and says so when it does not. */
+  private async cleanUpQuietly(): Promise<void> {
+    try {
+      const { errors } = await memoryService.cleanup();
+      if (errors.length > 0) toast.error('Part of the learning cleanup failed', errors.join('; '));
+    } catch (error) {
+      toast.error('The learning cleanup failed', getErrorMessage(error, String(error)));
+      throw error;
+    }
   }
 
   /**
@@ -140,7 +163,14 @@ class LearningService {
       log.info('Learning event recorded', { event_id: eventId });
       return eventId;
     } catch (error) {
-      log.error('Failed to record learning event', error);
+      // Refusing to store a credential is the filter working, not a failure.
+      if (isSecretSkip(error)) {
+        log.debug('Event not recorded: it holds a credential', {
+          event_type: request.event_type,
+        });
+      } else {
+        log.error('Failed to record learning event', error);
+      }
       throw error;
     }
   }
@@ -166,6 +196,10 @@ class LearningService {
       // failure. The text is matched on purpose: it is stable on the Rust side.
       if (isIntensitySkip(error)) {
         log.debug('Pattern skipped at current ML intensity', {
+          pattern_type: request.pattern_type,
+        });
+      } else if (isSecretSkip(error)) {
+        log.debug('Pattern not recorded: it holds a credential', {
           pattern_type: request.pattern_type,
         });
       } else {
@@ -279,6 +313,32 @@ class LearningService {
       });
     } catch (error) {
       log.error('Failed to mark pattern as important', error);
+      throw error;
+    }
+  }
+
+  /** Delete one learned item (and the activity entries holding the same data). */
+  async forgetPattern(patternId: number): Promise<number> {
+    try {
+      const events = await forgetLearnedPattern(patternId);
+      log.info('Forgot a learned item', { pattern_id: patternId, events });
+      this.invalidateSuggestions();
+      return events;
+    } catch (error) {
+      log.error('Failed to forget a learned item', error);
+      throw error;
+    }
+  }
+
+  /** Delete everything Portal learned. The user's learning settings stay. */
+  async forgetEverything(): Promise<ForgetSummary> {
+    try {
+      const summary = await forgetAllLearning();
+      log.info('Forgot everything learned', summary);
+      this.invalidateSuggestions();
+      return summary;
+    } catch (error) {
+      log.error('Failed to forget what was learned', error);
       throw error;
     }
   }

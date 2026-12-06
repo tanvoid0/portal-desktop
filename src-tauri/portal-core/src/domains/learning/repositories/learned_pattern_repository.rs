@@ -1,7 +1,8 @@
 use crate::entities::learned_pattern;
 use crate::entities::learned_pattern::{ActiveModel, Entity, Model};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    QueryOrder, Set,
 };
 
 pub struct LearnedPatternRepository;
@@ -105,9 +106,14 @@ impl LearnedPatternRepository {
     }
 
     /// Delete a pattern
-    pub async fn delete(db: &DatabaseConnection, id: i32) -> Result<(), sea_orm::DbErr> {
+    pub async fn delete<C: ConnectionTrait>(db: &C, id: i32) -> Result<(), sea_orm::DbErr> {
         Entity::delete_by_id(id).exec(db).await?;
         Ok(())
+    }
+
+    /// Delete every pattern, protected ones included. Returns how many went.
+    pub async fn delete_all<C: ConnectionTrait>(db: &C) -> Result<u64, sea_orm::DbErr> {
+        Ok(Entity::delete_many().exec(db).await?.rows_affected)
     }
 
     /// Find or create pattern by matching pattern_data

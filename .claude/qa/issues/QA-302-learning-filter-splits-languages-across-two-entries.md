@@ -1,7 +1,7 @@
 ---
 id: QA-302
 title: "Settings > Learning > Learned: languages you add today are filed under 'Project setup'; only old rows appear under 'Languages'"
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: settings/learning
@@ -36,7 +36,13 @@ manual - steps above. Fix direction: derive the filter group from what a row des
 
 ## Fix
 
-<!-- coder -->
+Root cause: the Learned filter and row tag came from the stored `pattern_type`, and Settings files added languages and package managers as `config`.
+
+- New `patternGroup()` in `describe.ts` derives the group from what the row describes: a settings-added language or package manager (has a `category`, no `field`) is "Languages" / "Package managers"; older `language` rows join the same "Languages" entry. Project-setup rows stay under "Project setup". The filter and the row tag both use it. Stored data is unchanged.
+
+Files: `src/lib/domains/settings/components/learning/{describe.ts,describe.test.ts,LearningPatternsTab.svelte}`.
+
+Checks: vitest `describe.test.ts` (new `patternGroup` cases), `pnpm check`, eslint and prettier on the touched files.
 
 ## Verification
 

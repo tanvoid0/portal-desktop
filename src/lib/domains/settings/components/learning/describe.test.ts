@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { LearnedPattern, LearningEvent } from '$lib/domains/learning';
 import {
   confidenceLabel,
+  cleanedText,
   confidenceLevel,
   describeEvent,
   describePattern,
+  forgottenOneText,
+  forgottenText,
   kindLabel,
   parseContext,
+  patternGroup,
   timesSeen,
 } from './describe';
 
@@ -190,6 +194,43 @@ describe('kindLabel', () => {
   });
 });
 
+describe('patternGroup', () => {
+  const settings = (data: Record<string, unknown>) =>
+    patternGroup(pattern({ pattern_data: data, context: 'category_web' }));
+
+  it('files a language added today with the older language rows', () => {
+    const added = settings({ language: 'Rust', category: 'Systems' });
+    const legacy = patternGroup(
+      pattern({ pattern_type: 'language' as LearnedPattern['pattern_type'] })
+    );
+    expect(added).toBe('language');
+    expect(legacy).toBe(added);
+    expect(kindLabel(added)).toBe('Languages');
+  });
+
+  it('files a package manager added in Settings under Package managers', () => {
+    const group = settings({ package_manager: 'pnpm', category: 'JavaScript' });
+    expect(group).toBe('package_manager');
+    expect(kindLabel(group)).toBe('Package managers');
+  });
+
+  it('keeps what a saved project taught under Project setup', () => {
+    expect(settings({ field: 'package_manager', value: 'pnpm', package_manager: 'pnpm' })).toBe(
+      'config'
+    );
+    expect(settings({ field: 'start_command', value: 'pnpm dev' })).toBe('config');
+    // A legacy whole-setup entry carries a package manager but no settings category.
+    expect(
+      patternGroup(pattern({ pattern_data: { framework: 'next', package_manager: 'npm' } }))
+    ).toBe('config');
+  });
+
+  it('leaves every other kind as it is stored', () => {
+    expect(patternGroup(pattern({ pattern_type: 'framework' }))).toBe('framework');
+    expect(patternGroup(pattern({ pattern_type: 'command' }))).toBe('command');
+  });
+});
+
 describe('describeEvent', () => {
   const event = (over: Partial<LearningEvent>): LearningEvent => ({
     id: 1,
@@ -216,6 +257,43 @@ describe('describeEvent', () => {
     expect(describeEvent(event({ event_data: { command: 'ls' } })).summary).toBe(
       'Ran “ls” in the Terminal'
     );
+  });
+});
+
+describe('forgottenText', () => {
+  it('says what was removed, with singulars', () => {
+    expect(forgottenText({ patterns: 12, events: 1, preferences: 0 })).toBe(
+      'Forgot 12 learned items, 1 activity entry'
+    );
+  });
+
+  it('does not claim a removal when there was nothing', () => {
+    expect(forgottenText({ patterns: 0, events: 0, preferences: 0 })).toBe(
+      'There was nothing to forget'
+    );
+  });
+});
+
+describe('cleanedText', () => {
+  it('counts merged duplicates apart from removed items', () => {
+    expect(cleanedText({ patterns_deleted: 1, events_deleted: 3, patterns_consolidated: 2 })).toBe(
+      'Removed 1 learned item and 3 activity entries. Merged 2 duplicates'
+    );
+    expect(cleanedText({ patterns_deleted: 0, events_deleted: 0, patterns_consolidated: 1 })).toBe(
+      'Merged 1 duplicate'
+    );
+    expect(cleanedText({ patterns_deleted: 0, events_deleted: 0, patterns_consolidated: 0 })).toBe(
+      'There was nothing to clean up'
+    );
+  });
+});
+
+describe('forgottenOneText', () => {
+  it('says what went with the item and what stays', () => {
+    expect(forgottenOneText(1)).toBe(
+      'Also removed 1 activity entry holding it. Terminal command history is not touched.'
+    );
+    expect(forgottenOneText(0)).toBe('Terminal command history is not touched.');
   });
 });
 

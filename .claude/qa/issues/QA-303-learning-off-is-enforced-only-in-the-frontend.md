@@ -1,7 +1,7 @@
 ---
 id: QA-303
 title: "Learning Off is checked only in the UI; the learn_pattern, record_learning_event, record_pattern_outcome and learn_preference rpc commands still record"
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: learning (Rust commands)
@@ -31,7 +31,16 @@ Call `/rpc/learn_pattern` with learning Off and read the pattern back. Fix direc
 
 ## Fix
 
-<!-- coder -->
+Root cause: only the frontend `patternCollector` read `ml_enabled`; the Rust write paths never did.
+
+- The gate is in `LearningService` (`learn_pattern`, `record_event`, `record_pattern_outcome`, `learn_preference`), so every caller of the four rpc commands goes through it. Off returns `Err("Learning is turned off, so nothing was recorded")`; a setting that cannot be read also refuses (fail closed) and is logged.
+- The user's own settings (on/off, level) no longer go through `learn_preference`, so they still save while learning is off. New `domains/learning/services/learning_settings.rs`; `get_ml_enabled` uses the same read as the gate.
+- `AutonomyService::record_action_outcome` skips only the learned pattern when learning is off, or when the setting cannot be read (logged); its approval record still stands and the call succeeds.
+- Frontend gate unchanged.
+
+Files: `src-tauri/portal-core/src/domains/learning/services/{learning_settings.rs,learning_service.rs,mod.rs}`, `src-tauri/portal-core/src/domains/autonomy/services/autonomy_service.rs`, `src-tauri/src/domains/learning/commands.rs`.
+
+Checks: `cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml learning` 8 passed (temp DB: off refuses all four writes and stores nothing, already-learned rows untouched, unreadable setting refuses, level saves while off, autonomy outcome not learned). `cargo check` of the app crate clean. Not run live against `/rpc`.
 
 ## Verification
 

@@ -49,6 +49,13 @@ export interface LearningEvent {
   created_at: string;
 }
 
+/** How much "Forget everything" removed. */
+export interface ForgetSummary {
+  patterns: number;
+  events: number;
+  preferences: number;
+}
+
 export interface Suggestion {
   pattern_id: number;
   pattern_data: Record<string, unknown>;

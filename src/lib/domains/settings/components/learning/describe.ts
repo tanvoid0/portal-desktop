@@ -8,7 +8,12 @@
  * Terminal commands are recorded but nothing reads them, and nothing records workflows or
  * code patterns yet.
  */
-import type { LearnedPattern, LearningEvent } from '$lib/domains/learning';
+import type {
+  CleanupStats,
+  ForgetSummary,
+  LearnedPattern,
+  LearningEvent,
+} from '$lib/domains/learning';
 
 export interface ParsedContext {
   framework: string | null;
@@ -50,6 +55,7 @@ const KIND_LABELS: Record<string, string> = {
   config: 'Project setup',
   framework: 'Frameworks',
   language: 'Languages',
+  package_manager: 'Package managers',
   command: 'Terminal commands',
   workflow: 'Workflows',
   code: 'Code',
@@ -57,6 +63,21 @@ const KIND_LABELS: Record<string, string> = {
 
 export function kindLabel(kind: string): string {
   return KIND_LABELS[kind] ?? titleize(kind);
+}
+
+/**
+ * The filter group (and row tag) of a pattern, from what it describes rather than only the
+ * stored kind. Languages and package managers added in Settings are filed as `config`, so
+ * going by the kind alone listed them under "Project setup" and split Languages in two.
+ */
+export function patternGroup(pattern: LearnedPattern): string {
+  const kind: string = pattern.pattern_type;
+  const data = pattern.pattern_data ?? {};
+  // A project-setup row names the field it is about; one added in Settings has a category.
+  if (kind !== 'config' || str(data.field) || !str(data.category)) return kind;
+  if (str(data.package_manager)) return 'package_manager';
+  if (str(data.language)) return 'language';
+  return kind;
 }
 
 /** Split a learned context (`fw_next.js_pm_pnpm`, `pm_npm`, `category_web`, `global`). */
@@ -293,6 +314,42 @@ export function confidenceLabel(successRate: number): string {
   const level = confidenceLevel(successRate);
   const name = level.charAt(0).toUpperCase() + level.slice(1);
   return `${name} confidence (${Math.round(successRate * 100)}%)`;
+}
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+const entries = (n: number): string => plural(n, 'activity entry', 'activity entries');
+
+/** What "Clean Up" says it did. A merged duplicate is not forgotten: one copy is still there. */
+export function cleanedText({
+  patterns_deleted,
+  patterns_consolidated,
+  events_deleted,
+}: Omit<CleanupStats, 'errors'>): string {
+  const removed = [
+    patterns_deleted && plural(patterns_deleted, 'learned item', 'learned items'),
+    events_deleted && entries(events_deleted),
+  ].filter(Boolean);
+  const parts = [
+    removed.length > 0 && `Removed ${removed.join(' and ')}`,
+    patterns_consolidated && `Merged ${plural(patterns_consolidated, 'duplicate', 'duplicates')}`,
+  ].filter(Boolean);
+  return parts.join('. ') || 'There was nothing to clean up';
+}
+
+/** Under the "Forgotten" toast: what went with the item, and what "Forget this" leaves. */
+export function forgottenOneText(events: number): string {
+  const kept = 'Terminal command history is not touched.';
+  return events > 0 ? `Also removed ${entries(events)} holding it. ${kept}` : kept;
+}
+
+/** What "Forget everything" says it removed. */
+export function forgottenText({ patterns, events, preferences }: ForgetSummary): string {
+  const parts = [
+    patterns && plural(patterns, 'learned item', 'learned items'),
+    events && entries(events),
+    preferences && plural(preferences, 'learned preference', 'learned preferences'),
+  ].filter(Boolean);
+  return parts.length > 0 ? `Forgot ${parts.join(', ')}` : 'There was nothing to forget';
 }
 
 export function timesSeen(frequency: number): string {

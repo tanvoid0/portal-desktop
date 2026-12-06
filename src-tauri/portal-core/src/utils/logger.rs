@@ -321,6 +321,22 @@ pub fn record_panic(message: &str) {
 /// Redact, then cap. This log is on disk and read by agents over MCP, so a
 /// credential must not survive into it.
 fn clean(message: &str) -> String {
+    let mut out = redact_credentials(message);
+    if out.len() > MAX_MESSAGE_BYTES {
+        let mut cut = MAX_MESSAGE_BYTES;
+        while !out.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let rest = out.len() - cut;
+        out.truncate(cut);
+        out.push_str(&format!("… [{rest} bytes cut]"));
+    }
+    out
+}
+
+/// `message` with whatever looks like a credential replaced by `[redacted]`. Best effort,
+/// by shape. Also what Learning asks before storing: text this would change is not learned.
+pub(crate) fn redact_credentials(message: &str) -> String {
     static RULES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         [
             // scheme://user:password@host
@@ -334,12 +350,63 @@ fn clean(message: &str) -> String {
             ),
             // password=…, "client_secret": "…", accessToken: Some("…")
             (
-                r#"(?i)\b([a-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|master[_-]?key))(["']?\s*[:=]\s*(?:Some\()?["']?)[^\s"'&,;(){}\[\]]{4,}"#,
+                r#"(?i)\b([a-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key|secret[_-]?key|access[_-]?key|private[_-]?key|master[_-]?key))(["']?\s*[:=]\s*(?:Some\()?["']?)[^\s"'&,;(){}\[\]]{4,}"#,
                 "${1}${2}[redacted]",
             ),
+            // DEPLOY_KEY=…, MY_SECRET_VALUE=…, DB_PWD=… Upper case only: environment names.
+            (
+                r#"\b((?:[A-Z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD|PASSWD)(?:_[A-Z0-9_]*)?|[A-Z0-9_]+_PWD)\s*=\s*["']?)[^\s"'$&;|<>(){}\[\]][^\s"']{2,}"#,
+                "${1}[redacted]",
+            ),
+            // Authorization: token …, Authorization: <a bare key>
+            (
+                r#"(?i)\b(authorization["']?\s*[:=]\s*["']?(?:bearer|basic|token|apikey|digest))\s+[^\s"'$\[]{6,}"#,
+                "${1} [redacted]",
+            ),
+            (
+                r#"(?i)\b(authorization["']?\s*:\s*["']?)[^\s"'$\[]{16,}"#,
+                "${1}[redacted]",
+            ),
+            // --password …, -Token …, `npm config set …_authToken …`
+            (
+                r#"(?i)((?:^|\s)--?[a-z0-9-]*(?:password|passwd|secret|token|api-?key|secret-?key|access-?key)\s+["']?)[^\s"'$\[(<>|&;-][^\s"']{3,}"#,
+                "${1}[redacted]",
+            ),
+            (
+                r#"(?i)\b(config(?:ure)?\s+(?:set\s+)?\S*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key)\S*\s+["']?)[^\s"'$\[(<>|&;-][^\s"']{3,}"#,
+                "${1}[redacted]",
+            ),
+            (
+                r#"(?i)\b(ConvertTo-SecureString\s+(?:-String\s+)?["'])[^"'$\[]{3,}"#,
+                "${1}[redacted]",
+            ),
+            // Tools that take a password after a short flag. Only these: `-p` is a port or
+            // "parents" almost everywhere else. mysql's is attached; a lone `-p` prompts.
+            (
+                r"\b((?:mysql|mysqldump|mysqladmin|mysqlsh|mysqlimport|mysqlcheck|mariadb|mariadb-dump|mariadb-admin)(?:\.exe)?\s(?:[^|;&\n]*?\s)?-p)[^\s\[]\S*",
+                "${1}[redacted]",
+            ),
+            (
+                r#"\b((?:sshpass|(?:docker|podman|az)\s+login|helm\s+registry\s+login|mongo|mongosh|sqlcmd)(?:\.exe)?\s(?:[^|;&\n]*?\s)?-[pP]\s*["']?)[^\s"'$\[-][^\s"']*"#,
+                "${1}[redacted]",
+            ),
+            (
+                r#"\b(redis-cli(?:\.exe)?\s(?:[^|;&\n]*?\s)?(?:-a|--pass)\s+["']?)[^\s"'$\[]{3,}"#,
+                "${1}[redacted]",
+            ),
+            (
+                r#"\b(curl(?:\.exe)?\s(?:[^|\n]*?\s)?(?:-u|--user)[\s=]*["']?[^\s"':\[]+:)[^\s"'$\[]{3,}"#,
+                "${1}[redacted]",
+            ),
+            // https://<token>@host
+            (r"(?i)\b(https?://)[a-z0-9_-]{20,}@", "${1}[redacted]@"),
             // Keys recognisable on their own.
             (
-                r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|agp_[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+)",
+                r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|agp_[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+)",
+                "[redacted]",
+            ),
+            (
+                r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*",
                 "[redacted]",
             ),
         ]
@@ -353,15 +420,6 @@ fn clean(message: &str) -> String {
         if pattern.is_match(&out) {
             out = pattern.replace_all(&out, *with).into_owned();
         }
-    }
-    if out.len() > MAX_MESSAGE_BYTES {
-        let mut cut = MAX_MESSAGE_BYTES;
-        while !out.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        let rest = out.len() - cut;
-        out.truncate(cut);
-        out.push_str(&format!("… [{rest} bytes cut]"));
     }
     out
 }

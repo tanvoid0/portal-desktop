@@ -14,6 +14,8 @@
   import {
     learningService,
     memoryService,
+    getSyncLearnedPatterns,
+    setSyncLearnedPatterns,
     type MLIntensity,
     type MemoryStats,
     type CleanupPreview,
@@ -35,6 +37,8 @@
   import LearningMemoryUsage from './learning/LearningMemoryUsage.svelte';
   import LearningDashboard from './learning/LearningDashboard.svelte';
   import { intensityOptions, intensityDescriptions } from './learning/intensity';
+  import { cleanedText, forgottenText } from './learning/describe';
+  import Cloud from '~icons/fa6-solid/cloud-arrow-up';
 
   const log = logger.createScoped('LearningSettings');
 
@@ -48,6 +52,11 @@
   let isSavingEnabled = $state(false);
   let isRefreshing = $state(false);
   let lastUpdate = $state<Date | null>(null);
+  // null: not read yet, or unreadable. Never shown as a guessed On or Off.
+  let syncPatterns = $state<boolean | null>(null);
+  let isSavingSync = $state(false);
+  // Bumped when this page deletes data, so the list below reloads.
+  let dataVersion = $state(0);
 
   const intensityIcons = { fast: Zap, light: Sparkles, medium: Brain, deep: Activity };
 
@@ -56,7 +65,7 @@
   async function loadSettings() {
     isLoading = true;
     try {
-      const [enabled, intensity, stats, preview] = await Promise.all([
+      const [enabled, intensity, stats, preview, sync] = await Promise.all([
         learningService.getMLEnabled().catch((error: unknown) => {
           toast.error('Could not read the learning setting', getErrorMessage(error, String(error)));
           return null;
@@ -64,7 +73,16 @@
         learningService.getMLIntensity(),
         memoryService.getStats().catch(warnAndUse('Could not load memory usage', null)),
         memoryService.getCleanupPreview().catch(warnAndUse('Could not preview the cleanup', null)),
+        getSyncLearnedPatterns().catch((error: unknown) => {
+          log.error('Failed to read the sync backup setting', error);
+          toast.error(
+            'Could not read the sync backup setting',
+            getErrorMessage(error, String(error))
+          );
+          return null;
+        }),
       ]);
+      syncPatterns = sync;
       enabledUnreadable = enabled === null;
       // Portal records nothing while the setting is unreadable, so show Off, not a guess.
       mlEnabled = enabled ?? false;
@@ -99,6 +117,49 @@
     }
   }
 
+  async function handleToggleSync(next: boolean) {
+    const previous = syncPatterns;
+    isSavingSync = true;
+    syncPatterns = next;
+    try {
+      await setSyncLearnedPatterns(next);
+      toast.success(
+        next
+          ? 'The next sync backup includes learned patterns'
+          : 'The next sync backup leaves learned patterns out'
+      );
+    } catch (error) {
+      log.error('Failed to save the sync backup setting', error);
+      toast.error(
+        'Could not change the sync backup setting',
+        getErrorMessage(error, String(error))
+      );
+      syncPatterns = previous;
+    } finally {
+      isSavingSync = false;
+    }
+  }
+
+  async function handleForgetAll() {
+    const confirmed = await confirmAction(
+      'This deletes everything Portal learned, including protected items, and the activity history. Your learning settings and Terminal history stay. Sync backups you already uploaded keep their copy. This cannot be undone.',
+      'Forget everything',
+      { confirmLabel: 'Forget everything', destructive: true }
+    );
+    if (!confirmed) return;
+
+    isRefreshing = true;
+    try {
+      toast.success(forgottenText(await learningService.forgetEverything()));
+    } catch (error) {
+      toast.error('Could not forget what was learned', getErrorMessage(error, String(error)));
+    } finally {
+      // Reload either way: a failure part way through may still have removed some.
+      dataVersion += 1;
+      await refreshStats();
+    }
+  }
+
   async function handleIntensityChange(newIntensity: MLIntensity) {
     try {
       mlIntensity = newIntensity;
@@ -130,12 +191,20 @@
 
     isRefreshing = true;
     try {
-      await memoryService.cleanup();
-      toast.success('Memory cleanup completed');
+      const done = await memoryService.cleanup();
+      if (done.errors.length > 0) {
+        toast.error(
+          'Part of the cleanup failed',
+          `${done.errors.join('; ')}. ${cleanedText(done)}.`
+        );
+      } else {
+        toast.success(cleanedText(done));
+      }
+      dataVersion += 1;
       await refreshStats();
     } catch (error) {
       log.error('Failed to cleanup memory', error);
-      toast.error('Failed to cleanup memory');
+      toast.error('Failed to cleanup memory', getErrorMessage(error, String(error)));
     } finally {
       isRefreshing = false;
     }
@@ -168,7 +237,8 @@
         <span class="font-medium text-foreground">What it records:</span>
         the framework, package manager, build and start commands and dev port you save on a project, the
         frameworks, languages and package managers you add in Settings, and the commands you run in the
-        Terminal.
+        Terminal. Anything that looks like it holds a password or token is left out, as is a command you
+        start with a space. That check is a best guess, so do not rely on it for secrets.
       </li>
       <li>
         <span class="font-medium text-foreground">Where it shows up:</span>
@@ -177,10 +247,10 @@
       </li>
       <li>
         <span class="font-medium text-foreground">Where it is kept:</span>
-        in Portal's database on this computer. If you use Online sync, the things it learned go with that
-        backup (the activity history does not). Turn learning off below and Portal records nothing new:
-        no project setups, nothing you add in Settings and no Terminal commands. What it already learned
-        stays and is still used until you clean it up.
+        in Portal's database on this computer. It goes into an Online sync backup only if you turn that
+        on under Online sync backup (off by default), and the activity history never does. Turn learning
+        off below and Portal records nothing new: no project setups, nothing you add in Settings and no
+        Terminal commands. What it already learned stays and is still used until you forget it.
       </li>
     </ul>
   </SettingsSection>
@@ -289,6 +359,42 @@
     {/if}
   </SettingsSection>
 
+  <SettingsSection
+    title="Online sync backup"
+    description="Whether what Portal learned goes into your backup"
+    icon={Cloud}
+  >
+    <div class="flex items-center justify-between gap-4">
+      <Label for="sync-learned" class="text-sm font-medium">
+        Include learned patterns in the Online sync backup
+      </Label>
+      <Switch
+        id="sync-learned"
+        bind:checked={() => syncPatterns === true, handleToggleSync}
+        disabled={syncPatterns === null || isSavingSync}
+      />
+    </div>
+
+    <p class="text-sm text-muted-foreground">
+      {#if syncPatterns === true}
+        On: everything listed under Learned, including the text of Terminal commands, goes into your
+        backup (encrypted with your sync password) and comes back when you restore it. The activity
+        history never goes in.
+      {:else if syncPatterns === false}
+        Off: learned patterns stay on this computer and are left out of your backup. Restoring such
+        a backup brings none back, and replaces what that computer had learned. Backups you uploaded
+        earlier still hold what was in them.
+      {:else if isLoading}
+        Reading the setting...
+      {:else}
+        Could not read this setting.
+      {/if}
+    </p>
+    {#if syncPatterns === null && !isLoading}
+      <Button variant="outline" size="sm" onclick={loadSettings}>Try again</Button>
+    {/if}
+  </SettingsSection>
+
   <LearningMemoryUsage
     {memoryStats}
     {cleanupPreview}
@@ -296,9 +402,10 @@
     {isRefreshing}
     onCleanup={handleCleanup}
     onRefresh={refreshStats}
+    onForgetAll={handleForgetAll}
   />
 
-  <LearningDashboard />
+  <LearningDashboard refreshToken={dataVersion} onChanged={refreshStats} />
 
   <Separator />
 

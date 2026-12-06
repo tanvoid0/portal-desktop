@@ -1,7 +1,7 @@
 ---
 id: QA-290
 title: Settings > Learning records Terminal commands verbatim but offers no way to delete one item or forget everything; the only per-row control is an unlabelled star
-status: open
+status: fixed
 severity: major
 kind: ux
 area: settings/learning
@@ -42,8 +42,23 @@ Manual, steps above. Did not press the star (would change instance data).
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Per the owner decision. Root cause: no delete command or control existed for learned data; the only row control was an icon-only star.
+
+- Each Learned row has "Forget this" (no confirmation) and a labelled "Protect from cleanup" switch that shows its state (replaces the star and its badge). Forgetting an item also deletes the activity entries holding it: those with the same data (a Terminal command), and the saved-project entry with the same field value for the same stack (a build command, a port). The toast says how many went and that Terminal command history is not touched.
+- "Forget everything" under Stored data, with a destructive confirmation: deletes learned patterns (protected ones too), activity and learned preferences, in one transaction; learning settings and Terminal history stay. The toast says how much went.
+- Both overwrite what they delete (`PRAGMA secure_delete` on the deleting connection) and then truncate the write-ahead log. Not covered: stale copies left in free space by ordinary deletes and updates made before this.
+- Future sync snapshots are `VACUUM INTO` copies of the live DB, so deleted rows are not in them. Backups already uploaded keep their copy (said in the confirmation).
+- Clean Up: the backend now reports how many learned items it removed (it always reported 0), counts activity trimmed over the cap, and lists any step that failed; the toast reports merged duplicates apart from removals and shows failures (the background cleanup does too).
+- New rpc `forget_learned_pattern` (returns the number of activity entries removed), `forget_all_learning`.
+
+Files: `src-tauri/portal-core/src/domains/learning/{repositories/*_repository.rs,services/memory_manager.rs}`, `src-tauri/src/domains/learning/commands.rs`, `src-tauri/src/lib.rs`, `src/lib/domains/learning/{api,utils,types,services/learningService.ts}`, `src/lib/domains/settings/components/{LearningSettings.svelte,learning/{LearningDashboard,LearningPatternsTab,LearningMemoryUsage}.svelte,learning/describe.ts}`.
+
+Checks: portal-core tests on a temp DB (forget one, forget everything keeps settings, a forgotten command is not in the next snapshot), vitest `describe.test.ts`, `cargo check`, `pnpm check`, eslint and prettier on the touched files. Not run in the app.
 
 ## Verification
 
 <!-- qa-tester: date, mode, what was rerun, result -->
+
+## Owner decision (2026-12-06)
+
+Unblocked by the QA-284 decision (a sync switch, default off). Build a per-row Delete ("Forget this"), a "Forget everything" with a confirmation, and replace the unlabelled star with a labelled protect toggle that shows its state. Deletion must also drop the row from future sync snapshots.

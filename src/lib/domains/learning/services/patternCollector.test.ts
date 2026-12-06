@@ -11,6 +11,7 @@ vi.mock('./learningService', () => ({
   },
   isIntensitySkip: (error: unknown) =>
     String(error instanceof Error ? error.message : error).includes('not analyzed at current'),
+  isSecretSkip: (error: unknown) => String(error).includes('holds a password or token'),
 }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$lib/utils/toast', () => ({ toast: { show: vi.fn() } }));
@@ -86,6 +87,24 @@ describe('PatternCollector learning switch', () => {
     getMLEnabled.mockRejectedValueOnce(new Error('database is locked'));
     expect(await collector.canCollect()).toBe(false);
     expect(await collector.canCollect()).toBe(true);
+  });
+
+  it('does not learn a command typed with a leading space', async () => {
+    const collector = new PatternCollector();
+    await collector.collectCommandPattern(' export A=1', true);
+    // Typed with the space, reported or tracked without it.
+    collector.noteTyped(' export B=2');
+    await collector.collectCommandPattern('export B=2', true);
+    expect(learnPattern).not.toHaveBeenCalled();
+
+    // The note covers that one run.
+    await collector.collectCommandPattern('export B=2', true);
+    collector.noteTyped('ls ');
+    await collector.collectCommandPattern('ls', true);
+    expect(learnPattern.mock.calls.map(([r]) => r.pattern_data)).toEqual([
+      { command: 'export B=2' },
+      { command: 'ls' },
+    ]);
   });
 
   it('keeps going when the ML intensity refuses a pattern kind', async () => {

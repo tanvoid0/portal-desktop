@@ -5,6 +5,7 @@
   import BlocksView from './BlocksView.svelte';
   import CommandInputBar from '../widgets/CommandInputBar.svelte';
   import { TerminalService } from '../../services/terminalService';
+  import { patternCollector } from '$lib/domains/learning';
   import { commandBlockStore, type CapturedCommand } from '../../stores/commandBlockStore';
   import { commandHistoryStore } from '../../stores/commandHistoryStore';
   import { aiChatService } from '$lib/domains/ai/services/aiChatService';
@@ -49,7 +50,10 @@
     void commandHistoryStore.loadFromBackend(tabId);
     // Each command's end is reported by the shell (OSC 133), not only the process exit.
     const stopListening = commandBlockStore.onCommandCompleted((done) => {
-      if (done.tabId === tabId) TerminalService.recordCompletedCommand(tabId, done);
+      if (done.tabId !== tabId) return;
+      // PowerShell and zsh report a leading space as typed, which keeps it from learning.
+      patternCollector.noteTyped(done.command);
+      TerminalService.recordCompletedCommand(tabId, done);
     });
     return () => {
       stopListening();

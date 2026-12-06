@@ -1,5 +1,8 @@
 use crate::database::DatabaseManager;
-use crate::domains::learning::services::{LearningService, MLIntensity, MemoryManager};
+use crate::domains::learning::services::learning_settings::ML_INTENSITY;
+use crate::domains::learning::services::{
+    LearningService, LearningSettings, MLIntensity, MemoryManager,
+};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tauri::command;
@@ -128,23 +131,16 @@ pub async fn set_ml_intensity(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<(), String> {
     let db = db_manager.get_connection();
-    let service = LearningService::with_default();
-
     let ml_intensity = MLIntensity::from_str(&intensity);
 
-    // Save to preferences
-    service
-        .learn_preference(
-            &db,
-            "ml_intensity".to_string(),
-            Some("global".to_string()),
-            serde_json::json!({ "intensity": ml_intensity.to_string() }),
-            Some("user_setting".to_string()),
-        )
-        .await
-        .map_err(|e| format!("Failed to save ML intensity: {}", e))?;
-
-    Ok(())
+    // A setting, not something learned: saved even while learning is off.
+    LearningSettings::save(
+        &db,
+        ML_INTENSITY,
+        serde_json::json!({ "intensity": ml_intensity.to_string() }),
+    )
+    .await
+    .map_err(|e| format!("Failed to save ML intensity: {}", e))
 }
 
 #[portal_rpc_macro::rpc]
@@ -152,22 +148,10 @@ pub async fn get_ml_enabled(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<bool, String> {
     let db = db_manager.get_connection();
-    let service = LearningService::with_default();
-
-    // Get enabled state from preferences
-    let preference = service
-        .get_preference(&db, "ml_enabled", Some("global"))
+    // The same read the write gate uses, so the switch and the gate cannot disagree.
+    LearningSettings::is_enabled(&db)
         .await
-        .map_err(|e| format!("Failed to get ML enabled state: {}", e))?;
-
-    if let Some(value) = preference {
-        if let Some(enabled) = value.get("enabled").and_then(|v| v.as_bool()) {
-            return Ok(enabled);
-        }
-    }
-
-    // Default to enabled
-    Ok(true)
+        .map_err(|e| format!("Failed to get ML enabled state: {}", e))
 }
 
 #[portal_rpc_macro::rpc]
@@ -176,21 +160,10 @@ pub async fn set_ml_enabled(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<(), String> {
     let db = db_manager.get_connection();
-    let service = LearningService::with_default();
-
-    // Save enabled state to preferences
-    service
-        .learn_preference(
-            &db,
-            "ml_enabled".to_string(),
-            Some("global".to_string()),
-            serde_json::json!({ "enabled": enabled }),
-            Some("user_setting".to_string()),
-        )
+    // A setting, not something learned: saved even while learning is off.
+    LearningSettings::set_enabled(&db, enabled)
         .await
-        .map_err(|e| format!("Failed to save ML enabled state: {}", e))?;
-
-    Ok(())
+        .map_err(|e| format!("Failed to save ML enabled state: {}", e))
 }
 
 #[portal_rpc_macro::rpc]
@@ -310,6 +283,7 @@ pub async fn cleanup_learning_data(
         "events_deleted": stats.events_deleted,
         "patterns_deleted": stats.patterns_deleted,
         "patterns_consolidated": stats.patterns_consolidated,
+        "errors": stats.errors,
     }))
 }
 
@@ -353,6 +327,47 @@ pub async fn get_cleanup_preview(
         "patterns_to_delete": preview.patterns_to_delete,
         "events_over_limit": preview.events_over_limit,
     }))
+}
+
+/// Delete one learned item ("Forget this"). Returns how many activity entries went with it.
+#[portal_rpc_macro::rpc]
+pub async fn forget_learned_pattern(
+    pattern_id: i32,
+    db_manager: tauri::State<'_, Arc<DatabaseManager>>,
+) -> Result<u64, String> {
+    let db = db_manager.get_connection();
+    MemoryManager::new().forget_pattern(&db, pattern_id).await
+}
+
+/// Delete everything Portal learned; the user's learning settings stay.
+#[portal_rpc_macro::rpc]
+pub async fn forget_all_learning(
+    db_manager: tauri::State<'_, Arc<DatabaseManager>>,
+) -> Result<Value, String> {
+    let db = db_manager.get_connection();
+    let stats = MemoryManager::new().forget_everything(&db).await?;
+    Ok(json!({
+        "events_deleted": stats.events_deleted,
+        "patterns_deleted": stats.patterns_deleted,
+        "preferences_deleted": stats.preferences_deleted,
+    }))
+}
+
+#[portal_rpc_macro::rpc]
+pub async fn get_sync_learned_patterns(
+    db_manager: tauri::State<'_, Arc<DatabaseManager>>,
+) -> Result<bool, String> {
+    let db = db_manager.get_connection();
+    LearningSettings::sync_includes_patterns(&db).await
+}
+
+#[portal_rpc_macro::rpc]
+pub async fn set_sync_learned_patterns(
+    enabled: bool,
+    db_manager: tauri::State<'_, Arc<DatabaseManager>>,
+) -> Result<(), String> {
+    let db = db_manager.get_connection();
+    LearningSettings::set_sync_includes_patterns(&db, enabled).await
 }
 
 #[portal_rpc_macro::rpc]
