@@ -1,7 +1,7 @@
 ---
 id: QA-200
 title: Dark theme error text (text-destructive) is dark red on near-black, 1.87:1
-status: fixed
+status: verified
 severity: major
 kind: a11y
 area: app-wide (seen on projects/sync External drive)
@@ -102,4 +102,43 @@ Button/Badge in dark, for label legibility.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-07, **verified**. Mode tauri: throwaway instance 2 (exe `D:\build\qa-exe-main`, built from main;
+vite from this worktree at 34212ab1; CDP :9223, rpc :18422). Contrast = computed text colour against
+every ancestor background composited, measured on the running screens (a screenshot pixel check on the
+validation message agrees: 6.16 vs 6.13). AA small text needs 4.5.
+
+| real element                                          | dark            | light           |
+| ----------------------------------------------------- | --------------- | --------------- |
+| Task form "Title is required" (card)                  | 6.13            | 6.96            |
+| Vault unlock dialog "Invalid master password"         | 6.67            | 6.61            |
+| Project menu "Delete", rest                           | 6.13            | 6.96            |
+| Project menu "Delete", focused (`/20` dark, `/10`)    | 4.53            | 5.86            |
+| `text-status-error` CPU/RAM percentages (card, page)  | 6.13 / 6.67     | 6.96 / 6.61     |
+| Credential delete confirm, rest / hover               | 6.38 / 5.29     | 6.67 / 5.69     |
+| Mongo delete confirm, rest / hover                    | 6.38 / 5.29     | 6.67 / 5.69     |
+| Mongo pane `Button variant=destructive` "Delete"      | 6.08            | 6.96            |
+| Settings > Theme destructive Button, rest / hover     | 5.83 / 5.83     | 6.96 / 5.94     |
+| Destructive Badge ("Error", GitHub "Needs reconnect") | 4.73            | 6.96            |
+| TaskTagInput tag remove (x), on hover (red fill)      | 6.38            | 6.67            |
+
+Lowest value anywhere: 4.53 (dark focused menu item), passing with a thin margin.
+Destructive dialogs were opened and cancelled only; both credential rows still there afterwards.
+
+Shots (main checkout `.claude/qa/shots/`): `QA-200-after-{title-required,vault-wrong-password,
+destructive-menu-item,credential-delete-confirm,mongo-delete-confirm,task-tag-remove-hover,
+task-form-validation,settings-theme,home}-{dark,light}.png`. The two `QA-200-after-blank-first-compile-*`
+shots were taken before vite finished its first compile and show nothing.
+Scripts: `.claude/qa/scripts/QA-200-live-*.mjs`.
+
+Mongo note: this branch's frontend predates QA-249, so against main's exe its editing switch errors
+("choose a database to enable editing for"). The pane was shown editable by faking only the `editable`
+flag in the `db_list_sources` reply (backend stayed read only), on mongod's own `local.startup_log`.
+
+Not reached: RedisPane confirm (no Redis server; same class string as the measured Mongo one);
+TemplateManager delete hover (`TemplateManager.svelte` is not imported anywhere, so no screen shows
+it); the External drive error row (drive screens left alone; same `text-destructive` token);
+Terminal and Disk error states (same `--status-error` value as the percentages above).
+
+Merge note: the branch is behind main. A `git merge-tree` dry run against main is clean and keeps
+`text-destructive-foreground` in both panes. On the unmerged branch `/ai/coder` still shows
+"500 each_key_duplicate": that is QA-280, whose fix (33c6ba32) is on main but not in the branch.
