@@ -1032,10 +1032,11 @@ fn bash_osc133_rcfile(system_bashrc: bool) -> String {
 ///   it) prints no start that nothing would ever end. The ST terminator comes from a variable because a `\` before
 ///   `${` would escape it (the ESC and ST bytes are made with `printf -v`: a `$'\e'`
 ///   in a command word is shown as a real ESC by `$BASH_COMMAND`, and a user's DEBUG
-///   trap that prints it would forge a marker). Older bash, or `shopt -u promptvars`, has no PS0 and
-///   keeps the DEBUG trap as the start; so does a shell whose PS0 was replaced
-///   after the rc ran (`arm` notices and switches back; it also takes our PS0 out
-///   when `promptvars` is switched off later, or it would print as text).
+///   trap that prints it would forge a marker). Older bash, or `shopt -u promptvars`,
+///   has no PS0 and keeps the DEBUG trap as the start. So does, from the next prompt
+///   on, a shell that switched `promptvars` off, replaced PS0, or no longer sends
+///   stderr, where PS0 is printed, to the same place as stdout (`2>/dev/null`, a
+///   stderr colouring filter): `arm` notices and takes our PS0 out.
 /// - The DEBUG trap fires for each simple command (every pipeline stage, every
 ///   `&&` operand), so `__portal_osc133_ready` lets only the first one after a
 ///   prompt name the command; a second `C` would rename a block. Everything the
@@ -1154,8 +1155,9 @@ __portal_osc133_precmd() {
 
 __portal_osc133_arm() {
   if [ "$__portal_osc133_ps0" = 1 ]; then
-    if ! shopt -q promptvars; then
-      PS0=${PS0#"$__portal_osc133_ps0text"}
+    if ! shopt -q promptvars || ! [ /dev/fd/1 -ef /dev/fd/2 ]; then
+      PS0=${PS0-}
+      PS0=${PS0//"$__portal_osc133_ps0text"/}
       __portal_osc133_ps0=0
     elif [[ ${PS0-} != *"$__portal_osc133_ps0text"* ]]; then
       __portal_osc133_ps0=0
@@ -2042,6 +2044,25 @@ mod shell_kind_tests {
             "{:?}",
             run.events
         );
+    }
+
+    #[test]
+    fn bash_hooks_start_blocks_from_the_trap_when_stderr_goes_elsewhere() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // PS0 is written to stderr, `C` and `B` to stdout: with stderr redirected the
+        // start never arrived and every command was left with an end alone.
+        let expected = [done("false", 1), done("(exit 3)", 3), done("exit 4", 4)];
+        let from_rc = run_through_bash(&bash, "exec 2>/dev/null\n", "false\n(exit 3)\nexit 4\n");
+        assert_eq!(from_rc.completed(), expected, "{:?}", from_rc.events);
+        assert_eq!(from_rc.started(), 3, "{:?}", from_rc.events);
+
+        let typed = run_through_bash(&bash, "", "exec 2>/dev/null\nfalse\n(exit 3)\nexit 4\n");
+        let mut after_exec = vec![done("exec 2>/dev/null", 0)];
+        after_exec.extend(expected);
+        assert_eq!(typed.completed(), after_exec, "{:?}", typed.events);
+        assert_eq!(typed.started(), 4, "{:?}", typed.events);
     }
 
     #[test]
