@@ -73,7 +73,10 @@
     --muted-foreground: 0 0% 45.1%;
     --accent: 0 0% 96.1%;
     --accent-foreground: 0 0% 9%;
-    --destructive: 0 84.2% 60.2%;
+    /* One red serves as text, border, tint AND solid fill (white label), so it has to
+       clear 4.5:1 for both jobs. QA-200: the old 60% lightness gave 3.57:1 as text and
+       3.76:1 under a white button label. Checked by themeContrast.test.ts. */
+    --destructive: 0 72% 40%;
     --destructive-foreground: 0 0% 98%;
     --diff-add: 142 71% 45%;
     --diff-add-foreground: 142 72% 29%;
@@ -118,7 +121,8 @@
     --status-success-bg: 142 76% 96%;
     --status-warning: 38 92% 50%;
     --status-warning-bg: 38 92% 96%;
-    --status-error: 0 84.2% 60.2%;
+    /* Used as text and as bar/dot fills (never under a label): same red as --destructive. */
+    --status-error: 0 72% 40%;
     --status-error-bg: 0 84.2% 96%;
     --status-info: 217 91% 60%;
     --status-info-bg: 217 91% 96%;
@@ -159,8 +163,12 @@
     --muted-foreground: 0 0% 63.9%;
     --accent: var(--sidebar-accent);
     --accent-foreground: var(--sidebar-accent-foreground);
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: var(--sidebar-foreground);
+    /* A light red: it is the colour of error text on near-black (QA-200: the old dark red,
+       30.6% lightness, was 1.87:1). The vendored Button/Badge already dim it for fills
+       (dark:bg-destructive/60, /70) under a white label, so a solid fill takes a dark
+       label instead: --destructive-foreground. Checked by themeContrast.test.ts. */
+    --destructive: 0 94% 70.5%;
+    --destructive-foreground: 0 0% 9%;
     --diff-add: 142 69% 58%;
     --diff-add-foreground: 142 69% 62%;
     --diff-del: 0 91% 71%;
@@ -189,7 +197,7 @@
     --status-success-bg: 142 76% 20%;
     --status-warning: 38 92% 50%;
     --status-warning-bg: 38 92% 20%;
-    --status-error: 0 62.8% 50%;
+    --status-error: 0 94% 70.5%;
     --status-error-bg: 0 62.8% 20%;
     --status-info: 217 91% 60%;
     --status-info-bg: 217 91% 20%;

@@ -1286,6 +1286,25 @@ struct Cmp {
     drive_only: BTreeSet<String>,
 }
 
+impl Cmp {
+    /// What an unfinished copy can be trusted for. Not for files it lacks: a copy
+    /// that stopped early may have removed one before its replacement arrived (a
+    /// case rename, a file turned folder). Not, when another PC made it (`theirs`),
+    /// for a repo only the drive has, which may be half there.
+    fn trusted(&self, rel: &str, theirs: bool) -> bool {
+        self.drive.files.contains_key(rel)
+            && (!theirs || repo_of(&self.repos, rel).is_none_or(|(r, _)| r.local.is_some()))
+    }
+
+    /// A repo only the drive has, holding commits or files this PC lacks.
+    fn only_there(&self, r: &Repo) -> bool {
+        let holds = |rel| repo_of(&self.repos, rel).is_some_and(|(o, _)| o.rel == r.rel);
+        r.local.is_none()
+            && r.drive.is_some()
+            && (r.drive_ahead > 0 || self.drive_only.iter().any(|rel| holds(rel)))
+    }
+}
+
 fn differs(a: &(u64, i64), b: &(u64, i64), slack: i64) -> bool {
     a.0 != b.0 || (a.1 - b.1).abs() > slack
 }
@@ -1476,7 +1495,7 @@ fn compare(
     })
 }
 
-fn report(local: &Path, cmp: &Cmp) -> Result<DriveProjectStatus, String> {
+fn report(local: &Path, cmp: &Cmp, unfinished: bool) -> Result<DriveProjectStatus, String> {
     let mut s = DriveProjectStatus::of(DriveSyncState::InSync);
     for r in &cmp.repos {
         s.local_ahead += r.local_ahead;
@@ -1514,7 +1533,12 @@ fn report(local: &Path, cmp: &Cmp) -> Result<DriveProjectStatus, String> {
         }
     }
     s.local_only_files = cmp.local_only.len();
-    s.drive_only_files = cmp.drive_only.len();
+    // An unfinished copy's missing files are not drive-side deletions to pull.
+    s.drive_only_files = cmp
+        .drive_only
+        .iter()
+        .filter(|rel| !unfinished || cmp.drive.files.contains_key(*rel))
+        .count();
     let unpulled = s.drive_only_files > 0 || s.drive_ahead > 0;
     let unpushed = s.local_only_files > 0 || s.local_ahead > 0;
     s.state = match (unpulled, unpushed) {
@@ -1527,6 +1551,85 @@ fn report(local: &Path, cmp: &Cmp) -> Result<DriveProjectStatus, String> {
 }
 
 // ── Status ───────────────────────────────────────────────────────────────────
+
+const UNFINISHED: &str = "The last copy to the drive did not finish";
+
+/// In every message whose way out is on the PC that started the copy.
+const THERE: &str = "(\"Update drive\" there)";
+
+/// The host that started an unfinished copy, when that was not this PC. By host
+/// name: a copy from a folder since moved on this PC is still ours.
+fn other_pc<'a>(writer: Option<&'a str>, me: &str) -> Option<&'a str> {
+    let host = writer.and_then(|w| w.split('|').next()).unwrap_or_default();
+    if me.split('|').next() == Some(host) {
+        return None;
+    }
+    Some(if host.is_empty() { "another PC" } else { host })
+}
+
+/// [`UNFINISHED`], naming the other PC that started the copy.
+fn unfinished_note(other: Option<&str>) -> String {
+    match other {
+        Some(host) => format!("{UNFINISHED} (started on {host})"),
+        None => UNFINISHED.to_string(),
+    }
+}
+
+/// Another PC's copy that cannot even be compared: it has what is missing.
+fn unchecked(host: &str, e: &str) -> String {
+    format!("{UNFINISHED} (started on {host}) and the drive copy cannot be checked ({e}). Finish the copy on {host} first {THERE}. Overwrite the drive only if that PC cannot.")
+}
+
+/// Refs and remotes that [`Tips`] does not follow, as comparable lines.
+/// `refs/remotes` is left out: a fetch brings it back.
+fn extras(repo: &Path) -> Result<BTreeSet<String>, String> {
+    let format = "--format=%(objectname) %(refname)";
+    let mut out: BTreeSet<String> = git_at(repo, None, &["for-each-ref", format])?
+        .lines()
+        .filter(|l| {
+            l.split_once(' ').is_some_and(|(_, name)| {
+                name != "refs/stash"
+                    && !name.starts_with("refs/heads/")
+                    && !name.starts_with("refs/remotes/")
+            })
+        })
+        .map(str::to_string)
+        .collect();
+    // A half copy may not have the config yet.
+    if gitdir(repo).is_some_and(|g| g.join("config").is_file()) {
+        let config = git_at(repo, None, &["config", "--local", "--list", "-z"])?;
+        let remotes = config.split('\0').filter(|e| {
+            let key = e.split('\n').next().unwrap_or("");
+            key.starts_with("remote.") && key.ends_with(".url")
+        });
+        out.extend(remotes.map(str::to_string));
+    }
+    Ok(out)
+}
+
+/// What another PC's unfinished copy left on the drive that merging cannot bring
+/// here and updating would remove, with what to do about it.
+fn stranded(local: &Path, replica: &Path, cmp: &Cmp, host: &str) -> Result<Option<String>, String> {
+    let note = |what: &str| {
+        format!("{UNFINISHED} (started on {host}), and the drive holds {what} this PC does not have. Finish the copy on {host} {THERE}, or overwrite the drive.")
+    };
+    for r in &cmp.repos {
+        if cmp.only_there(r) {
+            return Ok(Some(note("a repository (maybe only half there)")));
+        }
+        let (Some(here), Some(there)) = (&r.local, &r.drive) else {
+            continue;
+        };
+        // With new commits there is something to merge first; this is asked again after.
+        if r.drive_ahead == 0 && there.heads.keys().any(|b| !here.heads.contains_key(b)) {
+            return Ok(Some(note("branches")));
+        }
+        if !extras(&join(replica, &r.rel))?.is_subset(&extras(&join(local, &r.rel))?) {
+            return Ok(Some(note("tags, notes, other refs or remotes")));
+        }
+    }
+    Ok(None)
+}
 
 pub fn status(local: &Path, mount: &Path) -> Result<DriveProjectStatus, String> {
     use DriveSyncState as S;
@@ -1569,23 +1672,32 @@ pub fn status(local: &Path, mount: &Path) -> Result<DriveProjectStatus, String> 
     }
     let me = owner(local);
     let state = load_state(mount, &t.key);
-    let compared =
-        compare(local, &replica, &foreign, state.get(&me)).and_then(|c| report(local, &c));
-    let unfinished = "The last copy to the drive did not finish";
+    let other = entry
+        .in_progress
+        .then(|| other_pc(entry.writer.as_deref(), &me))
+        .flatten();
+    let compared = compare(local, &replica, &foreign, state.get(&me)).and_then(|c| {
+        let held = match other {
+            Some(host) => stranded(local, &replica, &c, host)?,
+            None => None,
+        };
+        Ok((report(local, &c, entry.in_progress)?, held))
+    });
     let mut s = match compared {
-        Ok(mut s) if entry.in_progress => {
-            // Our own half-finished copy is just stale, unless the drive has
-            // something we lack.
-            let mine = entry.writer.as_deref() == Some(me.as_str());
-            s.state = if mine && s.drive_ahead == 0 && s.drive_only_files == 0 {
+        Ok((mut s, held)) if entry.in_progress => {
+            // A half-finished copy, ours or another PC's, is just stale unless the
+            // drive has something we lack. Then updating the drive loses nothing, so
+            // it must be offered: were only the writer's own PC trusted, merge and
+            // update would each tell the other PC to go first (QA-240).
+            s.state = if held.is_none() && s.drive_ahead == 0 && s.drive_only_files == 0 {
                 S::DriveBehind
             } else {
                 S::Diverged
             };
-            s.note = Some(unfinished.into());
+            s.note = held.or_else(|| Some(unfinished_note(other)));
             s
         }
-        Ok(mut s) => {
+        Ok((mut s, _)) => {
             if !entry.failed.is_empty() {
                 if s.state == S::InSync {
                     s.state = S::DriveBehind;
@@ -1599,9 +1711,13 @@ pub fn status(local: &Path, mount: &Path) -> Result<DriveProjectStatus, String> 
             }
             s
         }
-        Err(e) if entry.in_progress => {
-            DriveProjectStatus::noted(S::Error, format!("{unfinished}: {e}"))
-        }
+        Err(e) if entry.in_progress => DriveProjectStatus::noted(
+            S::Error,
+            match other {
+                Some(host) => unchecked(host, &e),
+                None => format!("{UNFINISHED}: {e}"),
+            },
+        ),
         Err(e) => DriveProjectStatus::noted(S::Error, e),
     };
     s.drive_folder = Some(t.key);
@@ -1635,6 +1751,17 @@ fn remove_file(p: &Path) -> io::Result<()> {
     match fs::remove_file(p) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         other => other,
+    }
+}
+
+/// Git objects are read-only, which can stop Windows deleting their folder.
+fn unlock_tree(dir: &Path) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => unlock_tree(&entry.path()),
+            Ok(kind) if kind.is_file() => drop(make_writable(&entry.path())),
+            _ => {}
+        }
     }
 }
 
@@ -1862,7 +1989,14 @@ pub fn to_drive_confirmed(
         }
     } else if !force && occupied {
         let s = status(local, mount)?;
+        // A note saying which PC has to finish the copy is the whole answer.
+        let there = s.note.as_deref().is_some_and(|n| n.contains(THERE));
         match s.state {
+            DriveSyncState::LocalBehind | DriveSyncState::Diverged | DriveSyncState::Error
+                if there =>
+            {
+                return Err(s.note.unwrap_or_default());
+            }
             DriveSyncState::LocalBehind | DriveSyncState::Diverged => {
                 return Err(
                     "The drive has changes this PC does not have. Update this PC first, or overwrite the drive."
@@ -2488,13 +2622,49 @@ fn pull_repo(local: &Path, drive: &Path, label: &str, log: &mut Log) -> Result<(
 /// A repo that exists only on the drive. A fresh `init` plus fetch, so the
 /// drive's config and hooks never reach this PC.
 fn adopt_repo(local: &Path, drive: &Path, label: &str, log: &mut Log) -> Result<(), String> {
-    if !drive.join(".git").is_dir() || local.join(".git").exists() {
+    if !drive.join(".git").is_dir() || !gone(&local.join(".git")) {
         log.conflicts.push(format!(
             "{label}this repository exists only on the drive. Set it up here by hand."
         ));
         return Ok(());
     }
     let theirs = tips(drive)?;
+    // The folders about to be made, deepest first.
+    let made: Vec<&Path> = local.ancestors().take_while(|p| gone(p)).collect();
+    let mut new = Log::default();
+    let done = create_repo(local, drive, &theirs, label, &mut new);
+    log.conflicts.append(&mut new.conflicts);
+    log.failures.append(&mut new.failures);
+    let Err(e) = done else {
+        // Only now: notes about a repository that is then removed would mislead.
+        log.notes.append(&mut new.notes);
+        return Ok(());
+    };
+    // A leftover `.git` blocks every later adopt, and overwriting the drive would
+    // then replace its history with it (QA-350). The guard above proves it is ours.
+    let ours = local.join(".git");
+    unlock_tree(&ours);
+    match fs::remove_dir_all(&ours) {
+        Err(left) if left.kind() != io::ErrorKind::NotFound => {
+            Err(format!("{e}. Remove {} by hand: {left}", ours.display()))
+        }
+        _ => {
+            // Never `_all`: what was written here during a long fetch stays.
+            for dir in made {
+                let _ = fs::remove_dir(dir);
+            }
+            Err(e)
+        }
+    }
+}
+
+fn create_repo(
+    local: &Path,
+    drive: &Path,
+    theirs: &Tips,
+    label: &str,
+    log: &mut Log,
+) -> Result<(), String> {
     fs::create_dir_all(local).map_err(|e| e.to_string())?;
     let git = |args: &[&str]| git_at(local, Some(drive), args);
     git(&["init", "-q"])?;
@@ -2524,9 +2694,10 @@ fn adopt_repo(local: &Path, drive: &Path, label: &str, log: &mut Log) -> Result<
     if !url.is_empty() && !url.starts_with('-') {
         git(&["remote", "add", "origin", url])?;
     }
+    pull_repo(local, drive, label, log)?;
     log.notes
         .push(format!("{label}repository created from the drive"));
-    pull_repo(local, drive, label, log)
+    Ok(())
 }
 
 /// Brings drive changes to this PC. Local work is never destructively
@@ -2541,9 +2712,7 @@ pub fn to_local(local: &Path, mount: &Path) -> Result<DriveSyncResult, String> {
         Some(entry) if !vacant(&replica, "", &foreign) => entry,
         _ => return Err("This project is not on the drive yet".into()),
     };
-    if entry.in_progress {
-        return Err("The last copy to the drive did not finish. Update the drive first.".into());
-    }
+    let unfinished = entry.in_progress;
     if is_repo(local) {
         if let Some(why) = busy(local)? {
             return Err(format!("This repository is not ready: {why}"));
@@ -2552,7 +2721,36 @@ pub fn to_local(local: &Path, mount: &Path) -> Result<DriveSyncResult, String> {
     let me = owner(local);
     let mut state = load_state(mount, &t.key);
     let base = state.get(&me).cloned();
-    let before = compare(local, &replica, &foreign, base.as_ref())?;
+    let other = unfinished
+        .then(|| other_pc(entry.writer.as_deref(), &me))
+        .flatten();
+    let before = compare(local, &replica, &foreign, base.as_ref()).map_err(|e| match other {
+        Some(host) => unchecked(host, &e),
+        None if unfinished => format!("{UNFINISHED} and the drive copy cannot be checked ({e}). Overwrite the drive to replace it."),
+        None => e,
+    })?;
+    // An unfinished copy is merged for what it adds. Refusing outright (as this once
+    // did) left only "Overwrite drive" once the drive had changes (QA-240); the copy
+    // itself is finished by updating the drive.
+    if unfinished {
+        let theirs = other.is_some();
+        let adds = before
+            .drive_only
+            .iter()
+            .any(|rel| before.trusted(rel, theirs))
+            || before
+                .repos
+                .iter()
+                .any(|r| r.drive_ahead > 0 && (r.local.is_some() || !theirs));
+        if !adds {
+            if let Some(host) = other {
+                if let Some(why) = stranded(local, &replica, &before, host)? {
+                    return Err(why);
+                }
+            }
+            return Err(format!("{UNFINISHED}, and the drive has nothing this PC lacks. Update the drive to finish it."));
+        }
+    }
     sweep(local, &before.local);
     sweep(&replica, &before.drive);
     for r in &before.repos {
@@ -2566,13 +2764,20 @@ pub fn to_local(local: &Path, mount: &Path) -> Result<DriveSyncResult, String> {
     }
 
     let mut log = Log::default();
-    for r in before.repos.iter().filter(|r| r.drive_ahead > 0) {
+    let bring = |r: &&Repo| r.drive_ahead > 0 || (other.is_some() && before.only_there(r));
+    for r in before.repos.iter().filter(bring) {
         let (lp, dp) = (join(local, &r.rel), join(&replica, &r.rel));
         let label = if r.rel.is_empty() {
             String::new()
         } else {
             format!("{}: ", r.rel)
         };
+        if other.is_some() && r.local.is_none() {
+            log.conflicts.push(format!(
+                "{label}only on the drive, and its copy did not finish: left alone"
+            ));
+            continue;
+        }
         let done = if has_link(local, &r.rel) {
             Err("a link is in the way".to_string())
         } else if r.local.is_some() {
@@ -2598,8 +2803,12 @@ pub fn to_local(local: &Path, mount: &Path) -> Result<DriveSyncResult, String> {
 
     let mut trees = Trees::default();
     let mut tracked: HashMap<String, HashSet<String>> = HashMap::new();
-    let (mut files_copied, mut bytes_copied, mut waiting) = (0, 0, 0);
+    let (mut files_copied, mut bytes_copied, mut waiting, mut deferred) = (0, 0, 0, 0);
     for rel in todo {
+        if unfinished && !after.trusted(rel, other.is_some()) {
+            deferred += 1;
+            continue;
+        }
         if touched.contains(&rel.to_lowercase()) {
             log.conflicts
                 .push(format!("{rel}: changed on this PC and on the drive"));
@@ -2671,6 +2880,11 @@ pub fn to_local(local: &Path, mount: &Path) -> Result<DriveSyncResult, String> {
             "{waiting} committed files arrive once that history is merged"
         ));
     }
+    if deferred > 0 {
+        log.notes.push(format!(
+            "{deferred} files missing or half there on the drive were left alone until its copy finishes"
+        ));
+    }
 
     // Record what now matches, so a later one-sided edit is seen as one-sided.
     let end = compare(local, &replica, &foreign, base.as_ref())?;
@@ -2700,9 +2914,14 @@ pub fn to_local(local: &Path, mount: &Path) -> Result<DriveSyncResult, String> {
     }
     state.insert(me, next);
     write_meta(mount, &state_file(&t.key), &state)?;
+    let status = final_status(local, mount);
+    if unfinished && status.state == DriveSyncState::DriveBehind {
+        log.notes
+            .push(format!("{UNFINISHED}. Update the drive to finish it."));
+    }
 
     Ok(DriveSyncResult {
-        status: final_status(local, mount),
+        status,
         notes: cap(log.notes),
         conflicts: cap(log.conflicts),
         failures: cap(log.failures),
