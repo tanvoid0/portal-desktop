@@ -15,6 +15,16 @@ const CANDIDATES: [&str; 3] = [
     ".portal/pipeline.json",
 ];
 
+/// Names `foreach.as` may not take (any case): Portal's placeholders, run controls, process-critical env.
+#[rustfmt::skip]
+const RESERVED_ITEM_VARS: &[&str] = &[
+    "PROJECT_PATH", "CWD", "WORKING_DIR", "PROJECT_NAME", "PACKAGE_MANAGER", "PROJECT_ID",
+    "BUILD_COMMAND", "START_COMMAND", "TEST_COMMAND", "FRAMEWORK",
+    "CI", "RELEASE_DRY_RUN", "BUMP",
+    "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "WINDIR", "HOME", "USERPROFILE", "TEMP", "TMP",
+    "SHELL", "NODE_OPTIONS",
+];
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct PipelineFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -78,7 +88,8 @@ pub struct ForEach {
     /// pipeline.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items_file: Option<String>,
-    /// Env var each item is injected into (default `ITEM`).
+    /// Env var each item is injected into (default `ITEM`). `parse` rejects a
+    /// malformed or reserved name.
     #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
     pub as_var: Option<String>,
 }
@@ -174,8 +185,27 @@ pub fn parse(raw: &str) -> Result<PipelineFile, String> {
         if let Some(dup) = first_duplicate(&fe.items) {
             return Err(format!("foreach on '{}' repeats item '{dup}'", step.action));
         }
+        if let Some(var) = &fe.as_var {
+            check_item_var(&step.action, var)?;
+        }
     }
     Ok(file)
+}
+
+fn check_item_var(action: &str, var: &str) -> Result<(), String> {
+    let well_formed = var.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let why = if !well_formed {
+        "is not a valid environment variable name"
+    } else if RESERVED_ITEM_VARS
+        .iter()
+        .any(|r| r.eq_ignore_ascii_case(var))
+    {
+        "is reserved; pick another variable name"
+    } else {
+        return Ok(());
+    };
+    Err(format!("foreach on '{action}': `as: {var}` {why}"))
 }
 
 /// Items become node ids, so each must be unique.
@@ -586,6 +616,38 @@ workflows:
         let item = nodes[1].item.as_ref().unwrap();
         assert_eq!((item.var.as_str(), item.value.as_str()), ("ITEM", "alpha"));
         assert_eq!(nodes[1].env["ITEM"], "alpha");
+    }
+
+    #[test]
+    fn foreach_as_accepts_ordinary_variable_names() {
+        for var in ["APP", "_x1", "ITEM"] {
+            let yml = INLINE.replace("as: WHO", &format!("as: {var}"));
+            let file = parse(&yml).unwrap();
+            let nodes = build_nodes(&file, "ship", &no_items(), false, true).unwrap();
+            assert_eq!(nodes[1].env[var], "alpha");
+        }
+    }
+
+    #[test]
+    fn foreach_as_rejects_reserved_and_malformed_names() {
+        const RESERVED: &str = "is reserved; pick another variable name";
+        const INVALID: &str = "is not a valid environment variable name";
+        for (written, var, why) in [
+            ("PATH", "PATH", RESERVED),
+            ("path", "path", RESERVED),
+            ("PROJECT_PATH", "PROJECT_PATH", RESERVED),
+            ("TEST_COMMAND", "TEST_COMMAND", RESERVED),
+            ("a=b", "a=b", INVALID),
+            ("1X", "1X", INVALID),
+            ("a b", "a b", INVALID),
+            ("''", "", INVALID),
+        ] {
+            let yml = FANOUT.replace("as: APP", &format!("as: {written}"));
+            assert_eq!(
+                parse(&yml).unwrap_err(),
+                format!("foreach on 'build': `as: {var}` {why}")
+            );
+        }
     }
 
     /// The release preview and the catalog run read the same expansion, so they
