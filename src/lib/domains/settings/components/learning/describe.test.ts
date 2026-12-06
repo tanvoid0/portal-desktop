@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { LearnedPattern, LearningEvent } from '$lib/domains/learning';
 import {
   confidenceLabel,
+  cleanedText,
   confidenceLevel,
   describeEvent,
   describePattern,
+  forgottenOneText,
   forgottenText,
   kindLabel,
   parseContext,
@@ -269,6 +271,29 @@ describe('forgottenText', () => {
     expect(forgottenText({ patterns: 0, events: 0, preferences: 0 })).toBe(
       'There was nothing to forget'
     );
+  });
+});
+
+describe('cleanedText', () => {
+  it('counts merged duplicates apart from removed items', () => {
+    expect(cleanedText({ patterns_deleted: 1, events_deleted: 3, patterns_consolidated: 2 })).toBe(
+      'Removed 1 learned item and 3 activity entries. Merged 2 duplicates'
+    );
+    expect(cleanedText({ patterns_deleted: 0, events_deleted: 0, patterns_consolidated: 1 })).toBe(
+      'Merged 1 duplicate'
+    );
+    expect(cleanedText({ patterns_deleted: 0, events_deleted: 0, patterns_consolidated: 0 })).toBe(
+      'There was nothing to clean up'
+    );
+  });
+});
+
+describe('forgottenOneText', () => {
+  it('says what went with the item and what stays', () => {
+    expect(forgottenOneText(1)).toBe(
+      'Also removed 1 activity entry holding it. Terminal command history is not touched.'
+    );
+    expect(forgottenOneText(0)).toBe('Terminal command history is not touched.');
   });
 });
 

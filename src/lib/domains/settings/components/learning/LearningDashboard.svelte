@@ -23,6 +23,7 @@
   import LearningPatternsTab from './LearningPatternsTab.svelte';
   import LearningEventsTab from './LearningEventsTab.svelte';
   import LearningPreferencesTab from './LearningPreferencesTab.svelte';
+  import { forgottenOneText } from './describe';
 
   const log = logger.createScoped('LearningDashboard');
 
@@ -92,16 +93,17 @@
   }
 
   async function forgetPattern(patternId: number) {
+    let removedEntries: number;
     try {
-      await learningService.forgetPattern(patternId);
+      removedEntries = await learningService.forgetPattern(patternId);
     } catch (error) {
       toast.error('Could not forget this item', getErrorMessage(error, String(error)));
       return;
     }
-    toast.success('Forgotten');
+    toast.success('Forgotten', forgottenOneText(removedEntries));
     patterns = patterns.filter((p) => p.id !== patternId);
     // Reload without the loading placeholder, so the list keeps its place: it is capped, so
-    // another item may move in, and the activity entries holding the same data went too.
+    // another item may move in, and the activity entries holding it went too.
     [patterns, events] = await Promise.all([
       learningService
         .getAllPatterns(100)
@@ -132,7 +134,8 @@
   <p class="mb-4 text-sm text-muted-foreground">
     Learned is what Portal can reuse, like the commands you usually start a project with. Activity
     is a short history of what it noticed and is not used for suggestions. Choose &ldquo;Show
-    raw&rdquo; on a row to see exactly what is stored.
+    raw&rdquo; on a row to see exactly what is stored. &ldquo;Forget this&rdquo; removes the item
+    and the activity entries holding it; your Terminal command history stays.
   </p>
   <Tabs bind:value={activeTab}>
     <TabsList>

@@ -1,6 +1,6 @@
 import type { ForgetSummary } from '../types';
 
-const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+export const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 export function normalizeForgetSummary(raw: unknown): ForgetSummary {
   const r = (raw ?? {}) as Record<string, unknown>;

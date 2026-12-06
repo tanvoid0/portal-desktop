@@ -8,7 +8,12 @@
  * Terminal commands are recorded but nothing reads them, and nothing records workflows or
  * code patterns yet.
  */
-import type { ForgetSummary, LearnedPattern, LearningEvent } from '$lib/domains/learning';
+import type {
+  CleanupStats,
+  ForgetSummary,
+  LearnedPattern,
+  LearningEvent,
+} from '$lib/domains/learning';
 
 export interface ParsedContext {
   framework: string | null;
@@ -312,12 +317,36 @@ export function confidenceLabel(successRate: number): string {
 }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+const entries = (n: number): string => plural(n, 'activity entry', 'activity entries');
+
+/** What "Clean Up" says it did. A merged duplicate is not forgotten: one copy is still there. */
+export function cleanedText({
+  patterns_deleted,
+  patterns_consolidated,
+  events_deleted,
+}: Omit<CleanupStats, 'errors'>): string {
+  const removed = [
+    patterns_deleted && plural(patterns_deleted, 'learned item', 'learned items'),
+    events_deleted && entries(events_deleted),
+  ].filter(Boolean);
+  const parts = [
+    removed.length > 0 && `Removed ${removed.join(' and ')}`,
+    patterns_consolidated && `Merged ${plural(patterns_consolidated, 'duplicate', 'duplicates')}`,
+  ].filter(Boolean);
+  return parts.join('. ') || 'There was nothing to clean up';
+}
+
+/** Under the "Forgotten" toast: what went with the item, and what "Forget this" leaves. */
+export function forgottenOneText(events: number): string {
+  const kept = 'Terminal command history is not touched.';
+  return events > 0 ? `Also removed ${entries(events)} holding it. ${kept}` : kept;
+}
 
 /** What "Forget everything" says it removed. */
 export function forgottenText({ patterns, events, preferences }: ForgetSummary): string {
   const parts = [
     patterns && plural(patterns, 'learned item', 'learned items'),
-    events && plural(events, 'activity entry', 'activity entries'),
+    events && entries(events),
     preferences && plural(preferences, 'learned preference', 'learned preferences'),
   ].filter(Boolean);
   return parts.length > 0 ? `Forgot ${parts.join(', ')}` : 'There was nothing to forget';

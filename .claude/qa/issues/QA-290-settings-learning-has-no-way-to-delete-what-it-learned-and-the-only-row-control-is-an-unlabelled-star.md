@@ -44,11 +44,12 @@ Manual, steps above. Did not press the star (would change instance data).
 
 Per the owner decision. Root cause: no delete command or control existed for learned data; the only row control was an icon-only star.
 
-- Each Learned row has "Forget this" (no confirmation) and a labelled "Protect from cleanup" switch that shows its state (replaces the star and its badge). Forgetting an item also deletes activity entries holding exactly the same data, so a Terminal command's text does not stay behind in Activity.
-- "Forget everything" under Stored data, with a destructive confirmation: deletes learned patterns (protected ones too), activity and learned preferences; learning settings and Terminal history stay. The toast says how much went.
+- Each Learned row has "Forget this" (no confirmation) and a labelled "Protect from cleanup" switch that shows its state (replaces the star and its badge). Forgetting an item also deletes the activity entries holding it: those with the same data (a Terminal command), and the saved-project entry with the same field value for the same stack (a build command, a port). The toast says how many went and that Terminal command history is not touched.
+- "Forget everything" under Stored data, with a destructive confirmation: deletes learned patterns (protected ones too), activity and learned preferences, in one transaction; learning settings and Terminal history stay. The toast says how much went.
+- Both overwrite what they delete (`PRAGMA secure_delete` on the deleting connection) and then truncate the write-ahead log. Not covered: stale copies left in free space by ordinary deletes and updates made before this.
 - Future sync snapshots are `VACUUM INTO` copies of the live DB, so deleted rows are not in them. Backups already uploaded keep their copy (said in the confirmation).
-- Clean Up: the backend now reports how many learned items it removed or merged (it always reported 0) and the toast says so.
-- New rpc `forget_learned_pattern`, `forget_all_learning`.
+- Clean Up: the backend now reports how many learned items it removed (it always reported 0), counts activity trimmed over the cap, and lists any step that failed; the toast reports merged duplicates apart from removals and shows failures (the background cleanup does too).
+- New rpc `forget_learned_pattern` (returns the number of activity entries removed), `forget_all_learning`.
 
 Files: `src-tauri/portal-core/src/domains/learning/{repositories/*_repository.rs,services/memory_manager.rs}`, `src-tauri/src/domains/learning/commands.rs`, `src-tauri/src/lib.rs`, `src/lib/domains/learning/{api,utils,types,services/learningService.ts}`, `src/lib/domains/settings/components/{LearningSettings.svelte,learning/{LearningDashboard,LearningPatternsTab,LearningMemoryUsage}.svelte,learning/describe.ts}`.
 

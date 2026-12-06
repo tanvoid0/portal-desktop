@@ -283,6 +283,7 @@ pub async fn cleanup_learning_data(
         "events_deleted": stats.events_deleted,
         "patterns_deleted": stats.patterns_deleted,
         "patterns_consolidated": stats.patterns_consolidated,
+        "errors": stats.errors,
     }))
 }
 
@@ -328,12 +329,12 @@ pub async fn get_cleanup_preview(
     }))
 }
 
-/// Delete one learned item ("Forget this").
+/// Delete one learned item ("Forget this"). Returns how many activity entries went with it.
 #[portal_rpc_macro::rpc]
 pub async fn forget_learned_pattern(
     pattern_id: i32,
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let db = db_manager.get_connection();
     MemoryManager::new().forget_pattern(&db, pattern_id).await
 }

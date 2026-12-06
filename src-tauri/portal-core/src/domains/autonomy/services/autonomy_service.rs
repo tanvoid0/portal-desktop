@@ -4,6 +4,7 @@ use sea_orm::DatabaseConnection;
 use crate::domains::autonomy::services::action_classifier::ActionClassifier;
 use crate::domains::learning::repositories::LearnedPatternRepository;
 use crate::domains::learning::services::{LearningService, LearningSettings};
+use crate::log_warn;
 use serde::{Deserialize, Serialize};
 
 /// Autonomous action request
@@ -197,16 +198,21 @@ impl AutonomyService {
         );
 
         // Learn pattern. The decision above is not learning data and still stands when the
-        // user has turned learning off; only the learned pattern is skipped.
-        if LearningSettings::is_enabled(db).await? {
-            self.learning_service
-                .learn_pattern(
-                    db,
-                    action_type.to_string(),
-                    serde_json::json!({ "action_type": action_type, "success": success }),
-                    Some(context.to_string()),
-                )
-                .await?;
+        // user has turned learning off, or the setting cannot be read; only the learned
+        // pattern is skipped.
+        match LearningSettings::is_enabled(db).await {
+            Ok(true) => {
+                self.learning_service
+                    .learn_pattern(
+                        db,
+                        action_type.to_string(),
+                        serde_json::json!({ "action_type": action_type, "success": success }),
+                        Some(context.to_string()),
+                    )
+                    .await?;
+            }
+            Ok(false) => {}
+            Err(e) => log_warn!("Autonomy", "Not learning from this decision: {}", e),
         }
 
         Ok(())
@@ -242,6 +248,7 @@ impl AutonomyService {
 mod tests {
     use super::*;
     use crate::database::DatabaseManager;
+    use crate::domains::learning::repositories::UserPreferenceRepository;
 
     /// Turning learning off must stop the outcome from being learned, without failing the
     /// approval decision that is recorded alongside it.
@@ -263,5 +270,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(LearnedPatternRepository::get_all(db).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn outcome_stands_when_the_learning_setting_cannot_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = DatabaseManager::new(dir.path().to_path_buf()).await.unwrap();
+        let db = mgr.get_connection();
+        UserPreferenceRepository::create(
+            db,
+            "ml_enabled".into(),
+            Some("global".into()),
+            "not json".into(),
+            0.9,
+            None,
+        )
+        .await
+        .unwrap();
+
+        AutonomyService::new()
+            .record_action_outcome(db, "a1", "run_tests", "global", true, None)
+            .await
+            .unwrap();
+
+        assert!(LearnedPatternRepository::get_all(db).await.unwrap().is_empty());
     }
 }

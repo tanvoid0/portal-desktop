@@ -37,7 +37,7 @@
   import LearningMemoryUsage from './learning/LearningMemoryUsage.svelte';
   import LearningDashboard from './learning/LearningDashboard.svelte';
   import { intensityOptions, intensityDescriptions } from './learning/intensity';
-  import { forgottenText } from './learning/describe';
+  import { cleanedText, forgottenText } from './learning/describe';
   import Cloud from '~icons/fa6-solid/cloud-arrow-up';
 
   const log = logger.createScoped('LearningSettings');
@@ -192,13 +192,14 @@
     isRefreshing = true;
     try {
       const done = await memoryService.cleanup();
-      toast.success(
-        forgottenText({
-          patterns: done.patterns_deleted + done.patterns_consolidated,
-          events: done.events_deleted,
-          preferences: 0,
-        })
-      );
+      if (done.errors.length > 0) {
+        toast.error(
+          'Part of the cleanup failed',
+          `${done.errors.join('; ')}. ${cleanedText(done)}.`
+        );
+      } else {
+        toast.success(cleanedText(done));
+      }
       dataVersion += 1;
       await refreshStats();
     } catch (error) {

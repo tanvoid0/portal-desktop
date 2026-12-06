@@ -2,7 +2,11 @@ use crate::domains::learning::repositories::{
     LearnedPatternRepository, LearningEventRepository, UserPreferenceRepository,
 };
 use crate::domains::learning::services::learning_settings::SETTING_PREFERENCES;
-use sea_orm::DatabaseConnection;
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
+    TransactionTrait,
+};
+use serde_json::Value;
 
 // Import logger macros
 use crate::{log_info, log_warn};
@@ -90,7 +94,8 @@ impl MemoryManager {
     }
 
     /// Perform automatic cleanup of old data
-    /// Only cleans non-important data by default
+    /// Only cleans non-important data by default. A step that fails is listed in
+    /// `errors` and the other steps still run.
     pub async fn cleanup(&self, db: &DatabaseConnection) -> Result<CleanupStats, String> {
         let mut stats = CleanupStats::default();
 
@@ -105,72 +110,93 @@ impl MemoryManager {
                     self.event_retention_days
                 );
             }
-            Err(e) => {
-                log_warn!("Learning", "Failed to clean old events: {}", e);
-            }
+            Err(e) => stats.errors.push(step_failed("Removing old activity", e)),
         }
 
         // Limit total events
-        if let Err(e) = self.limit_events(db, self.max_events).await {
-            log_warn!("Learning", "Failed to limit events: {}", e);
+        match self.limit_events(db, self.max_events).await {
+            Ok(count) => stats.events_deleted += count,
+            Err(e) => stats.errors.push(step_failed("Capping the activity history", e)),
         }
 
         // Clean up low-quality patterns
         match self.cleanup_low_quality_patterns(db).await {
             Ok(count) => stats.patterns_deleted = count,
-            Err(e) => log_warn!("Learning", "Failed to clean low-quality patterns: {}", e),
+            Err(e) => stats
+                .errors
+                .push(step_failed("Removing weak learned items", e)),
         }
 
         // Consolidate similar patterns
         match self.consolidate_patterns(db).await {
             Ok(count) => stats.patterns_consolidated = count,
-            Err(e) => log_warn!("Learning", "Failed to consolidate patterns: {}", e),
+            Err(e) => stats.errors.push(step_failed("Merging duplicates", e)),
         }
 
         Ok(stats)
     }
 
-    /// Forget one learned item, because the user asked: protected or not. Activity entries
-    /// holding exactly the same data (a Terminal command, say) go with it, or the text the
-    /// user wanted gone would still be stored. An id that no longer exists is not an error.
+    /// Forget one learned item, because the user asked: protected or not. The activity
+    /// entries that hold it go too, or the text the user wanted gone would still be stored.
+    /// Returns how many of those went. An id that no longer exists is not an error.
     pub async fn forget_pattern(
         &self,
         db: &DatabaseConnection,
         pattern_id: i32,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let pattern = LearnedPatternRepository::get_by_id(db, pattern_id)
             .await
             .map_err(|e| format!("Failed to read the learned item: {}", e))?;
         let Some(pattern) = pattern else {
-            return Ok(());
+            return Ok(0);
         };
-        // Events first: if this fails the item is still listed, so it can be retried.
-        LearningEventRepository::delete_with_data(db, &pattern.pattern_data)
+        let failed = |e: sea_orm::DbErr| format!("Failed to forget the learned item: {}", e);
+
+        let txn = begin_forgetting(db).await?;
+        LearnedPatternRepository::delete(&txn, pattern_id)
             .await
-            .map_err(|e| format!("Failed to delete its activity entries: {}", e))?;
-        LearnedPatternRepository::delete(db, pattern_id)
+            .map_err(failed)?;
+        let mut events = LearningEventRepository::delete_with_data(&txn, &pattern.pattern_data)
             .await
-            .map_err(|e| format!("Failed to delete the learned item: {}", e))
+            .map_err(failed)?;
+        let fields = setup_fields(&pattern.pattern_type, &pattern.pattern_data);
+        if !fields.is_empty() {
+            let setups = LearningEventRepository::get_by_type(&txn, "project_created")
+                .await
+                .map_err(failed)?;
+            for event in setups {
+                if event.context == pattern.context && holds_fields(&event.event_data, &fields) {
+                    LearningEventRepository::delete(&txn, event.id)
+                        .await
+                        .map_err(failed)?;
+                    events += 1;
+                }
+            }
+        }
+        finish_forgetting(db, txn).await?;
+        Ok(events)
     }
 
-    /// Forget everything Portal learned: patterns, activity and learned preferences. The
-    /// user's own settings stay. Future sync backups are copies of this database, so what
-    /// is deleted here is not in them.
+    /// Forget everything Portal learned: patterns, activity and learned preferences, all or
+    /// nothing. The user's own settings stay. Future sync backups are copies of this
+    /// database, so what is deleted here is not in them.
     pub async fn forget_everything(&self, db: &DatabaseConnection) -> Result<ForgetStats, String> {
+        let txn = begin_forgetting(db).await?;
         let stats = ForgetStats {
-            events_deleted: LearningEventRepository::delete_all(db)
+            events_deleted: LearningEventRepository::delete_all(&txn)
                 .await
                 .map_err(|e| format!("Failed to delete the activity history: {}", e))?,
-            patterns_deleted: LearnedPatternRepository::delete_all(db)
+            patterns_deleted: LearnedPatternRepository::delete_all(&txn)
                 .await
                 .map_err(|e| format!("Failed to delete learned items: {}", e))?,
             preferences_deleted: UserPreferenceRepository::delete_all_except(
-                db,
+                &txn,
                 SETTING_PREFERENCES,
             )
             .await
             .map_err(|e| format!("Failed to delete learned preferences: {}", e))?,
         };
+        finish_forgetting(db, txn).await?;
         log_info!(
             "Learning",
             "Forgot everything: {} patterns, {} events, {} preferences",
@@ -181,14 +207,14 @@ impl MemoryManager {
         Ok(stats)
     }
 
-    /// Limit total number of events, keeping most recent
-    async fn limit_events(&self, db: &DatabaseConnection, max: usize) -> Result<(), String> {
+    /// Limit total number of events, keeping most recent. Returns how many went.
+    async fn limit_events(&self, db: &DatabaseConnection, max: usize) -> Result<u64, String> {
         let recent = LearningEventRepository::get_recent(db, max as u64)
             .await
             .map_err(|e| format!("Failed to get recent events: {}", e))?;
 
         if recent.len() < max {
-            return Ok(()); // Not at limit yet
+            return Ok(0); // Not at limit yet
         }
 
         // Get all events and find IDs to delete
@@ -218,7 +244,7 @@ impl MemoryManager {
             );
         }
 
-        Ok(())
+        Ok(deleted)
     }
 
     /// Clean up patterns with low success rate or low frequency
@@ -409,6 +435,84 @@ pub struct CleanupStats {
     pub events_deleted: u64,
     pub patterns_deleted: u64,
     pub patterns_consolidated: u64,
+    /// Steps that failed, in words, so the user is not told it all went well.
+    pub errors: Vec<String>,
+}
+
+fn step_failed(step: &str, error: impl std::fmt::Display) -> String {
+    let message = format!("{step} failed: {error}");
+    log_warn!("Learning", "{}", message);
+    message
+}
+
+/// One transaction for a "forget", on a connection that overwrites what it deletes with
+/// zeros instead of leaving it readable in the database's free space. The pragma is per
+/// connection, so it runs on the transaction, which holds the one doing the deletes.
+async fn begin_forgetting(db: &DatabaseConnection) -> Result<DatabaseTransaction, String> {
+    let failed = |e: sea_orm::DbErr| format!("Could not start deleting: {}", e);
+    let txn = db.begin().await.map_err(failed)?;
+    txn.execute_unprepared("PRAGMA secure_delete=ON")
+        .await
+        .map_err(failed)?;
+    Ok(txn)
+}
+
+/// Commit, then empty the write-ahead log, which still holds the pages as they were. A log
+/// that cannot be emptied does not undo the delete, so that is logged, not returned.
+async fn finish_forgetting(
+    db: &DatabaseConnection,
+    txn: DatabaseTransaction,
+) -> Result<(), String> {
+    txn.commit()
+        .await
+        .map_err(|e| format!("Failed to delete: {}", e))?;
+    let checkpoint = db
+        .query_one(Statement::from_string(
+            DbBackend::Sqlite,
+            "PRAGMA wal_checkpoint(TRUNCATE)",
+        ))
+        .await;
+    match checkpoint {
+        Ok(Some(row)) if row.try_get::<i32>("", "busy").is_ok_and(|busy| busy == 0) => {}
+        Ok(_) => log_warn!(
+            "Learning",
+            "The database was busy: deleted text stays in its write-ahead log for now"
+        ),
+        Err(e) => log_warn!("Learning", "Could not empty the write-ahead log: {}", e),
+    }
+    Ok(())
+}
+
+/// What a project-setup item says, as fields of the `project_created` activity entry. That
+/// entry records the whole setup at once, so it never equals the item's data as text.
+/// Empty for items that did not come from a project.
+fn setup_fields(kind: &str, pattern_data: &str) -> Vec<(String, Value)> {
+    let Ok(data) = serde_json::from_str::<Value>(pattern_data) else {
+        return Vec::new();
+    };
+    // Added on a Settings page: no activity entry was recorded for it.
+    if data.get("category").is_some() {
+        return Vec::new();
+    }
+    let field = |name: &str, from: &str| data.get(from).map(|v| (name.to_string(), v.clone()));
+    match kind {
+        "config" => data
+            .get("field")
+            .and_then(Value::as_str)
+            .and_then(|name| field(name, "value"))
+            .into_iter()
+            .collect(),
+        "framework" => ["framework", "package_manager"]
+            .into_iter()
+            .filter_map(|key| field(key, key))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn holds_fields(event_data: &str, fields: &[(String, Value)]) -> bool {
+    serde_json::from_str::<Value>(event_data)
+        .is_ok_and(|data| fields.iter().all(|(key, value)| data.get(key) == Some(value)))
 }
 
 #[derive(Default, Debug)]
@@ -539,5 +643,157 @@ mod tests {
         assert_eq!(preview.patterns_to_delete, 1);
         assert_eq!(manager.cleanup(db).await.unwrap().patterns_deleted, 1);
         assert_eq!(left(db).await.0, vec![r#"{"command":"kept"}"#.to_string()]);
+    }
+
+    /// What the collector writes for one saved project: one item per field, and one
+    /// activity entry holding the whole setup. Returns the build command's item.
+    async fn saved_project(db: &DatabaseConnection, context: &str, build: &str) -> i32 {
+        let svc = LearningService::with_default();
+        let context = Some(context.to_string());
+        let id = svc
+            .learn_pattern(
+                db,
+                "config".into(),
+                json!({ "field": "build_command", "value": build }),
+                context.clone(),
+            )
+            .await
+            .unwrap();
+        svc.record_event(
+            db,
+            "project_created".into(),
+            json!({ "framework": "Vite", "package_manager": "pnpm", "build_command": build,
+                    "start_command": "pnpm dev", "dev_port": 5173 }),
+            None,
+            context,
+        )
+        .await
+        .unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn forgetting_a_project_setup_item_removes_the_activity_that_holds_its_value() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        let id = saved_project(db, "fw_vite_pm_pnpm", "make everything").await;
+        saved_project(db, "fw_vite_pm_pnpm", "pnpm build").await;
+        // The same value for another stack is its own item, and stays.
+        saved_project(db, "fw_other", "make everything").await;
+
+        assert_eq!(MemoryManager::new().forget_pattern(db, id).await, Ok(1));
+
+        let events = LearningEventRepository::get_all(db).await.unwrap();
+        let mut kept: Vec<(String, bool)> = events
+            .iter()
+            .map(|e| {
+                (
+                    e.context.clone().unwrap(),
+                    e.event_data.contains("make everything"),
+                )
+            })
+            .collect();
+        kept.sort();
+        assert_eq!(
+            kept,
+            vec![
+                ("fw_other".to_string(), true),
+                ("fw_vite_pm_pnpm".to_string(), false)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_forget_that_fails_part_way_removes_nothing() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        ran(db, "ls").await;
+        LearningService::with_default()
+            .learn_preference(db, "sdk_version".into(), None, json!({"v": 1}), None)
+            .await
+            .unwrap();
+        // The last of the three deletes fails.
+        db.execute_unprepared(
+            "CREATE TRIGGER keep_preferences BEFORE DELETE ON user_preferences \
+             BEGIN SELECT RAISE(ABORT, 'no'); END",
+        )
+        .await
+        .unwrap();
+
+        assert!(MemoryManager::new().forget_everything(db).await.is_err());
+
+        let (patterns, events) = left(db).await;
+        assert_eq!((patterns.len(), events.len()), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn forgotten_text_is_not_left_in_the_database_files() {
+        let (mgr, dir) = temp_db().await;
+        let db = mgr.get_connection();
+        db.execute_unprepared("PRAGMA journal_mode=WAL")
+            .await
+            .unwrap();
+        let on_disk = |needle: &str| {
+            ["portal_desktop.db", "portal_desktop.db-wal"]
+                .iter()
+                .any(|name| {
+                    std::fs::read(dir.path().join(name))
+                        .unwrap_or_default()
+                        .windows(needle.len())
+                        .any(|bytes| bytes == needle.as_bytes())
+                })
+        };
+
+        // The control: an ordinary delete leaves the text readable, so the checks below
+        // can tell the difference.
+        let control = ran(db, "marker-control-5518").await;
+        LearnedPatternRepository::delete(db, control).await.unwrap();
+        LearningEventRepository::delete_all(db).await.unwrap();
+        db.execute_unprepared("PRAGMA wal_checkpoint(TRUNCATE)")
+            .await
+            .unwrap();
+        assert!(on_disk("marker-control-5518"));
+
+        let one = ran(db, "marker-one-4821").await;
+        ran(db, "marker-two-9137").await;
+        assert!(on_disk("marker-one-4821"));
+
+        MemoryManager::new().forget_pattern(db, one).await.unwrap();
+        assert!(!on_disk("marker-one-4821"));
+
+        MemoryManager::new().forget_everything(db).await.unwrap();
+        assert!(!on_disk("marker-two-9137"));
+    }
+
+    #[tokio::test]
+    async fn cleanup_counts_the_activity_over_the_limit() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        for command in ["a", "b", "c"] {
+            ran(db, command).await;
+        }
+        let manager = MemoryManager {
+            max_events: 1,
+            ..MemoryManager::new()
+        };
+
+        let done = manager.cleanup(db).await.unwrap();
+
+        assert_eq!((done.events_deleted, done.errors), (2, Vec::<String>::new()));
+    }
+
+    #[tokio::test]
+    async fn cleanup_says_which_steps_failed() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        ran(db, "ls").await;
+        db.execute_unprepared("DROP TABLE learning_events")
+            .await
+            .unwrap();
+
+        let done = MemoryManager::new().cleanup(db).await.unwrap();
+
+        assert_eq!(done.errors.len(), 2, "{:?}", done.errors);
+        assert!(done.errors[0].starts_with("Removing old activity failed"));
     }
 }

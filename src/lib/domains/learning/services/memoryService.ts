@@ -21,6 +21,8 @@ export interface CleanupStats {
   events_deleted: number;
   patterns_deleted: number;
   patterns_consolidated: number;
+  /** Steps that failed; the rest still ran. */
+  errors: string[];
 }
 
 export interface CleanupPreview {
@@ -37,7 +39,8 @@ class MemoryService {
     try {
       log.info('Cleaning up learning data');
       const stats = await invoke<CleanupStats>('cleanup_learning_data');
-      log.info('Cleanup completed', stats);
+      if (stats.errors.length > 0) log.error('Part of the cleanup failed', stats.errors);
+      else log.info('Cleanup completed', stats);
       return stats;
     } catch (error) {
       log.error('Failed to cleanup learning data', error);

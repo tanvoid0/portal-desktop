@@ -1,7 +1,8 @@
 use crate::entities::learning_event;
 use crate::entities::learning_event::{ActiveModel, Entity, Model};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    QueryOrder, Set,
 };
 
 pub struct LearningEventRepository;
@@ -24,8 +25,8 @@ impl LearningEventRepository {
     }
 
     /// Get events by type
-    pub async fn get_by_type(
-        db: &DatabaseConnection,
+    pub async fn get_by_type<C: ConnectionTrait>(
+        db: &C,
         event_type: &str,
     ) -> Result<Vec<Model>, sea_orm::DbErr> {
         Entity::find()
@@ -86,19 +87,19 @@ impl LearningEventRepository {
     }
 
     /// Delete an event
-    pub async fn delete(db: &DatabaseConnection, id: i32) -> Result<(), sea_orm::DbErr> {
+    pub async fn delete<C: ConnectionTrait>(db: &C, id: i32) -> Result<(), sea_orm::DbErr> {
         Entity::delete_by_id(id).exec(db).await?;
         Ok(())
     }
 
     /// Delete every event. Returns how many went.
-    pub async fn delete_all(db: &DatabaseConnection) -> Result<u64, sea_orm::DbErr> {
+    pub async fn delete_all<C: ConnectionTrait>(db: &C) -> Result<u64, sea_orm::DbErr> {
         Ok(Entity::delete_many().exec(db).await?.rows_affected)
     }
 
     /// Delete the events whose stored data is exactly `event_data`.
-    pub async fn delete_with_data(
-        db: &DatabaseConnection,
+    pub async fn delete_with_data<C: ConnectionTrait>(
+        db: &C,
         event_data: &str,
     ) -> Result<u64, sea_orm::DbErr> {
         let result = Entity::delete_many()

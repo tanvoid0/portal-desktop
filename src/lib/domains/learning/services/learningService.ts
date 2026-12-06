@@ -17,6 +17,8 @@ import type {
 } from '$lib/domains/learning/types';
 import { logger } from '$lib/domains/shared/services/logger';
 import { cache } from '$lib/domains/shared/services/cache';
+import { toast } from '$lib/utils/toast';
+import { getErrorMessage } from '$lib/utils/errorMessage';
 import { forgetAllLearning, forgetLearnedPattern } from '../api/learningDataApi';
 import { memoryService } from './memoryService';
 
@@ -84,7 +86,7 @@ class LearningService {
         }
 
         // Small cleanup, proceed automatically
-        await memoryService.cleanup();
+        await this.cleanUpQuietly();
       } catch (error) {
         log.error('Scheduled cleanup failed', error);
       }
@@ -102,7 +104,7 @@ class LearningService {
 
           // Only auto-clean if minimal
           if (totalToDelete <= 50) {
-            await memoryService.cleanup();
+            await this.cleanUpQuietly();
           } else {
             log.info('Initial cleanup skipped - needs authorization', preview);
           }
@@ -112,6 +114,17 @@ class LearningService {
       },
       60 * 60 * 1000
     ); // 1 hour
+  }
+
+  /** A background cleanup says nothing when it works, and says so when it does not. */
+  private async cleanUpQuietly(): Promise<void> {
+    try {
+      const { errors } = await memoryService.cleanup();
+      if (errors.length > 0) toast.error('Part of the learning cleanup failed', errors.join('; '));
+    } catch (error) {
+      toast.error('The learning cleanup failed', getErrorMessage(error, String(error)));
+      throw error;
+    }
   }
 
   /**
@@ -286,11 +299,12 @@ class LearningService {
   }
 
   /** Delete one learned item (and the activity entries holding the same data). */
-  async forgetPattern(patternId: number): Promise<void> {
+  async forgetPattern(patternId: number): Promise<number> {
     try {
-      await forgetLearnedPattern(patternId);
-      log.info('Forgot a learned item', { pattern_id: patternId });
+      const events = await forgetLearnedPattern(patternId);
+      log.info('Forgot a learned item', { pattern_id: patternId, events });
       this.invalidateSuggestions();
+      return events;
     } catch (error) {
       log.error('Failed to forget a learned item', error);
       throw error;

@@ -35,7 +35,7 @@ Root cause: only the frontend `patternCollector` read `ml_enabled`; the Rust wri
 
 - The gate is in `LearningService` (`learn_pattern`, `record_event`, `record_pattern_outcome`, `learn_preference`), so every caller of the four rpc commands goes through it. Off returns `Err("Learning is turned off, so nothing was recorded")`; a setting that cannot be read also refuses (fail closed) and is logged.
 - The user's own settings (on/off, level) no longer go through `learn_preference`, so they still save while learning is off. New `domains/learning/services/learning_settings.rs`; `get_ml_enabled` uses the same read as the gate.
-- `AutonomyService::record_action_outcome` skips only the learned pattern when learning is off (its approval record still stands).
+- `AutonomyService::record_action_outcome` skips only the learned pattern when learning is off, or when the setting cannot be read (logged); its approval record still stands and the call succeeds.
 - Frontend gate unchanged.
 
 Files: `src-tauri/portal-core/src/domains/learning/services/{learning_settings.rs,learning_service.rs,mod.rs}`, `src-tauri/portal-core/src/domains/autonomy/services/autonomy_service.rs`, `src-tauri/src/domains/learning/commands.rs`.
