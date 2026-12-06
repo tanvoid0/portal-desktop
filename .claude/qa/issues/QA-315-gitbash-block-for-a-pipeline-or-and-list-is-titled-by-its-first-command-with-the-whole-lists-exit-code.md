@@ -1,7 +1,7 @@
 ---
 id: QA-315
 title: "Git Bash blocks for `a | b` and `a && b` are titled with the first command only: `true && false` shows a red `true` block, `ls | grep x` shows `ls` with grep's output"
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: terminal (blocks view, bash hook reports $BASH_COMMAND)
@@ -36,7 +36,9 @@ The bash hook reports `$BASH_COMMAND` of the first simple command after the prom
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Fixed by the QA-312 change, no separate code. Root cause: the bash DEBUG trap reported `$BASH_COMMAND` of the first simple command after the prompt, so `ls | grep x` was titled `ls` and `true && false` was titled `true` (red badge on `true`), and the title never matched the History row text. Now the command is named from what the user typed (`history 1`, read when the entry is newer than the prompt, first line only), so a pipeline or `&&` list is titled by the whole line and the completion text matches the History row exactly; `$BASH_COMMAND` is only the fallback when history did not keep the line (HISTCONTROL ignorespace/ignoredups, history off). Files: `src-tauri/portal-core/src/domains/terminal/manager.rs` (`BASH_OSC133_HOOKS`, see QA-312's Fix).
+
+Checks: `bash_hooks_report_each_command_once_with_its_real_exit_status` (real Git Bash through the parser: `true | false` -> block `true | false` exit 1, `true && false` -> block `true && false` exit 1), `bash_hooks_name_a_command_by_what_was_typed_only_when_history_kept_it`, and the ConPTY test `git_bash_tab_reports_each_command_with_its_exit_status` (`ls | grep zzz-no-such-file` is titled in full). The exit code is still the whole list's (that is what the shell returns); only the title was wrong.
 
 ## Verification
 

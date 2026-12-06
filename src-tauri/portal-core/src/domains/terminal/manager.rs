@@ -324,6 +324,9 @@ add-zsh-hook precmd __portal_precmd
                 std::fs::write(&bash_rc_path, bashrc).map_err(|e| {
                     format!("Failed to write temporary bash rcfile for OSC133 injection: {e}")
                 })?;
+                create_history_scratch(&bash_rc_path).map_err(|e| {
+                    format!("Failed to create the scratch file of the bash OSC133 hooks: {e}")
+                })?;
 
                 shell_args = bash_interactive_args(&bash_rc_path);
                 temp_rc_path = Some(bash_rc_path);
@@ -785,15 +788,36 @@ function Global:prompt {
   & $Global:__portal_original_prompt
 }
 
-# Pre-exec hook: requires PSReadLine (loaded by default in console hosts).
+# Pre-exec hook: requires PSReadLine (loaded by default in console hosts). Which ReadLine
+# to call differs between versions: 2.0.0 (Windows PowerShell) takes the runspace and the
+# engine, 2.4.5 also wants the last command's status and has no shorter form, and a call
+# that does not exist throws, so the host got no line, drew the prompt again, and the tab
+# never ran anything (QA-314). Where the short form exists we call it ourselves: going
+# through PSReadLine's own function there (a cmdlet call before ReadLine) lost a Ctrl+C
+# sent to a fresh prompt about half the time (QA-320's test). Elsewhere we call that
+# function. It reads `$?` first thing (for its prompt colouring), so it is the first
+# statement here; that `$?` carries into a function called this way was checked by hand
+# with a stand-in, no test covers the colouring. A failure in our markers must not eat
+# the line.
 if (Get-Command -Name Set-PSReadLineOption -ErrorAction SilentlyContinue) {
-  function Global:PSConsoleHostReadLine {
-    $line = [Microsoft.PowerShell.PSConsoleReadLine]::ReadLine($Host.Runspace, $ExecutionContext)
-    if ($line -and $line.Trim()) {
-      __PortalOscWrite "A;$($ExecutionContext.SessionState.Path.CurrentLocation.Path)"
-      __PortalOscWrite "C;$line"
+  $__portal_short = [Microsoft.PowerShell.PSConsoleReadLine].GetMethods() |
+    Where-Object { $_.Name -eq 'ReadLine' -and $_.GetParameters().Count -eq 2 }
+  $Global:__portal_original_readline = if ($__portal_short) {
+    { [Microsoft.PowerShell.PSConsoleReadLine]::ReadLine($Host.Runspace, $ExecutionContext) }
+  } else {
+    $function:PSConsoleHostReadLine
+  }
+  if ($Global:__portal_original_readline) {
+    function Global:PSConsoleHostReadLine {
+      $line = & $Global:__portal_original_readline
+      try {
+        if ($line -and $line.Trim()) {
+          __PortalOscWrite "A;$($ExecutionContext.SessionState.Path.CurrentLocation.Path)"
+          __PortalOscWrite "C;$line"
+        }
+      } catch { }
+      $line
     }
-    $line
   }
 }
 "#;
@@ -1009,29 +1033,77 @@ fn bash_osc133_rcfile(system_bashrc: bool) -> String {
 ///   reports exit code 0 (QA-307). The precmd hands that status on, so the
 ///   user's own prompt commands see the `$?` they would have seen, unless
 ///   errexit is on, where a non-zero return would end the shell.
+/// - A command's block opens from `PS0` (bash 4.4+), which bash expands once for
+///   every line it is about to run, whatever the line is. The DEBUG trap cannot do
+///   that: it does not fire in the shell itself for a subshell `( ... )` or a
+///   function definition, so those never got a start and the next rows shifted
+///   (QA-312). PS0 runs no command (a command substitution would fork, slow on
+///   Windows, and could not set a variable): it prints the `A` marker with
+///   `${PWD}`, and `${__portal_osc133_open=}` marks the block as open in the
+///   shell itself. All of it sits in `${__portal_osc133_ready:+...}`, and only `arm`
+///   sets that: a shell that lost our PROMPT_COMMAND (`source ~/.bashrc` assigning
+///   it) prints no start that nothing would ever end. The ST terminator comes from a variable because a `\` before
+///   `${` would escape it (the ESC and ST bytes are made with `printf -v`: a `$'\e'`
+///   in a command word is shown as a real ESC by `$BASH_COMMAND`, and a user's DEBUG
+///   trap that prints it would forge a marker). Older bash, or `shopt -u promptvars`,
+///   has no PS0 and keeps the DEBUG trap as the start. So does, from the next prompt
+///   on, a shell that switched `promptvars` off, replaced PS0, or in a terminal sends
+///   stderr, where PS0 is printed, to something that is not one (`2>/dev/null`, a
+///   stderr colouring filter): `arm` notices and takes our PS0 out. (Comparing fd 1
+///   and 2 with `-ef` does not work in Git Bash: two handles of one console differ.)
 /// - The DEBUG trap fires for each simple command (every pipeline stage, every
 ///   `&&` operand), so `__portal_osc133_ready` lets only the first one after a
-///   prompt report the command; a second `A` would open a block the single `B`
-///   never completes. Everything the trap calls returns 0: under `set -e` a
-///   failing trap ends the shell, under `shopt -s extdebug` it skips the command.
-///   With extdebug the trap also fires inside our own functions, hence the
-///   FUNCNAME check.
+///   prompt name the command; a second `C` would rename a block. Everything the
+///   trap calls returns 0: under `set -e` a failing trap ends the shell, under
+///   `shopt -s extdebug` it skips the command. With extdebug the trap also fires
+///   inside our own functions, hence the FUNCNAME check.
+/// - The command is named by what the user typed, from `history 1` (so a pipeline
+///   or an `&&` list is not titled by its first simple command, QA-315, and the
+///   title is the text the History row holds), and only when that entry is newer
+///   than the prompt (`HISTCONTROL` can drop the line, `set +o history` stops it).
+///   Otherwise it is `$BASH_COMMAND`. Only the first line is used, so a here-doc's
+///   body never becomes a title. History is read through a file beside the rcfile
+///   (`>|`, for noclobber): capturing `history`'s output would fork, and nothing else
+///   prints it into a variable. It is parsed without `=~`, which would overwrite the
+///   user's `BASH_REMATCH` before every command. The file is emptied again at once,
+///   and the app creates it for its owner alone (`create_history_scratch`): a unix
+///   temp dir is shared and a command line can carry a password.
+/// - When the prompt comes back and the trap never fired, the command was one bash
+///   runs without it (a subshell, a function definition): the precmd names it from
+///   history, then closes the block. With PS0 the block was opened already, so the
+///   subshell's own output is inside it; without PS0 the precmd opens it too, and a
+///   typed comment line, which bash records but does not run, is reported as a
+///   command with no output.
+/// - An EXIT trap closes the block of a command that ends the shell (`exit 3`) with
+///   the shell's status. It also deletes the history scratch file. The user's own
+///   EXIT trap runs first, still seeing that status in `$?` (not under errexit),
+///   so its output is inside the block.
 /// - PROMPT_COMMAND becomes `precmd`, the user's entries, `arm`, in that order
 ///   for the string form and for the array form (bash 5.1+): the status is
 ///   captured before anything else runs, and the next command is only reported
 ///   once the user's entries are done. A string is joined with newlines so a
 ///   trailing `# comment` or `&` of the user's cannot swallow `arm`.
-/// - A DEBUG trap the user's rc set is kept: it runs first and its status is
-///   the trap's status. It is read at the top level because bash hides the
-///   DEBUG trap inside functions, and through a file because with extdebug the
-///   trap runs inside `$(...)` too and would pollute the capture.
+/// - A DEBUG or EXIT trap the user's rc set is kept: it runs first and, for
+///   DEBUG, its status is the trap's status. It is read at the top level because
+///   bash hides the DEBUG trap inside functions, and through a file because with
+///   extdebug the trap runs inside `$(...)` too and would pollute the capture.
+/// - The user's own `PS0` stays, after ours.
 ///
-/// Not handled: a PROMPT_COMMAND or DEBUG trap the user changes after the rc
-/// has run (a tool that appends to PROMPT_COMMAND at runtime) is outside the
-/// wrapper, and its commands may be reported as the user's.
+/// Not handled: a PROMPT_COMMAND, PS0 or trap the user changes after the rc has
+/// run. A PROMPT_COMMAND that is assigned drops our entries: the line that did it
+/// stays open until the shell exits, and nothing after it is reported. One that is
+/// only added to (a tool at runtime) is outside the wrapper, and its commands may
+/// be reported as the user's.
 const BASH_OSC133_HOOKS: &str = r##"[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"
 
-__portal_osc133_ready=0
+__portal_osc133_ready=
+__portal_osc133_hcmd=0
+__portal_osc133_ps0=0
+__portal_osc133_ps0text=
+__portal_osc133_text=
+printf -v __portal_osc133_ESC '\033'
+printf -v __portal_osc133_ST '\033\\'
+__portal_osc133_hf=${BASH_SOURCE[0]}.hist
 
 __portal_osc133_preexec() {
   [ "$__portal_osc133_ready" = 1 ] || return 0
@@ -1039,11 +1111,39 @@ __portal_osc133_preexec() {
     __portal_osc133_* ) return 0 ;;
   esac
   case "$BASH_COMMAND" in
-    *__portal_osc133_precmd* ) return 0 ;;
+    *__portal_osc133_* ) return 0 ;;
   esac
-  __portal_osc133_ready=0
-  printf '\033]133;A;%s\033\\' "$PWD"
-  printf '\033]133;C;%s\033\\' "$BASH_COMMAND"
+  # With PS0, a command line the user ran has announced itself: a trap firing before
+  # that is not for one (end of input at the prompt, `$(__git_ps1)` under extdebug).
+  if [ "$__portal_osc133_ps0" = 1 ] && [ -z "${__portal_osc133_open+x}" ]; then
+    return 0
+  fi
+  __portal_osc133_ready=
+  __portal_osc133_typed
+  if [ "$__portal_osc133_ps0" != 1 ] && [ -z "${__portal_osc133_open+x}" ]; then
+    __portal_osc133_open=1
+    printf '\033]133;A;%s\033\\' "$PWD"
+  fi
+  printf '\033]133;C;%s\033\\' "${__portal_osc133_text:-${BASH_COMMAND//"$__portal_osc133_ESC"/}}"
+  return 0
+}
+
+__portal_osc133_typed() {
+  __portal_osc133_text=
+  [ -o history ] || return 0
+  local line= num=
+  { HISTTIMEFORMAT= builtin history 1 >| "$__portal_osc133_hf" &&
+    IFS= read -r -d '' line < "$__portal_osc133_hf"; } 2>/dev/null || :
+  # The line may carry a secret: do not leave it on disk.
+  { : >| "$__portal_osc133_hf"; } 2>/dev/null || :
+  line=${line#"${line%%[![:space:]]*}"}
+  num=${line%%[!0-9]*}
+  if [ -n "$num" ] && (( 10#$num >= __portal_osc133_hcmd )); then
+    line=${line#"$num"}
+    line=${line#[* ] }
+    line=${line%%$'\n'*}
+    __portal_osc133_text=${line//"$__portal_osc133_ESC"/}
+  fi
   return 0
 }
 
@@ -1051,34 +1151,86 @@ __portal_osc133_ret() { return "$1"; }
 
 __portal_osc133_precmd() {
   local st=$?
-  __portal_osc133_ready=0
+  if [ "$__portal_osc133_ready" = 1 ] &&
+    { [ -n "${__portal_osc133_open+x}" ] || [ "$__portal_osc133_ps0" != 1 ]; }; then
+    __portal_osc133_typed
+    if [ -n "${__portal_osc133_open+x}" ] ||
+      { [ "$__portal_osc133_ps0" != 1 ] && [ -n "$__portal_osc133_text" ]; }; then
+      if [ -z "${__portal_osc133_open+x}" ]; then
+        printf '\033]133;A;%s\033\\' "$PWD"
+      fi
+      if [ -n "$__portal_osc133_text" ]; then
+        printf '\033]133;C;%s\033\\' "$__portal_osc133_text"
+      fi
+    fi
+  fi
+  __portal_osc133_ready=
+  unset __portal_osc133_open
   printf '\033]133;B;%s\033\\' "$st"
   case $- in *e* ) return 0 ;; esac
   return "$st"
 }
 
 __portal_osc133_arm() {
+  if [ "$__portal_osc133_ps0" = 1 ]; then
+    if ! shopt -q promptvars || { [ -t 1 ] && ! [ -t 2 ]; }; then
+      PS0=${PS0-}
+      PS0=${PS0//"$__portal_osc133_ps0text"/}
+      __portal_osc133_ps0=0
+    elif [[ ${PS0-} != *"$__portal_osc133_ps0text"* ]]; then
+      __portal_osc133_ps0=0
+    fi
+  fi
+  __portal_osc133_hcmd=${HISTCMD-0}
   __portal_osc133_ready=1
+}
+
+__portal_osc133_exit() {
+  if [ -n "${__portal_osc133_open+x}" ]; then
+    unset __portal_osc133_open
+    printf '\033]133;B;%s\033\\' "$1"
+  fi
+  command rm -f -- "$__portal_osc133_hf"
+  return 0
 }
 
 __portal_osc133_prev=
 __portal_osc133_t=
 __portal_osc133_f=${BASH_SOURCE[0]}.dbg
-{ trap -p DEBUG > "$__portal_osc133_f" && IFS= read -r -d '' __portal_osc133_t < "$__portal_osc133_f"; } 2>/dev/null || :
-command rm -f -- "$__portal_osc133_f"
-unset __portal_osc133_f
+{ trap -p DEBUG >| "$__portal_osc133_f" && IFS= read -r -d '' __portal_osc133_t < "$__portal_osc133_f"; } 2>/dev/null || :
 if [ -n "$__portal_osc133_t" ]; then
   eval "__portal_osc133_w=( $__portal_osc133_t )"
   __portal_osc133_prev=${__portal_osc133_w[2]-}
   unset __portal_osc133_w
 fi
-unset __portal_osc133_t
 if [ -n "$__portal_osc133_prev" ]; then
   trap "$__portal_osc133_prev"$'\n''__portal_osc133_st=$?'$'\n''__portal_osc133_preexec'$'\n''__portal_osc133_ret "$__portal_osc133_st"' DEBUG
 else
   trap '__portal_osc133_preexec' DEBUG
 fi
-unset __portal_osc133_prev
+
+__portal_osc133_prev=
+__portal_osc133_t=
+{ trap -p EXIT >| "$__portal_osc133_f" && IFS= read -r -d '' __portal_osc133_t < "$__portal_osc133_f"; } 2>/dev/null || :
+command rm -f -- "$__portal_osc133_f"
+if [ -n "$__portal_osc133_t" ]; then
+  eval "__portal_osc133_w=( $__portal_osc133_t )"
+  __portal_osc133_prev=${__portal_osc133_w[2]-}
+  unset __portal_osc133_w
+fi
+__portal_osc133_t='__portal_osc133_xs=$?'$'\n''__portal_osc133_ready='
+if [ -n "$__portal_osc133_prev" ]; then
+  __portal_osc133_t+=$'\n''case $- in *e* ) ;; * ) __portal_osc133_ret "$__portal_osc133_xs" ;; esac'$'\n'"$__portal_osc133_prev"
+fi
+trap "$__portal_osc133_t"$'\n''__portal_osc133_exit "$__portal_osc133_xs"' EXIT
+unset __portal_osc133_f __portal_osc133_t __portal_osc133_prev
+
+if [ -z "${__portal_osc133_legacy-}" ] && shopt -q promptvars &&
+  (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
+  __portal_osc133_ps0=1
+  printf -v __portal_osc133_ps0text '${__portal_osc133_ready:+\033]133;A;${PWD}${__portal_osc133_ST}${__portal_osc133_open=}}'
+  PS0=$__portal_osc133_ps0text"${PS0-}"
+fi
 
 if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]] &&
   (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )); then
@@ -1088,13 +1240,33 @@ else
 fi
 "##;
 
-/// Delete a session's temp rc artifact (zsh ZDOTDIR dir or bash rcfile).
+/// The file the bash hooks read `history 1` through, beside the rcfile.
+fn history_scratch_path(rcfile: &Path) -> PathBuf {
+    let mut name = rcfile.as_os_str().to_owned();
+    name.push(".hist");
+    PathBuf::from(name)
+}
+
+/// Creates that file before the shell starts, readable by its owner alone. The
+/// shell's `>|` truncates it and keeps the mode.
+fn create_history_scratch(rcfile: &Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(history_scratch_path(rcfile)).map(drop)
+}
+
+/// Delete a session's temp rc artifact (zsh ZDOTDIR dir or bash rcfile, and the
+/// scratch file the bash hooks read history through, `<rcfile>.hist`: the shell
+/// removes it when it exits, which a killed shell never does).
 fn remove_temp_rc(path: Option<&Path>) {
     if let Some(path) = path {
         if path.is_dir() {
             let _ = std::fs::remove_dir_all(path);
         } else {
             let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(history_scratch_path(path));
         }
     }
 }
@@ -1549,6 +1721,16 @@ mod shell_kind_tests {
                 })
                 .collect()
         }
+
+        /// What the shell printed inside the block of `command`, between its start and end.
+        fn output_of(&self, command: &str) -> Option<String> {
+            self.events.iter().find_map(|e| match e {
+                ShellIntegrationEvent::CommandCompleted(block) if block.command == command => {
+                    Some(block.output.clone())
+                }
+                _ => None,
+            })
+        }
     }
 
     /// Run `lines` through an interactive bash started with the arguments
@@ -1563,7 +1745,9 @@ mod shell_kind_tests {
         // A $HOME of its own keeps the developer's ~/.bashrc out of the run.
         let home = dir.path().join("home");
         std::fs::create_dir(&home).unwrap();
-        std::fs::write(home.join(".bashrc"), user_bashrc).unwrap();
+        // PS0 is printed on stderr, as the PTY of a real tab would carry it: send it to the
+        // same pipe, in order, so the parser sees what a terminal would.
+        std::fs::write(home.join(".bashrc"), format!("exec 2>&1\n{user_bashrc}")).unwrap();
         let rc_path = dir.path().join("rc");
         std::fs::write(&rc_path, bash_osc133_rcfile(cfg!(target_os = "windows"))).unwrap();
 
@@ -1600,7 +1784,8 @@ mod shell_kind_tests {
             eprintln!("skipped: no bash to run the generated rcfile");
             return;
         };
-        // A pipeline and `&&` run several simple commands: still one report each.
+        // A pipeline and `&&` run several simple commands: still one report each,
+        // named by what was typed (QA-315), not by the first simple command.
         let run = run_through_bash(
             &bash,
             "",
@@ -1611,14 +1796,15 @@ mod shell_kind_tests {
             [
                 done("false", 1),
                 done("true", 0),
-                done("true", 1),
-                done("true", 1)
+                done("true | false", 1),
+                done("true && false", 1),
+                // `exit` ends the shell: the EXIT trap closes its block with the
+                // shell's status (the `true && false` before it failed).
+                done("exit", 1)
             ],
             "{:?}",
             run.events
         );
-        // `exit` starts a block the closing shell never completes; the four
-        // before it each started once.
         assert_eq!(run.started(), 5, "{:?}", run.events);
     }
 
@@ -1638,7 +1824,8 @@ mod shell_kind_tests {
             [
                 done("echo alive-1", 0),
                 done("true", 0),
-                done("echo alive-2", 0)
+                done("echo alive-2", 0),
+                done("exit", 0)
             ],
             "{:?}",
             run.events
@@ -1661,7 +1848,12 @@ mod shell_kind_tests {
         assert!(run.stdout.contains("ran-one"), "{}", run.stdout);
         assert_eq!(
             run.completed(),
-            [done("echo ran-one", 0), done("false", 1), done("true", 1)],
+            [
+                done("echo ran-one", 0),
+                done("false", 1),
+                done("true | false", 1),
+                done("exit", 1)
+            ],
             "{:?}",
             run.events
         );
@@ -1677,7 +1869,7 @@ mod shell_kind_tests {
         let run = run_through_bash(&bash, rc, "false\ntrue\nexit\n");
         assert_eq!(
             run.completed(),
-            [done("false", 1), done("true", 0)],
+            [done("false", 1), done("true", 0), done("exit", 0)],
             "{:?}",
             run.events
         );
@@ -1709,7 +1901,7 @@ mod shell_kind_tests {
         let run = run_through_bash(&bash, rc, "false\ntrue\nexit\n");
         assert_eq!(
             run.completed(),
-            [done("false", 1), done("true", 0)],
+            [done("false", 1), done("true", 0), done("exit", 0)],
             "{:?}",
             run.events
         );
@@ -1736,7 +1928,7 @@ mod shell_kind_tests {
         // ... and the hooks still report them once.
         assert_eq!(
             run.completed(),
-            [done("false", 1), done("true", 1)],
+            [done("false", 1), done("true | false", 1), done("exit", 1)],
             "{:?}",
             run.events
         );
@@ -1762,6 +1954,348 @@ mod shell_kind_tests {
             "{:?}",
             run.stdout
         );
+    }
+
+    /// Commands that bash runs without firing the DEBUG trap in the shell itself, and `exit`.
+    const QA312_LINES: &str =
+        "(exit 3)\necho qa312-after-1\ntrue | false\nf() { echo from-f; }\nf\n\
+        (echo from-subshell; exit 2)\n# a comment\n\nexit 5\n";
+
+    fn qa312_expected() -> [(String, Option<i32>); 7] {
+        [
+            done("(exit 3)", 3),
+            done("echo qa312-after-1", 0),
+            done("true | false", 1),
+            done("f() { echo from-f; }", 0),
+            done("f", 0),
+            done("(echo from-subshell; exit 2)", 2),
+            done("exit 5", 5),
+        ]
+    }
+
+    #[test]
+    fn bash_hooks_report_subshells_function_definitions_and_exit() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // Without PS0 a comment line is reported as a command (see the test below).
+        let has_ps0 = bash_version(&bash) >= (4, 4);
+        let lines = if has_ps0 {
+            QA312_LINES.to_string()
+        } else {
+            QA312_LINES.replace("# a comment\n", "")
+        };
+        let run = run_through_bash(&bash, "", &lines);
+        // QA-312: a subshell and a function definition used to get no start, so the
+        // next rows shifted; `exit` ended the shell with its block open. A comment
+        // line and an empty line run nothing and open no block.
+        assert_eq!(run.completed(), qa312_expected(), "{:?}", run.events);
+        assert_eq!(run.started(), 7, "{:?}", run.events);
+        if has_ps0 {
+            // PS0 opens the block before the command runs, so a subshell's own output is
+            // in it (the precmd alone would only name the command once it was over).
+            assert_eq!(
+                run.output_of("(echo from-subshell; exit 2)")
+                    .map(|out| out.contains("from-subshell")),
+                Some(true),
+                "{:?}",
+                run.events
+            );
+        }
+    }
+
+    #[test]
+    fn bash_hooks_report_the_same_without_ps0() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // The path for bash before 4.4, forced: the DEBUG trap opens blocks, and the precmd
+        // names and opens the ones the trap never saw. A comment line counts as a command
+        // there (bash records it but runs nothing), so it is left out of this run.
+        let lines = QA312_LINES.replace("# a comment\n", "");
+        let run = run_through_bash(&bash, "__portal_osc133_legacy=1\n", &lines);
+        assert_eq!(run.completed(), qa312_expected(), "{:?}", run.events);
+        assert_eq!(run.started(), 7, "{:?}", run.events);
+    }
+
+    #[test]
+    fn bash_hooks_name_a_command_by_what_was_typed_only_when_history_kept_it() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // A line starting with a space, or a repeat of the last one, is not recorded
+        // (HISTCONTROL): `history 1` would then be an older command, so the trap's own
+        // text is used, and a subshell has none. HISTTIMEFORMAT must not leak into it.
+        let rc = "HISTCONTROL=ignoreboth\nHISTTIMEFORMAT='%F %T '\n";
+        let run = run_through_bash(
+            &bash,
+            rc,
+            " true | false\n(exit 3)\n(exit 3)\ntrue && false\nexit\n",
+        );
+        assert_eq!(
+            run.completed(),
+            [
+                done("true", 1),
+                done("(exit 3)", 3),
+                done("", 3),
+                done("true && false", 1),
+                done("exit", 1)
+            ],
+            "{:?}",
+            run.events
+        );
+        assert_eq!(run.started(), 5, "{:?}", run.events);
+    }
+
+    #[test]
+    fn bash_hooks_fall_back_to_the_trap_when_ps0_was_replaced() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // A prompt command of the user's that wipes PS0 after the rc ran: the next
+        // `arm` sees it, and the DEBUG trap opens the blocks again.
+        let run = run_through_bash(
+            &bash,
+            "PROMPT_COMMAND='PS0='\n",
+            "false\n(exit 3)\nexit 4\n",
+        );
+        assert_eq!(
+            run.completed(),
+            [done("false", 1), done("(exit 3)", 3), done("exit 4", 4)],
+            "{:?}",
+            run.events
+        );
+        assert_eq!(run.started(), 3, "{:?}", run.events);
+    }
+
+    #[test]
+    fn bash_hooks_start_no_block_once_the_prompt_command_was_replaced() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // `source ~/.bashrc` that assigns PROMPT_COMMAND drops `precmd` and `arm`: a start
+        // that nothing ends would leave every later command running forever.
+        let run = run_through_bash(&bash, "", "PROMPT_COMMAND=:\nfalse\n(exit 3)\nexit\n");
+        // Only the line that did it, which the EXIT trap closes when the shell goes.
+        assert_eq!(run.started(), 1, "{:?}", run.events);
+        assert_eq!(
+            run.completed(),
+            [done("PROMPT_COMMAND=:", 3)],
+            "{:?}",
+            run.events
+        );
+    }
+
+    #[test]
+    fn bash_hooks_do_not_trip_nounset_when_history_cannot_be_read() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // A scratch file that cannot be written left `line` unset: under `set -u` the
+        // trap raised "unbound variable" and the user's command was thrown away.
+        let rc = "set -u\nPROMPT_COMMAND='__portal_osc133_hf=/no/such/dir/x'\n";
+        let run = run_through_bash(&bash, rc, "echo ran-$((40+2))\n(exit 3)\nexit\n");
+        assert!(run.stdout.contains("ran-42"), "{:?}", run.stdout);
+        assert!(!run.stdout.contains("unbound variable"), "{:?}", run.stdout);
+        let codes: Vec<_> = run.completed().into_iter().map(|(_, code)| code).collect();
+        assert_eq!(codes, [Some(0), Some(3), Some(3)], "{:?}", run.events);
+    }
+
+    #[test]
+    fn the_history_scratch_file_is_for_its_owner_and_goes_with_the_rcfile() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let rc = dir.path().join("rc");
+        std::fs::write(&rc, "x").unwrap();
+        create_history_scratch(&rc).expect("scratch file");
+        let scratch = dir.path().join("rc.hist");
+        assert!(scratch.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&scratch).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // A killed shell never runs its EXIT trap.
+        remove_temp_rc(Some(&rc));
+        assert!(!scratch.exists() && !rc.exists());
+    }
+
+    #[test]
+    fn bash_hooks_leave_no_command_line_in_the_scratch_file() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // The trap has just read the line that does the checking.
+        let run = run_through_bash(
+            &bash,
+            "",
+            "F=$__portal_osc133_hf\n[ -s \"$F\" ] || echo empty-$((40+2))\nexit\n",
+        );
+        assert!(run.stdout.contains("empty-42"), "{:?}", run.stdout);
+    }
+
+    #[test]
+    fn bash_hooks_run_the_users_exit_trap_before_closing_the_block() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        let run = run_through_bash(
+            &bash,
+            "trap 'echo user-exit-trap' EXIT\n",
+            "false\nexit 7\n",
+        );
+        assert_eq!(
+            run.completed(),
+            [done("false", 1), done("exit 7", 7)],
+            "{:?}",
+            run.events
+        );
+        // The user's trap ran, inside the block, and the shell kept its status.
+        let out = run.output_of("exit 7").unwrap_or_default();
+        assert!(out.contains("user-exit-trap"), "{out:?}");
+    }
+
+    #[test]
+    fn bash_hooks_do_not_name_commands_after_a_stale_history_entry() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // With history off the last entry is `set +o history`: the title must not be it.
+        let run = run_through_bash(
+            &bash,
+            "",
+            "set +o history\n(exit 2)\necho two | cat\nexit\n",
+        );
+        assert_eq!(
+            run.completed(),
+            [
+                done("set +o history", 0),
+                done("", 2),
+                done("echo two", 0),
+                done("exit", 0)
+            ],
+            "{:?}",
+            run.events
+        );
+    }
+
+    #[test]
+    fn bash_hooks_name_commands_under_noclobber() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // The history scratch file exists from the second command on.
+        let run = run_through_bash(
+            &bash,
+            "set -o noclobber\n",
+            "true | false\n(exit 3)\ntrue && false\nexit\n",
+        );
+        assert_eq!(
+            run.completed(),
+            [
+                done("true | false", 1),
+                done("(exit 3)", 3),
+                done("true && false", 1),
+                done("exit", 1)
+            ],
+            "{:?}",
+            run.events
+        );
+    }
+
+    #[test]
+    fn bash_hooks_leave_the_users_bash_rematch_alone() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        let run = run_through_bash(
+            &bash,
+            "",
+            "[[ abc =~ (b) ]]\necho \"m=${BASH_REMATCH[1]}\"\nexit\n",
+        );
+        assert!(run.stdout.contains("m=b"), "{:?}", run.stdout);
+    }
+
+    #[test]
+    fn bash_hooks_let_the_users_exit_trap_see_the_exit_status() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        let run = run_through_bash(&bash, "trap 'echo status=$?' EXIT\n", "exit 3\n");
+        assert!(run.stdout.contains("status=3"), "{:?}", run.stdout);
+        assert_eq!(run.completed(), [done("exit 3", 3)], "{:?}", run.events);
+    }
+
+    #[test]
+    fn bash_hooks_title_a_here_doc_by_its_first_line() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        let run = run_through_bash(&bash, "", "cat <<X\nhunter2-body\nX\nexit\n");
+        let titles: Vec<_> = run.completed().into_iter().map(|(c, _)| c).collect();
+        assert_eq!(titles, ["cat <<X", "exit"], "{:?}", run.events);
+    }
+
+    #[test]
+    fn bash_hooks_stop_cleanly_when_the_input_ends_at_the_prompt() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // Ctrl-D: the trap fires for the shell's own exit with the last command still in
+        // `$BASH_COMMAND`. With PS0 that is not mistaken for a command.
+        if bash_version(&bash) < (4, 4) {
+            return;
+        }
+        let run = run_through_bash(&bash, "", "true\n");
+        let named = run
+            .events
+            .iter()
+            .filter(|e| matches!(e, ShellIntegrationEvent::CommandDetected(_)))
+            .count();
+        assert_eq!(run.completed(), [done("true", 0)], "{:?}", run.events);
+        assert_eq!((run.started(), named), (1, 1), "{:?}", run.events);
+    }
+
+    #[test]
+    fn bash_hooks_take_their_ps0_out_when_promptvars_goes_off() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // Without promptvars PS0 is printed as it is: the marker would never end.
+        let run = run_through_bash(
+            &bash,
+            "",
+            "shopt -u promptvars\n(echo visible; exit 2)\nexit\n",
+        );
+        assert!(!run.stdout.contains("${PWD}"), "{:?}", run.stdout);
+        assert_eq!(
+            run.completed(),
+            [
+                done("shopt -u promptvars", 0),
+                done("(echo visible; exit 2)", 2),
+                done("exit", 2)
+            ],
+            "{:?}",
+            run.events
+        );
+    }
+
+    #[test]
+    fn bash_hooks_start_with_ps0_where_bash_has_it_and_say_so_in_the_rcfile() {
+        let rc = bash_osc133_rcfile(false);
+        let user = rc.find("$HOME/.bashrc").expect("user bashrc sourced");
+        let trap = rc
+            .find("trap '__portal_osc133_preexec' DEBUG")
+            .expect("DEBUG trap set");
+        let ps0 = rc.find("PS0=$__portal_osc133_ps0text").expect("PS0 set");
+        let prompt = rc.find("PROMPT_COMMAND=").expect("PROMPT_COMMAND set");
+        // After the user's rc, so the user's PS0 is the one it chains to.
+        assert!(user < trap && trap < ps0 && ps0 < prompt, "{rc}");
+        assert!(rc.contains("\"${PS0-}\""), "the user's PS0 must stay: {rc}");
+        // The terminator comes from a variable: a `\` written before `${` would escape the `$`
+        // (and the expansion, with it the "open" mark, would never run).
+        assert!(rc.contains("${PWD}${__portal_osc133_ST}${__portal_osc133_open=}"));
+        assert!(!rc.contains("\\${"), "{rc}");
     }
 
     #[test]
@@ -1986,6 +2520,18 @@ mod test_events {
                 .count()
         }
 
+        /// What the shell printed inside the completed block of `command`.
+        pub fn block_output(&self, command: &str) -> Option<String> {
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(event, _)| event == "shell-integration-event-v2")
+                .filter_map(|(_, payload)| payload["event"].get("CommandCompleted"))
+                .find(|block| block["command"].as_str() == Some(command))
+                .map(|block| block["output"].as_str().unwrap_or_default().to_string())
+        }
+
         pub fn output(&self) -> String {
             self.0
                 .lock()
@@ -2049,7 +2595,7 @@ mod git_bash_tab_tests {
 
         let completed = events.completed();
         let codes: Vec<_> = completed.iter().map(|(_, code)| *code).collect();
-        if codes != [Some(0), Some(1), Some(1)] || completed[2].0 != "ls" {
+        if codes != [Some(0), Some(1), Some(1)] || completed[2].0 != "ls | grep zzz-no-such-file" {
             return Err(format!("unexpected reports: {completed:?}"));
         }
         if events.started() != 3 {
@@ -3036,5 +3582,265 @@ mod powershell_ctrl_c_tests {
         let outcome = interrupt_scenario(&tab, "ping -n 30 127.0.0.1", "Reply from").await;
         tab.close().await;
         outcome.expect("with Ctrl+C enabled, a bare PowerShell is interrupted");
+    }
+}
+
+/// QA-314 / QA-312: a hooked tab, started through `create_process`, in a real ConPTY.
+/// Each test starts the shell the way the app does and drives it with typed lines, so they
+/// only run on request: `cargo test --lib terminal::manager::hooked_tab_tests -- --ignored
+/// --test-threads=1`. A shell that is not installed skips its test.
+#[cfg(all(test, windows))]
+mod hooked_tab_tests {
+    use super::test_events::Recorded;
+    use super::*;
+    use std::time::Duration;
+
+    /// A tab started like the app's: hooks injected, nobody but the reader thread answering
+    /// the startup cursor query.
+    struct HookedTab {
+        manager: TerminalManager,
+        id: String,
+        events: Arc<Recorded>,
+    }
+
+    impl HookedTab {
+        async fn start(shell: &str) -> HookedTab {
+            let manager = TerminalManager::without_sweep(true);
+            let events = Arc::new(Recorded::default());
+            let process = manager
+                .create_process(
+                    CreateProcessRequest {
+                        tab_id: "hooked-tab".to_string(),
+                        shell: shell.to_string(),
+                        working_directory: std::env::temp_dir().to_string_lossy().to_string(),
+                        environment: HashMap::new(),
+                        cols: 120,
+                        rows: 30,
+                        command: None,
+                        cursor_row: None,
+                        cursor_col: None,
+                    },
+                    events.clone(),
+                )
+                .await
+                .expect("the tab starts");
+            HookedTab {
+                manager,
+                id: process.id,
+                events,
+            }
+        }
+
+        async fn type_line(&self, line: &str) {
+            self.manager
+                .send_input(self.id.clone(), format!("{line}\r"))
+                .await
+                .expect("input is sent");
+        }
+
+        /// Polls until `ready` holds; the error carries everything the shell printed.
+        async fn wait_for(
+            &self,
+            what: &str,
+            within: Duration,
+            ready: impl Fn(&Recorded) -> bool,
+        ) -> Result<(), String> {
+            let started = std::time::Instant::now();
+            while started.elapsed() < within {
+                if ready(&self.events) {
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Err(format!(
+                "timed out waiting for {what}; terminal output so far: {:?}",
+                self.events.output()
+            ))
+        }
+
+        /// Always: kills the shell and removes its temp rc.
+        async fn close(self) {
+            let _ = self.manager.kill_process(self.id).await;
+        }
+    }
+
+    /// Prompts the shell drew: one end marker is written per `prompt`.
+    fn end_markers(output: &str) -> usize {
+        output.matches("\x1b]133;B;").count()
+    }
+
+    /// `pwsh.exe` run to completion with `script`: its output, or `None` when PowerShell
+    /// Core is not installed.
+    fn pwsh_says(script: &str) -> Option<String> {
+        let out = std::process::Command::new("pwsh.exe")
+            .args(["-NoLogo", "-NoProfile", "-Command", script])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    /// What PowerShell does with three typed commands: it runs them, each is reported once
+    /// with its exit status, and the prompt is drawn once per command, not over and over
+    /// (a tab that only redraws it never runs anything). The cmdlet that fails comes first:
+    /// `$LASTEXITCODE` of a native command that ran before it would be reported instead.
+    async fn ps_scenario(tab: &HookedTab) -> Result<(), String> {
+        tab.wait_for("the first prompt", Duration::from_secs(30), |e| {
+            e.output().contains("133;B;0")
+        })
+        .await?;
+        for line in [
+            r"Get-Item C:\qa314-no-such-path",
+            "Write-Output qa314-ran-1",
+            "cmd /c exit 3",
+        ] {
+            let before = tab.events.completed().len();
+            tab.type_line(line).await;
+            tab.wait_for(line, Duration::from_secs(30), |e| {
+                e.completed().len() > before
+            })
+            .await?;
+        }
+        let completed = tab.events.completed();
+        let want = [
+            (r"Get-Item C:\qa314-no-such-path".to_string(), Some(1)),
+            ("Write-Output qa314-ran-1".to_string(), Some(0)),
+            ("cmd /c exit 3".to_string(), Some(3)),
+        ];
+        if completed != want {
+            return Err(format!("unexpected reports: {completed:?}"));
+        }
+        if tab.events.started() != 3 {
+            return Err(format!("expected 3 starts, got {}", tab.events.started()));
+        }
+        let output = tab.events.output();
+        if !output.contains("qa314-ran-1") {
+            return Err(format!("the command printed nothing: {output:?}"));
+        }
+        // The startup prompt and one per command; a loop would draw dozens.
+        let prompts = end_markers(&output);
+        if prompts != 4 {
+            return Err(format!("{prompts} prompts for 3 commands: {output:?}"));
+        }
+        let ran = tab
+            .events
+            .block_output("Write-Output qa314-ran-1")
+            .unwrap_or_default();
+        if !ran.contains("qa314-ran-1") {
+            return Err(format!("the block lost the output: {ran:?}"));
+        }
+        Ok(())
+    }
+
+    async fn ps_tab_reports_each_command(shell: &str) {
+        let tab = HookedTab::start(shell).await;
+        let outcome = ps_scenario(&tab).await;
+        tab.close().await;
+        outcome.unwrap_or_else(|e| panic!("{shell}: {e}"));
+    }
+
+    #[tokio::test]
+    #[ignore = "spawns PowerShell Core in a ConPTY"]
+    async fn pwsh_tab_runs_each_typed_command_and_reports_it() {
+        if pwsh_says("'ok'").is_none() {
+            eprintln!("skipped: PowerShell Core is not installed");
+            return;
+        }
+        ps_tab_reports_each_command("pwsh.exe").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "spawns Windows PowerShell in a ConPTY"]
+    async fn windows_powershell_tab_runs_each_typed_command_and_reports_it() {
+        ps_tab_reports_each_command("powershell.exe").await;
+    }
+
+    /// Types `lines` into a Git Bash tab, each once the one before is reported (a late
+    /// report must not be mistaken), and checks each got one start, its text and status.
+    async fn reports_each(tab: &HookedTab, lines: &[(&str, i64)]) -> Result<(), String> {
+        tab.wait_for("the first prompt", Duration::from_secs(30), |e| {
+            e.output().contains("133;B;0")
+        })
+        .await?;
+        for (line, _) in lines {
+            let before = tab.events.completed().len();
+            tab.type_line(line).await;
+            tab.wait_for(line, Duration::from_secs(30), |e| {
+                e.completed().len() > before
+            })
+            .await?;
+        }
+        let completed = tab.events.completed();
+        let want: Vec<_> = lines
+            .iter()
+            .map(|(line, code)| (line.to_string(), Some(*code)))
+            .collect();
+        if completed != want {
+            return Err(format!("unexpected reports: {completed:?}"));
+        }
+        if tab.events.started() != lines.len() {
+            return Err(format!("{} starts", tab.events.started()));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "spawns Git Bash in a ConPTY"]
+    async fn git_bash_tab_reports_subshells_function_definitions_and_exit() {
+        if find_git_bash().is_none() {
+            eprintln!("skipped: Git Bash is not installed");
+            return;
+        }
+        let tab = HookedTab::start("bash.exe").await;
+        let outcome = async {
+            reports_each(
+                &tab,
+                &[
+                    ("(exit 3)", 3),
+                    ("echo qa312-after-1", 0),
+                    ("true | false", 1),
+                    ("f() { echo from-f; }", 0),
+                    ("f", 0),
+                    ("(echo from-subshell; exit 2)", 2),
+                    ("exit 5", 5),
+                ],
+            )
+            .await?;
+            // Inside the block only when PS0 opened it, so the stderr check in `arm`
+            // takes a real tab for what it is.
+            let sub = tab
+                .events
+                .block_output("(echo from-subshell; exit 2)")
+                .unwrap_or_default();
+            if !sub.contains("from-subshell") {
+                return Err(format!(
+                    "the subshell's output is outside its block: {sub:?}"
+                ));
+            }
+            Ok::<(), String>(())
+        }
+        .await;
+        tab.close().await;
+        outcome.expect("every command, `exit` included, is reported once");
+    }
+
+    /// PS0 is printed on stderr, `C` and `B` on stdout: once stderr is sent elsewhere the
+    /// DEBUG trap has to open the blocks again, or each command is left with an end alone.
+    /// Needs a real terminal, since the check is whether fd 2 is one.
+    #[tokio::test]
+    #[ignore = "spawns Git Bash in a ConPTY"]
+    async fn git_bash_tab_keeps_reporting_when_stderr_is_redirected() {
+        if find_git_bash().is_none() {
+            eprintln!("skipped: Git Bash is not installed");
+            return;
+        }
+        let tab = HookedTab::start("bash.exe").await;
+        let outcome = reports_each(
+            &tab,
+            &[("exec 2>/dev/null", 0), ("false", 1), ("(exit 3)", 3)],
+        )
+        .await;
+        tab.close().await;
+        outcome.expect("commands are still reported with stderr gone");
     }
 }

@@ -1,7 +1,7 @@
 ---
 id: QA-314
 title: "PowerShell Core (pwsh 7.7) tab is unusable: commands never run, nothing is echoed, the prompt line repeats, no block or History row ever completes (5 of 5 tabs)"
-status: open
+status: fixed
 severity: major
 kind: bug
 area: terminal (PowerShell hook script, pwsh)
@@ -39,7 +39,13 @@ The command runs and prints; the block and History row complete like in Windows 
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause (confirmed with a real ConPTY, pwsh 7.7.0 / PSReadLine 2.4.5): the hook script replaced `PSConsoleHostReadLine` with a function that calls `[Microsoft.PowerShell.PSConsoleReadLine]::ReadLine($Host.Runspace, $ExecutionContext)`. PSReadLine 2.4.5 has no two-argument `ReadLine`: its overloads are `(runspace, intrinsics, bool? lastRunStatus)` and `(runspace, intrinsics, CancellationToken, bool? lastRunStatus)` (Windows PowerShell's PSReadLine 2.0.0 still has the two-argument one, which is why only the pwsh tab was dead). The call throws, the function returns no line, the host draws the prompt again at once and loops: no echo, no command, ~35 identical prompt lines, high CPU. The suspect in the issue was right; the hook script was not changed by the QA-307/308 branch.
+
+Fix (`manager.rs`, `POWERSHELL_OSC133_PROFILE`): pick the call by what the loaded PSReadLine has. Where `ReadLine(runspace, engine)` exists (2.0.0, Windows PowerShell) the hook calls it directly, as before this branch. Where it does not (pwsh) the hook calls PSReadLine's own `PSConsoleHostReadLine` as its first statement (that function reads `$?` first thing, for its prompt colouring; that `$?` carries into a function called this way was checked by hand with a stand-in, no test covers the colouring). The `A`/`C` markers sit in a `try/catch` so they can never eat the line. The first version (e34b3651) went through PSReadLine's function on both, which regressed QA-320 on Windows PowerShell: `ctrl_c_interrupts_start_sleep_in_a_powershell_tab` lost the Ctrl+C at a fresh prompt in 5 of 6 and 3 of 6 runs, while the old profile passed 6 of 6 beside it.
+
+Checks: real ConPTY tests (`cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml domains::terminal::manager::hooked_tab_tests -- --ignored --test-threads=1`, 3 passed): `pwsh_tab_runs_each_typed_command_and_reports_it` (a `create_process` pwsh tab runs `Get-Item <missing>` -> 1, `Write-Output` -> 0 with its output inside the block, `cmd /c exit 3` -> 3; 3 starts, 4 prompts in all, so no prompt loop), `windows_powershell_tab_runs_each_typed_command_and_reports_it` (same scenario, Windows PowerShell, no regression). A control test that ran the old script in a pwsh tab (the typed command never ran, the prompt was redrawn more than 5 times) passed at e34b3651 and was removed after review: it used fixed sleeps and a second ConPTY harness only to exercise deleted code. The overload list above is the standing evidence. The PowerShell cursor-reply tests pass, and the two QA-320 Ctrl+C tests passed 8 of 8 runs each after the direct call was restored.
+
+Needs a live run (tester): open a "PowerShell Core" tab, run `echo qa314-ran-1` from the input bar and in Terminal view; the command runs, the block and History row complete. QA-323 (stale `$LASTEXITCODE`) is unchanged.
 
 ## Verification
 
