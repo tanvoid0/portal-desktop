@@ -109,10 +109,11 @@ survives re-detect and update, pin beats lockfile in the runner).
 
 Review follow-up (independent review of c63046c8):
 
-- **Switch to npm only when it can help:** offered for commands the profile defaults build (and
-  commands that read `${PACKAGE_MANAGER}`). For a hard-coded command (`.portal/pipeline.yml`, a
-  custom action, or a literal project command like `pnpm --filter web build`) the card says to edit
-  it there.
+- **Switch to npm only when it can help:** offered for a default action only when building that
+  same action with npm gives a different command (`npmDefaultCommand`), and for commands that read
+  `${PACKAGE_MANAGER}`. For a hard-coded command (`.portal/pipeline.yml`, a custom action, or a
+  literal project command such as `pnpm --filter web build`, or a start command of
+  `pnpm run storybook`) the card says to edit it there.
 - **Pin applies to JS projects only:** the "Runs with" select shows only when the detected manager is
   npm, pnpm, yarn or bun (or a pin exists, so it can be cleared), and a pin no longer replaces a
   cargo project's default actions. An undetected manager still takes the pin. Known limits: a
@@ -123,6 +124,16 @@ Review follow-up (independent review of c63046c8):
 Follow-up gates: `pnpm check` 0 errors; vitest `src/lib/domains/{actions,projects}` 24 files / 206
 tests pass; portal-core `cargo test` (31 tests) and `cargo check` clean; prettier and eslint on the
 touched files with 0 errors (full `pnpm lint` not rerun).
+
+Last review round (re-review of c88fadb3): the switch was still offered for commands the pin does
+not change, because a regex guessed from the command's shape. The regex is gone (see above); a
+default that can no longer be rebuilt gets neither the button nor the hard-coded hint. Files:
+`actions/{defaults.ts,failure.ts,state/projectActions.svelte.ts,components/{DoctorFailureCard,ProjectActionsPanel}.svelte}`.
+
+Last-round gates: `pnpm check` 0 errors; vitest `src/lib/domains/{actions,projects}` 25 files / 220
+tests pass; portal-core `cargo test --lib -- pipeline_file foreach_tests override
+pinned_package_manager release_setup` 38 passed; `cargo check` clean; prettier and eslint on the
+touched files with 0 errors (full `pnpm lint` not run).
 
 Needs a live run (tester): on a pnpm project that hits the lockfile policy (Expo Todo), run Test:
 expect a fast failure card with the hint, "Show output" with the ERR_PNPM lines and a "Switch to

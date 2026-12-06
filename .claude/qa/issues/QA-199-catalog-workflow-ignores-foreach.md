@@ -54,8 +54,9 @@ One source of truth: the Rust expansion is reused, not copied into TypeScript.
 
 - `build_steps` is now a thin mapper over a new `build_nodes` (`pipeline_file.rs`): the
   persisted runner rows are byte-identical, so the release preview, `release_validate` and
-  release runs are unchanged (the existing tests pass untouched, plus a test that `build_nodes`
-  and `build_steps` always agree on count, ids, `dependsOn` and env).
+  release runs are unchanged, except that a workflow with a reserved or invalid `as` is now
+  refused (a test pins that `build_nodes` and `build_steps` always agree on count, ids,
+  `dependsOn` and env).
 - New read-only RPC `workflow_plan(project_id, workflow_id)` (`ExecutionService::plan_file_workflow`,
   `pipelines/commands.rs`, registered in `lib.rs`): strict `items_file` resolution (a missing,
   empty or duplicated list is an error, same as a real run), absolute `cwd`, per-node `env`
@@ -67,12 +68,13 @@ One source of truth: the Rust expansion is reused, not copied into TypeScript.
   run use the plan's nodes (`ids` like `qa-fan:alpha`) instead of the declared steps; each node runs
   with the item in both `env` and `${VAR}` parameters; `only` selects every node of the named
   actions; `stopOnError` behaves as before. A `foreach` workflow with no registered project
-  (directory run), an RPC error (e.g. bad `items_file`) or an item variable that would replace a
-  built-in placeholder (`as: PROJECT_PATH`) is refused with a failed result and zero processes
-  started; the failed step's error is toasted by the panel like the circular-dependency error.
-- `pipelineFile.ts`: `foreach` is kept and structurally validated (object, list of scalars,
-  string `items_file`/`as`); emptiness and duplicates are checked only in strict (doctor verify)
-  mode so a bad list never hides the whole file, it is refused at run time with the Rust message.
+  (directory run) or an RPC error (e.g. a bad `items_file`, or `as: PROJECT_PATH`) is refused with
+  a failed result and zero processes started; the failed step's error is toasted by the panel like
+  the circular-dependency error.
+- `pipelineFile.ts`: `foreach` is kept and structurally validated (an object; `items` a list of
+  scalars; `items_file`/`as` scalars, which Rust reads as text); emptiness and duplicates are
+  checked only in strict (doctor verify) mode so a bad list never hides the whole file, it is
+  refused at run time with the Rust message.
   `types.ts`, `resolver.ts`, `workflowPlan.ts` (new RPC wrapper) carry the types.
 
 Files: `src-tauri/portal-core/src/domains/projects/pipelines/services/{pipeline_file,execution_service}.rs`,
@@ -91,29 +93,46 @@ Review follow-up (independent review of c63046c8):
 
 - Fan-out runs with a `cwd` now show in the project's Actions > History: a run is listed when its
   working directory is the project folder or inside it (`projectScope.ts`; a sibling like
-  `D:/project2` does not match `D:/proj`). Side effect: runs of a separately registered
-  sub-project nested inside the folder show too.
-- `foreach.as` is validated once, in Rust `pipeline_file::parse` (a valid env var name, not a
-  reserved one such as `PATH`, `PROJECT_PATH`, `TEST_COMMAND`, `CI`, `BUMP`); the TS copy is gone.
-- A fan-out step is capped at 100 items (`MAX_FANOUT_ITEMS`, documented in `ACTIONS.md`), for
-  catalog runs, release preview and release runs, with an error naming the step and the limit.
-- A malformed `foreach` (for example `items: "a,b"`) drops only that workflow and adds a visible
-  catalog warning instead of hiding the whole `pipeline.yml` (strict doctor verify still throws).
-  Rust `parse` still rejects the whole file for such a shape, a duplicate item or a bad `as`, so
-  the other `foreach` workflows and Release in that file refuse with its message until fixed.
+  `D:/project2` does not match `D:/proj`). A run inside another registered project nested in that
+  folder is listed under the innermost one only.
+- `foreach.as` is validated once, in Rust `pipeline_file::build_nodes`, for the workflow being
+  built only: a valid env var name; Portal's placeholders, `CI`, `RELEASE_DRY_RUN`, `BUMP`, `HOME`,
+  `SHELL` and `NODE_OPTIONS` are reserved as spelled, `PATH` and the other Windows names in any
+  case. The TS copy is gone. The read-only RPC `pipeline_check` reports it per workflow, so the
+  catalog leaves that workflow out with a warning and strict doctor verify throws.
+- A fan-out step is capped at 100 items on catalog runs only (`MAX_FANOUT_ITEMS`, documented in
+  `ACTIONS.md`), with an error naming the step and the limit; releases and their preview are not
+  capped. `pipeline_check` reports an inline list over the limit.
+- A `foreach` of a shape Rust cannot read (for example `items: "a,b"`) drops only that workflow
+  from the catalog and adds a visible warning instead of hiding the whole `pipeline.yml` (strict
+  doctor verify still throws). Rust `parse` still rejects the whole file for such a shape, for no
+  items or a duplicate item, so releases and the other `foreach` workflows in that file refuse with
+  its message until fixed; the shape warning says so. No items and duplicates get no catalog
+  warning, only the message when something runs.
 
 Follow-up gates: `pnpm check` 0 errors; vitest `src/lib/domains/{actions,projects}` 24 files / 206
 tests pass; portal-core `cargo test` (31 tests) and `cargo check` clean; prettier and eslint on the
 touched files with 0 errors (full `pnpm lint` not rerun).
 
+Last review round (re-review of c88fadb3), folded into the points above: the `as` check moved out
+of `parse` and the cap off the release path (both had refused releases that `main` ran), the
+innermost-project rule, and the warning text. Further files:
+`actions/{projectScope.ts,state/projectActions.svelte.ts}`.
+
+Last-round gates: `pnpm check` 0 errors; vitest `src/lib/domains/{actions,projects}` 25 files / 220
+tests pass; portal-core `cargo test --lib -- pipeline_file foreach_tests override
+pinned_package_manager release_setup` 38 passed; `cargo check` clean; prettier and eslint on the
+touched files with 0 errors (full `pnpm lint` not run).
+
 Not covered here (needs the live app): run `node .claude/qa/scripts/QA-199.mjs` against a dev
 build; expect `item.js runs (expected 3): 3`, each with `ITEM` set, and the preview listing 3
 steps. Also try an `items_file` that is missing/empty (expect a refusal toast, nothing started)
-and the release page preview for the same file (expect the same count as before).
+and the release page preview for the same file (expect the same count as before). Add a second
+workflow with `as: PATH`: expect it gone from the catalog with a warning, the release unaffected.
 
 Other: file actions' `cwd`/`env` on plain (non-foreach) catalog runs are still ignored, filed as
-QA-327. No MCP impact on existing tools; `workflow_plan` is a new read-only RPC the Portal MCP
-does not expose yet.
+QA-327. No MCP impact on existing tools; `workflow_plan` and `pipeline_check` are new read-only
+RPCs the Portal MCP does not expose yet.
 
 ## Verification
 
