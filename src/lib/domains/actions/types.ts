@@ -233,6 +233,12 @@ export interface WorkflowPlan {
   steps: WorkflowPlanNode[];
 }
 
+/** One `pipeline_check` finding: a workflow the backend would refuse to run, and why. */
+export interface PipelineProblem {
+  workflow: string;
+  message: string;
+}
+
 export interface RunSegment {
   stepId: string;
   name: string;

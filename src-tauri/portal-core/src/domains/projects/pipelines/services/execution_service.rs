@@ -3038,4 +3038,48 @@ mod foreach_tests {
         assert!(err.contains("the limit is 100 per step"), "{err}");
         assert!(svc.plan_file_workflow(project.id, "nope").await.is_err());
     }
+
+    /// A service and a project whose pipeline file is `yml`.
+    async fn project_with(dir: &Path, yml: &str) -> (ExecutionService, i32, std::path::PathBuf) {
+        let db = Arc::new(DatabaseManager::new(dir.to_path_buf()).await.unwrap());
+        let svc = ExecutionService::new(db);
+        let root = dir.join("proj");
+        std::fs::create_dir_all(root.join(".portal")).unwrap();
+        std::fs::write(root.join(".portal/pipeline.yml"), yml).unwrap();
+        let project = svc
+            .project_repo
+            .create(
+                "p".into(),
+                None,
+                root.display().to_string(),
+                vec![],
+                vec![],
+                vec![],
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        (svc, project.id, root)
+    }
+
+    #[tokio::test]
+    async fn a_bad_as_elsewhere_does_not_block_the_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let (svc, id, _) = project_with(
+            dir.path(),
+            "release: { ship: ship }\nactions:\n  go: { run: echo go }\nworkflows:\n  ship: { steps: [ { action: go } ] }\n  other: { steps: [ { action: go, foreach: { items: [a], as: PATH } } ] }\n",
+        )
+        .await;
+
+        let described = svc.describe_release(id).await.unwrap().unwrap();
+        assert_eq!(described["ship"]["steps"][0]["id"], "go");
+        assert!(svc.plan_file_workflow(id, "ship").await.is_ok());
+        let err = svc.plan_file_workflow(id, "other").await.unwrap_err();
+        assert!(err.contains("`as: PATH` is reserved"), "{err}");
+    }
 }

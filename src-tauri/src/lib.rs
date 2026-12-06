@@ -630,6 +630,7 @@ pub fn run() {
             domains::projects::pipelines::cancel_pipeline_execution,
             domains::projects::pipelines::release_describe,
             domains::projects::pipelines::workflow_plan,
+            domains::projects::pipelines::pipeline_check,
             domains::projects::pipelines::release_list,
             domains::projects::pipelines::get_recent_runs,
             domains::projects::pipelines::get_running_runs,

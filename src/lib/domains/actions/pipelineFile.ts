@@ -5,7 +5,8 @@
 import { parse as parseYaml } from 'yaml';
 import { invoke } from '@tauri-apps/api/core';
 import { logger } from '$lib/domains/shared/services/logger';
-import type { PortalPipelineFile } from './types';
+import type { PipelineProblem, PortalPipelineFile } from './types';
+import { fetchPipelineProblems } from './workflowPlan';
 
 const log = logger.createScoped('PipelineFile');
 
@@ -150,8 +151,46 @@ export function validatePortalPipelineFile(data: unknown, strict = false): Porta
 }
 
 /**
+ * Asks the backend which workflows of a fanning-out file it would refuse
+ * (`pipeline_check`). Each is left out like a malformed `foreach`, with a warning, or
+ * thrown when `strict`. When the backend cannot say, the file is kept as it is.
+ */
+async function checkWorkflows(
+  file: PortalPipelineFile,
+  raw: string,
+  strict: boolean
+): Promise<PortalPipelineFile> {
+  const fansOut = Object.values(file.workflows ?? {}).some((w) => w.steps.some((s) => s.foreach));
+  if (!fansOut) return file;
+
+  let problems: PipelineProblem[];
+  try {
+    problems = await fetchPipelineProblems(raw);
+  } catch (e) {
+    log.warn('Could not check the pipeline file', { error: String(e) });
+    return file;
+  }
+  if (problems.length === 0) return file;
+
+  const workflows = { ...file.workflows };
+  const skippedWorkflows = { ...file.skippedWorkflows };
+  const warnings = [...(file.warnings ?? [])];
+  for (const { workflow, message } of problems) {
+    const problem = `Workflow "${workflow}": ${message}`;
+    if (strict) throw new Error(problem);
+    const def = workflows[workflow];
+    if (!def) continue;
+    delete workflows[workflow];
+    skippedWorkflows[workflow] = def;
+    warnings.push(`${problem}. Only this workflow is left out until the file is fixed.`);
+  }
+  return { ...file, workflows, skippedWorkflows, warnings };
+}
+
+/**
  * Try to read `.portal/pipeline.yml` from a project path. A workflow with a malformed
- * `foreach` is left out and named in `file.warnings`; the rest of the file loads.
+ * `foreach`, or one the backend would refuse, is left out and named in `file.warnings`;
+ * the rest of the file loads.
  * Returns null if there is no file, and also when it fails any other validation.
  */
 export async function loadPortalPipelineFile(
@@ -164,7 +203,7 @@ export async function loadPortalPipelineFile(
         path: relative,
       });
       if (!content?.trim()) continue;
-      const file = parsePortalPipelineFile(content);
+      const file = await checkWorkflows(parsePortalPipelineFile(content), content, false);
       for (const warning of file.warnings ?? []) log.warn(warning, { projectPath, relative });
       return { path: relative, file };
     } catch {
@@ -194,7 +233,9 @@ export async function reloadAndValidatePortalPipelineFile(
       continue; // candidate missing / outside workspace — not an error
     }
     if (!content?.trim()) continue;
-    return { path: relative, file: parsePortalPipelineFile(content, true) }; // invalid → throws
+    // invalid → throws
+    const file = await checkWorkflows(parsePortalPipelineFile(content, true), content, true);
+    return { path: relative, file };
   }
   return null;
 }

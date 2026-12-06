@@ -1,10 +1,11 @@
 /**
  * `workflow_plan`: a `.portal/pipeline.yml` workflow with `foreach` fanned out by the
  * backend — the same expansion a release run uses, so the catalog never re-implements it.
+ * `pipeline_check`: what the backend would refuse, so the rules live in Rust only.
  */
 
 import { invokeClient } from '$lib/utils/invokeClient';
-import type { WorkflowPlan, WorkflowPlanNode } from './types';
+import type { PipelineProblem, WorkflowPlan, WorkflowPlanNode } from './types';
 
 type Raw = Record<string, unknown>;
 
@@ -43,6 +44,16 @@ export function normalizeWorkflowPlan(raw: unknown): WorkflowPlan {
   const plan = asRecord(raw);
   if (!Array.isArray(plan.steps)) throw new Error('The workflow plan is unavailable');
   return { id: asString(plan.id), steps: plan.steps.map(normalizeNode) };
+}
+
+/** Throws when the backend cannot say: the file does not load there, or no backend. */
+export async function fetchPipelineProblems(yaml: string): Promise<PipelineProblem[]> {
+  const raw = await invokeClient.post<unknown>('pipeline_check', { yaml });
+  if (!Array.isArray(raw)) throw new Error('The pipeline check is unavailable');
+  return raw
+    .map(asRecord)
+    .map((p) => ({ workflow: asString(p.workflow), message: asString(p.message) }))
+    .filter((p) => p.workflow && p.message);
 }
 
 /** Throws the backend's message when the workflow cannot be planned (e.g. a missing `items_file`). */

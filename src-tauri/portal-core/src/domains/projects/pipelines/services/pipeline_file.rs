@@ -15,14 +15,20 @@ const CANDIDATES: [&str; 3] = [
     ".portal/pipeline.json",
 ];
 
-/// Names `foreach.as` may not take (any case): Portal's placeholders, run controls, process-critical env.
+/// Names `foreach.as` may not take, spelled exactly so (`shell` is an ordinary name):
+/// Portal's placeholders, run controls and POSIX-style env.
 #[rustfmt::skip]
 const RESERVED_ITEM_VARS: &[&str] = &[
     "PROJECT_PATH", "CWD", "WORKING_DIR", "PROJECT_NAME", "PACKAGE_MANAGER", "PROJECT_ID",
     "BUILD_COMMAND", "START_COMMAND", "TEST_COMMAND", "FRAMEWORK",
     "CI", "RELEASE_DRY_RUN", "BUMP",
-    "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "WINDIR", "HOME", "USERPROFILE", "TEMP", "TMP",
-    "SHELL", "NODE_OPTIONS",
+    "HOME", "SHELL", "NODE_OPTIONS",
+];
+
+/// Windows env a process depends on, taken in any case: `path` is `PATH` there.
+#[rustfmt::skip]
+const RESERVED_WINDOWS_VARS: &[&str] = &[
+    "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "WINDIR", "USERPROFILE", "TEMP", "TMP",
 ];
 
 /// Most items one `foreach` step may fan out to: each node of a catalog run stores the whole plan.
@@ -91,8 +97,8 @@ pub struct ForEach {
     /// pipeline.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items_file: Option<String>,
-    /// Env var each item is injected into (default `ITEM`). `parse` rejects a
-    /// malformed or reserved name.
+    /// Env var each item is injected into (default `ITEM`). `build_nodes` rejects a
+    /// malformed or reserved name, for the workflow it is building only.
     #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
     pub as_var: Option<String>,
 }
@@ -188,27 +194,52 @@ pub fn parse(raw: &str) -> Result<PipelineFile, String> {
         if let Some(dup) = first_duplicate(&fe.items) {
             return Err(format!("foreach on '{}' repeats item '{dup}'", step.action));
         }
-        if let Some(var) = &fe.as_var {
-            check_item_var(&step.action, var)?;
-        }
     }
     Ok(file)
 }
 
-fn check_item_var(action: &str, var: &str) -> Result<(), String> {
+/// A `foreach` step's `as` must name a free environment variable. Checked per
+/// workflow, never by `parse`: one workflow's bad name must not stop the others.
+fn check_item_var(step: &FileStep) -> Result<(), String> {
+    let Some(var) = step.foreach.as_ref().and_then(|fe| fe.as_var.as_deref()) else {
+        return Ok(());
+    };
     let well_formed = var.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     let why = if !well_formed {
         "is not a valid environment variable name"
-    } else if RESERVED_ITEM_VARS
-        .iter()
-        .any(|r| r.eq_ignore_ascii_case(var))
+    } else if RESERVED_ITEM_VARS.contains(&var)
+        || RESERVED_WINDOWS_VARS
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(var))
     {
         "is reserved; pick another variable name"
     } else {
         return Ok(());
     };
-    Err(format!("foreach on '{action}': `as: {var}` {why}"))
+    Err(format!("foreach on '{}': `as: {var}` {why}", step.action))
+}
+
+/// Why one workflow of a file that loads would still be refused.
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkflowProblem {
+    pub workflow: String,
+    pub message: String,
+}
+
+/// What the file alone says would refuse a workflow, at most one per workflow, so
+/// the catalog does not list it as runnable.
+pub fn workflow_problems(file: &PipelineFile) -> Vec<WorkflowProblem> {
+    file.workflows
+        .iter()
+        .filter_map(|(id, wf)| {
+            let message = wf.steps.iter().find_map(|s| check_item_var(s).err())?;
+            Some(WorkflowProblem {
+                workflow: id.clone(),
+                message,
+            })
+        })
+        .collect()
 }
 
 /// Items become node ids, so each must be unique.
@@ -325,6 +356,7 @@ pub fn build_nodes(
     let mut produced: HashMap<&str, Vec<String>> = HashMap::new();
 
     for step in &wf.steps {
+        check_item_var(step)?;
         let Some(action) = file.actions.get(&step.action) else {
             if !external {
                 return Err(format!(
@@ -630,7 +662,10 @@ workflows:
 
     #[test]
     fn foreach_as_accepts_ordinary_variable_names() {
-        for var in ["APP", "_x1", "ITEM"] {
+        // Portal's own and the POSIX names are reserved as spelled, not in other cases.
+        #[rustfmt::skip]
+        let names = ["APP", "_x1", "ITEM", "shell", "home", "node_options", "ci", "bump", "cwd", "Framework"];
+        for var in names {
             let yml = INLINE.replace("as: WHO", &format!("as: {var}"));
             let file = parse(&yml).unwrap();
             let nodes = build_nodes(&file, "ship", &no_items(), false, true).unwrap();
@@ -642,22 +677,68 @@ workflows:
     fn foreach_as_rejects_reserved_and_malformed_names() {
         const RESERVED: &str = "is reserved; pick another variable name";
         const INVALID: &str = "is not a valid environment variable name";
-        for (written, var, why) in [
-            ("PATH", "PATH", RESERVED),
-            ("path", "path", RESERVED),
-            ("PROJECT_PATH", "PROJECT_PATH", RESERVED),
-            ("TEST_COMMAND", "TEST_COMMAND", RESERVED),
-            ("a=b", "a=b", INVALID),
-            ("1X", "1X", INVALID),
-            ("a b", "a b", INVALID),
-            ("''", "", INVALID),
-        ] {
+        let exact = RESERVED_ITEM_VARS.iter().map(|v| (*v, *v, RESERVED));
+        let windows = ["PATH", "path", "Path", "pathext", "ComSpec", "systemroot"]
+            .into_iter()
+            .chain(["WinDir", "userprofile", "Temp", "tmp"])
+            .map(|v| (v, v, RESERVED));
+        let invalid = [("a=b", "a=b"), ("1X", "1X"), ("a b", "a b"), ("''", "")]
+            .into_iter()
+            .map(|(written, var)| (written, var, INVALID));
+        for (written, var, why) in exact.chain(windows).chain(invalid) {
             let yml = FANOUT.replace("as: APP", &format!("as: {written}"));
+            // The file still loads; building that workflow is what is refused,
+            // whether or not its list is known.
+            let file = parse(&yml).unwrap();
+            let expected = format!("foreach on 'build': `as: {var}` {why}");
             assert_eq!(
-                parse(&yml).unwrap_err(),
-                format!("foreach on 'build': `as: {var}` {why}")
+                build_nodes(&file, "ship", &no_items(), true, false).unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                build_steps(&file, "ship", &no_items()).unwrap_err(),
+                expected
             );
         }
+    }
+
+    const ONE_BAD: &str = r#"
+release: { ship: ship }
+actions:
+  go: { run: echo go }
+workflows:
+  ship: { steps: [ { action: go, foreach: { items: [a, b], as: APP } } ] }
+  other: { steps: [ { action: go, foreach: { items: [a], as: PATH } } ] }
+"#;
+
+    #[test]
+    fn a_bad_as_name_blocks_only_its_own_workflow() {
+        let file = parse(ONE_BAD).unwrap();
+        assert_eq!(build_steps(&file, "ship", &no_items()).unwrap().len(), 2);
+        assert_eq!(
+            build_steps(&file, "other", &no_items()).unwrap_err(),
+            "foreach on 'go': `as: PATH` is reserved; pick another variable name"
+        );
+    }
+
+    /// Released before the check existed, so it must keep releasing.
+    #[test]
+    fn a_release_that_uses_as_shell_still_builds() {
+        let file = parse(&ONE_BAD.replace("as: APP", "as: shell")).unwrap();
+        let steps = build_steps(&file, "ship", &no_items()).unwrap();
+        assert_eq!(steps[1]["config"]["env"]["shell"], "b");
+    }
+
+    #[test]
+    fn workflow_problems_lists_only_the_bad_workflow() {
+        let problems = workflow_problems(&parse(ONE_BAD).unwrap());
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].workflow, "other");
+        assert_eq!(
+            problems[0].message,
+            "foreach on 'go': `as: PATH` is reserved; pick another variable name"
+        );
+        assert!(workflow_problems(&parse(INLINE).unwrap()).is_empty());
     }
 
     #[test]
