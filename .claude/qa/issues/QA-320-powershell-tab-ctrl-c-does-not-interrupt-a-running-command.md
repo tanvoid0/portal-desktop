@@ -1,7 +1,7 @@
 ---
 id: QA-320
 title: Ctrl+C does not interrupt a running command in a PowerShell tab (Git Bash tab is fine)
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: terminal (PowerShell hooks / ConPTY input)
@@ -79,4 +79,23 @@ All 14 runs (7 variants x 2 commands) behaved the same within each column. "Work
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+### 2026-12-06: verified live on a throwaway dev instance 2 (mode: tauri)
+
+**Verdict: verified.** Ctrl+C interrupts `ping` and `Start-Sleep` in PowerShell tabs (restored and new), the interrupted command's History row is finished with a non-zero exit code, and the hook still works. One new, separate finding: QA-323 (a failing cmdlet's exit code is a stale `$LASTEXITCODE`).
+
+**How the instance was started** (the way the earlier QA runs started it): `node .claude/qa/scripts/QA-321-live-restart-instance.mjs` = Node `spawn(<exe>, [], { env, detached: true, stdio: 'ignore' })` with `PORTAL_INSTANCE=2`, `PORTAL_DAEMON_PORT=18422`, `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9223`, own `WEBVIEW2_USER_DATA_FOLDER`. Exe: debug build of this worktree (branch `fix/qa-320-powershell-ctrl-c`, 438ed61e on 3816b028), `D:\build\cargo\portal-desktop\debug\portal_desktop.exe`, built 17:16 (cargo exit 0, 9m18s). Frontend: vite on 1420 from the worktree. Isolation from the instance's side: log line `Portal Desktop 0.26.1 (dev, pid 55768) logging to ...\com.tanvoid0.portal-desktop.dev.instance-2\instance-2\logs\portal.jsonl`, `[daemon] listening on http://127.0.0.1:18422`. The release (pid 12572, port 18420) was not touched; its process was still running after teardown. Raw output: `.claude/qa/scripts/QA-320-live-run-results-2026-12-06.txt` (part 1, `...-part1-...txt`, only shows a harness problem: a fresh instance has no saved terminal tabs, so `QA-320-live-prep.mjs` creates them; fixed and rerun as `QA-320-live-run-part2.sh`). The whole plan is `QA-320-live-run-all.sh` / `-part2.sh`.
+
+| step | result |
+| --- | --- |
+| A, `QA-320.mjs` PowerShell tab, `ping -n 30 127.0.0.1` | **3 of 3 INTERRUPTED** (screen: replies stop, `Control-C`, prompt, the next `echo` ran) |
+| A, `Start-Sleep 20` | **3 of 3 INTERRUPTED** |
+| A, Ctrl+C twice in a row on a running ping, then a normal command | next command ran (`qa320-twice`, History row exit 0) |
+| A, Ctrl+C at an empty prompt | a new prompt appeared (4 to 5 prompts on screen), tab kept working (`qa320-empty` ran, exit 0) |
+| A, Git Bash `sleep 20` (`Terminal 2`) | **2 of 2 INTERRUPTED** |
+| B, History after an interrupt | 4 ping rows (the 3 earlier runs + this one), each **finished with exit code -1073741510 (STATUS_CONTROL_C_EXIT), 2.5 s, output 323 chars**; none pending; `spinners visible (animate-spin)` = **0**; the History panel shows the ping row with the failed icon and 2.5s. Following commands: `echo a` exit 0 (21 ms), `echo b` exit 0 |
+| C, hooks | `echo a` ok (exit 0, output `a`), `Get-Process \| Select-Object -First 1` ok (exit 0, 232 ms, table output), `Get-Item C:\nope` shown as failed with its error text, 345 ms (but its exit code is wrong: **QA-323**). Restored PowerShell tab, 5 page loads: **0 of 5 stalled** (31 to 39 threads, 755 to 795 handles). New tab `PowerShell` and `Windows PowerShell`: **both INTERRUPTED** with Ctrl+C |
+| D, the cause on this machine | Before any shell existed, the instance exe (started detached from Node) had `ConsoleFlags=1` = ignore Ctrl+C (read from its process parameters with `QA-320-live-flags.ps1`). After the first PowerShell tab: exe **ConsoleFlags=0**, every PowerShell shell **ConsoleFlags=6 (bit 0 clear)**. So the attribute was present at start-up and the fix clears it before the shells are spawned. (The tester's own Node/PowerShell processes also had `ConsoleFlags=1` and passed it to their children, so there was no plainly started control process to compare; no control exe from main was built, as agreed. Git Bash: 2 of 4 `bash.exe` processes show bit 0 set and 2 clear; Git Bash interrupted fine in both runs, MSYS handles Ctrl+C itself) |
+| E, regressions | typing echoes and runs (2 marker lines); resize to 1024x600: the command ran (History row), 2 marker lines on screen; after clearing the emulation the xterm drew nothing new while the commands ran (known, not filed); History panel 32 rows with exit code and duration; closing tabs works (the New tab script closed its 2); the instance exe stayed alive through all Ctrl+C runs (ConsoleFlags read at the end, pid 55768); no console errors in any script run; instance log: 1534 lines, 0 panics, 0 error-level |
+| F, pwsh tab (QA-314) | not tested: my script asked for a profile "PowerShell 7"; the list offers "PowerShell Core" (also `powershell_ise`, `WSL`, `Ubuntu`, ...). The instance was already torn down when I noticed. The coder reports it unchanged by this fix |
+
+Shots: `QA-320-after-powershell-terminal-view-after-interrupts.png`, `QA-320-after-powershell-blocks-and-history.png`, `QA-320-after-newtab-powershell-ctrlc.png`, `QA-320-after-terminal-regression-resized-1024x600.png`, `QA-320-after-terminal-regression-window-restored.png`. Scripts: `QA-320-live-*.mjs/.ps1/.sh` next to this issue's repro.
