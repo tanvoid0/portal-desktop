@@ -255,7 +255,9 @@ mod tests {
     #[tokio::test]
     async fn outcome_is_not_learned_while_learning_is_off() {
         let dir = tempfile::tempdir().unwrap();
-        let mgr = DatabaseManager::new(dir.path().to_path_buf()).await.unwrap();
+        let mgr = DatabaseManager::new(dir.path().to_path_buf())
+            .await
+            .unwrap();
         let db = mgr.get_connection();
         let mut svc = AutonomyService::new();
 
@@ -263,19 +265,27 @@ mod tests {
         svc.record_action_outcome(db, "a1", "run_tests", "global", true, None)
             .await
             .unwrap();
-        assert!(LearnedPatternRepository::get_all(db).await.unwrap().is_empty());
+        assert!(LearnedPatternRepository::get_all(db)
+            .await
+            .unwrap()
+            .is_empty());
 
         LearningSettings::set_enabled(db, true).await.unwrap();
         svc.record_action_outcome(db, "a2", "run_tests", "global", true, None)
             .await
             .unwrap();
-        assert_eq!(LearnedPatternRepository::get_all(db).await.unwrap().len(), 1);
+        assert_eq!(
+            LearnedPatternRepository::get_all(db).await.unwrap().len(),
+            1
+        );
     }
 
     #[tokio::test]
     async fn outcome_stands_when_the_learning_setting_cannot_be_read() {
         let dir = tempfile::tempdir().unwrap();
-        let mgr = DatabaseManager::new(dir.path().to_path_buf()).await.unwrap();
+        let mgr = DatabaseManager::new(dir.path().to_path_buf())
+            .await
+            .unwrap();
         let db = mgr.get_connection();
         UserPreferenceRepository::create(
             db,
@@ -293,6 +303,9 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(LearnedPatternRepository::get_all(db).await.unwrap().is_empty());
+        assert!(LearnedPatternRepository::get_all(db)
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

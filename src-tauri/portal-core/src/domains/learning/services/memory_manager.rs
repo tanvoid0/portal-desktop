@@ -116,7 +116,9 @@ impl MemoryManager {
         // Limit total events
         match self.limit_events(db, self.max_events).await {
             Ok(count) => stats.events_deleted += count,
-            Err(e) => stats.errors.push(step_failed("Capping the activity history", e)),
+            Err(e) => stats
+                .errors
+                .push(step_failed("Capping the activity history", e)),
         }
 
         // Clean up low-quality patterns
@@ -511,8 +513,11 @@ fn setup_fields(kind: &str, pattern_data: &str) -> Vec<(String, Value)> {
 }
 
 fn holds_fields(event_data: &str, fields: &[(String, Value)]) -> bool {
-    serde_json::from_str::<Value>(event_data)
-        .is_ok_and(|data| fields.iter().all(|(key, value)| data.get(key) == Some(value)))
+    serde_json::from_str::<Value>(event_data).is_ok_and(|data| {
+        fields
+            .iter()
+            .all(|(key, value)| data.get(key) == Some(value))
+    })
 }
 
 #[derive(Default, Debug)]
@@ -548,7 +553,9 @@ mod tests {
 
     async fn temp_db() -> (DatabaseManager, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
-        let db = DatabaseManager::new(dir.path().to_path_buf()).await.unwrap();
+        let db = DatabaseManager::new(dir.path().to_path_buf())
+            .await
+            .unwrap();
         (db, dir)
     }
 
@@ -588,12 +595,18 @@ mod tests {
         // Forgetting works while learning is off.
         LearningSettings::set_enabled(db, false).await.unwrap();
 
-        MemoryManager::new().forget_pattern(db, secret).await.unwrap();
+        MemoryManager::new()
+            .forget_pattern(db, secret)
+            .await
+            .unwrap();
 
         let kept = vec![r#"{"command":"ls"}"#.to_string()];
         assert_eq!(left(db).await, (kept.clone(), kept));
         // Already gone is not an error.
-        MemoryManager::new().forget_pattern(db, secret).await.unwrap();
+        MemoryManager::new()
+            .forget_pattern(db, secret)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -633,7 +646,10 @@ mod tests {
         let id = ran(db, "rejected").await;
         ran(db, "kept").await;
         // Kept once in ten uses: under the bar the preview and the cleanup share.
-        let row = LearnedPatternRepository::get_by_id(db, id).await.unwrap().unwrap();
+        let row = LearnedPatternRepository::get_by_id(db, id)
+            .await
+            .unwrap()
+            .unwrap();
         let mut weak: crate::entities::learned_pattern::ActiveModel = row.into();
         weak.success_rate = sea_orm::Set(0.1);
         sea_orm::ActiveModelTrait::update(weak, db).await.unwrap();
@@ -779,7 +795,10 @@ mod tests {
 
         let done = manager.cleanup(db).await.unwrap();
 
-        assert_eq!((done.events_deleted, done.errors), (2, Vec::<String>::new()));
+        assert_eq!(
+            (done.events_deleted, done.errors),
+            (2, Vec::<String>::new())
+        );
     }
 
     #[tokio::test]
