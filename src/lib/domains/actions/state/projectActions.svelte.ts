@@ -13,13 +13,16 @@ import {
 import { queryClient } from '$lib/domains/shared/query';
 import { queryKeys } from '$lib/domains/shared/query/keys';
 import { logger } from '$lib/domains/shared/services/logger';
-import { setProjectPackageManagerOverride } from '$lib/domains/projects/api/projectApi';
+import {
+  fetchAllProjects,
+  setProjectPackageManagerOverride,
+} from '$lib/domains/projects/api/projectApi';
 import { coderSession } from '$lib/domains/coder/state/coderSession.svelte.js';
 import { npmDefaultCommand } from '../defaults';
 import { failedActionSource, hardCodedCommandHint } from '../failure';
 import { releaseRisk } from '../releaseGuard';
 import { isActive } from '../runActions';
-import { isInsideProject } from '../projectScope';
+import { isProjectRun } from '../projectScope';
 import { pickRunSelection } from '../stepGraph';
 import { getRecentRuns, getRunningRuns, onRunUpdates } from '../runsService';
 import type { ProjectAutomationProfile, RunSummary } from '../types';
@@ -62,6 +65,8 @@ export class ProjectActionsState {
   requirement = $state('');
 
   private seenProjectId: string | number | undefined;
+  // Every registered project's folder: a run in a nested one is that project's alone.
+  private registeredPaths: string[] = [];
   // The user clicked a tree node during the run: stop auto-following steps.
   pinnedRun = false;
   // A release confirm is open: ignore further Run clicks.
@@ -211,7 +216,20 @@ export class ProjectActionsState {
   isProjectExecution = (exec: RunSummary): boolean => {
     if (exec.projectId) return String(exec.projectId) === String(this.project.id);
     // A fanned-out foreach node runs from <project>/<cwd>, so "inside" counts too.
-    return isInsideProject(exec.workingDirectory, this.project.path);
+    return isProjectRun(exec.workingDirectory, this.project.path, this.registeredPaths);
+  };
+
+  /** From the projects query cache (refetched when stale); on failure the last list stands. */
+  private loadRegisteredPaths = async () => {
+    try {
+      const projects = await queryClient.fetchQuery({
+        queryKey: queryKeys.projects.all,
+        queryFn: fetchAllProjects,
+      });
+      this.registeredPaths = projects.map((p) => p.path);
+    } catch (err) {
+      log.warn('Could not list projects to scope the run history', { error: String(err) });
+    }
   };
 
   loadCatalog = async (opts?: { silent?: boolean; project?: Project }) => {
@@ -271,7 +289,7 @@ export class ProjectActionsState {
   loadHistory = async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) this.historyLoading = true;
     try {
-      const recent = await getRecentRuns(50);
+      const [recent] = await Promise.all([getRecentRuns(50), this.loadRegisteredPaths()]);
       this.runHistory = recent.filter(this.isProjectExecution);
     } catch {
       // history is best-effort

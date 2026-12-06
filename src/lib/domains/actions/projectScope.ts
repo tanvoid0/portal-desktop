@@ -22,3 +22,20 @@ export function isInsideProject(
   // The separator boundary keeps "d:/proj" from claiming "d:/project2".
   return dir === root || dir.startsWith(`${root}/`);
 }
+
+/**
+ * True when the run belongs to this project: inside it, and not inside another
+ * registered project nested deeper (`D:/repo/apps/web` under `D:/repo`).
+ */
+export function isProjectRun(
+  workingDirectory: string | null | undefined,
+  projectPath: string | null | undefined,
+  registeredPaths: ReadonlyArray<string | null | undefined>
+): boolean {
+  if (!isInsideProject(workingDirectory, projectPath)) return false;
+  const depth = normalizePath(projectPath!).length;
+  // Every match is a prefix of the run's folder, so a longer one is nested in this one.
+  return !registeredPaths.some(
+    (path) => isInsideProject(workingDirectory, path) && normalizePath(path!).length > depth
+  );
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isInsideProject } from './projectScope';
+import { isInsideProject, isProjectRun } from './projectScope';
 
 describe('isInsideProject', () => {
   it('matches the project folder itself', () => {
@@ -64,5 +64,32 @@ describe('isInsideProject', () => {
   it('never claims every run for a project path that normalises to nothing', () => {
     expect(isInsideProject('D:/proj', '/')).toBe(false);
     expect(isInsideProject('D:/proj', '  ')).toBe(false);
+  });
+});
+
+describe('isProjectRun with nested registered projects', () => {
+  const paths = ['D:/repo', 'D:\\repo\\apps\\web\\', 'D:/other'];
+
+  it('gives a run to the innermost registered project only', () => {
+    for (const dir of ['D:/repo/apps/web', 'd:\\repo\\apps\\web\\src']) {
+      expect(isProjectRun(dir, 'D:/repo/apps/web', paths), dir).toBe(true);
+      expect(isProjectRun(dir, 'D:/repo', paths), dir).toBe(false);
+    }
+  });
+
+  it('keeps the outer project its own runs, nested folders included', () => {
+    for (const dir of ['D:/repo', 'D:/repo/apps', 'D:/repo/apps/website', 'D:/repo/tools']) {
+      expect(isProjectRun(dir, 'D:/repo', paths), dir).toBe(true);
+      expect(isProjectRun(dir, 'D:/repo/apps/web', paths), dir).toBe(false);
+    }
+  });
+
+  it('is plain containment when the registered list is not known', () => {
+    expect(isProjectRun('D:/repo/apps/web', 'D:/repo', [])).toBe(true);
+    expect(isProjectRun('D:/elsewhere', 'D:/repo', [])).toBe(false);
+  });
+
+  it('lets two projects registered on one folder both see its runs', () => {
+    expect(isProjectRun('D:/repo', 'D:/repo', ['D:/repo', 'd:\\repo'])).toBe(true);
   });
 });
