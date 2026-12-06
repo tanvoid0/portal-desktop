@@ -32,6 +32,8 @@ export interface ActionCatalog {
   profile: ProjectAutomationProfile;
   actions: UnifiedAction[];
   workflows: UnifiedWorkflow[];
+  /** File workflows that could not load: not runnable, but the release guard reads them. */
+  skippedWorkflows?: UnifiedWorkflow[];
   /** The file's `release:` block. */
   release?: ReleaseSpec;
   filePath?: string;
@@ -64,9 +66,9 @@ function fileActionsToUnified(file: PortalPipelineFile): UnifiedAction[] {
   }));
 }
 
-function fileWorkflowsToUnified(file: PortalPipelineFile): UnifiedWorkflow[] {
-  if (!file.workflows) return [];
-  return Object.entries(file.workflows).map(([id, def]) => ({
+function fileWorkflowsToUnified(workflows: PortalPipelineFile['workflows']): UnifiedWorkflow[] {
+  if (!workflows) return [];
+  return Object.entries(workflows).map(([id, def]) => ({
     id,
     name: def.name ?? id,
     description: def.description,
@@ -84,7 +86,7 @@ export function mergeCatalog(
   profile: ProjectAutomationProfile,
   options: ResolveCatalogOptions = {}
 ): ActionCatalog {
-  const warnings: string[] = [];
+  const warnings: string[] = [...(options.file?.warnings ?? [])];
   let defaults = buildDefaultActions(profile);
   if (options.includeLint === false) {
     defaults = defaults.filter((a) => a.id !== 'lint');
@@ -96,11 +98,16 @@ export function mergeCatalog(
 
   const file = options.file ?? null;
   const fromFileActions = file ? fileActionsToUnified(file) : [];
-  const fromFileWorkflows = file ? fileWorkflowsToUnified(file) : [];
+  const fromFileWorkflows = fileWorkflowsToUnified(file?.workflows);
+  const skippedWorkflows = fileWorkflowsToUnified(file?.skippedWorkflows);
 
   // Priority (last wins): defaults → custom → file
   const actions = mergeById([defaults, customActions, fromFileActions]);
-  const workflows = mergeById([defaultWorkflows, customWorkflows, fromFileWorkflows]);
+  // A skipped file workflow must not be replaced by a default or custom one of its id:
+  // running that instead of what the file says would be a silent substitution.
+  const workflows = mergeById([defaultWorkflows, customWorkflows, fromFileWorkflows]).filter(
+    (w) => !skippedWorkflows.some((s) => s.id === w.id)
+  );
 
   // Validate workflow steps reference known actions
   for (const wf of workflows) {
@@ -111,7 +118,7 @@ export function mergeCatalog(
     }
   }
 
-  return { profile, actions, workflows, release: file?.release, warnings };
+  return { profile, actions, workflows, skippedWorkflows, release: file?.release, warnings };
 }
 
 /**

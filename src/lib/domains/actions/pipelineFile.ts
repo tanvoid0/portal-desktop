@@ -4,7 +4,10 @@
 
 import { parse as parseYaml } from 'yaml';
 import { invoke } from '@tauri-apps/api/core';
+import { logger } from '$lib/domains/shared/services/logger';
 import type { PortalPipelineFile } from './types';
+
+const log = logger.createScoped('PipelineFile');
 
 const PIPELINE_RELATIVE_PATHS = [
   '.portal/pipeline.yml',
@@ -35,10 +38,10 @@ export function parsePortalPipelineFile(raw: string, strict = false): PortalPipe
 const RESERVED_ACTION_IDS = ['install', 'build', 'test', 'dev', 'lint', 'typecheck'];
 
 /**
- * The shape of a `foreach`, always: a bad shape here would otherwise make
- * `loadPortalPipelineFile` treat the whole file as missing. What Rust's `parse` also
- * rejects (no items at all, a repeated item) is checked only when `strict`; otherwise
- * the run refuses it with the backend's message.
+ * Throws on a `foreach` of the wrong shape, and when `strict` also on what Rust's
+ * `parse` rejects (no items at all, a repeated item); otherwise the run refuses those
+ * with the backend's message. The caller decides what a throw costs: the whole file
+ * when `strict`, only that workflow otherwise.
  */
 function validateForeach(
   workflow: string,
@@ -100,6 +103,8 @@ export function validatePortalPipelineFile(data: unknown, strict = false): Porta
   }
 
   const workflows = (obj.workflows ?? undefined) as PortalPipelineFile['workflows'];
+  const skipped = new Map<string, NonNullable<PortalPipelineFile['workflows']>[string]>();
+  const warnings: string[] = [];
   if (workflows != null) {
     if (typeof workflows !== 'object' || Array.isArray(workflows)) {
       throw new Error('`workflows` must be a map of workflow id → definition');
@@ -116,7 +121,18 @@ export function validatePortalPipelineFile(data: unknown, strict = false): Porta
         if (strict && !known.has(step.action)) {
           throw new Error(`Workflow "${id}" references unknown action "${step.action}"`);
         }
-        if (step.foreach != null) validateForeach(id, step.action, step.foreach, strict);
+        if (step.foreach == null) continue;
+        try {
+          validateForeach(id, step.action, step.foreach, strict);
+        } catch (e) {
+          if (strict) throw e;
+          // One warning per workflow: the UI keys the list by its text.
+          if (!skipped.has(id)) {
+            const problem = (e as Error).message;
+            warnings.push(`${problem}. The workflow is left out until the file is fixed.`);
+          }
+          skipped.set(id, def);
+        }
       }
     }
   }
@@ -125,13 +141,18 @@ export function validatePortalPipelineFile(data: unknown, strict = false): Porta
     version: 1,
     release: (obj.release as PortalPipelineFile['release']) ?? undefined,
     actions: actions ?? undefined,
-    workflows: workflows ?? undefined,
+    workflows:
+      skipped.size > 0
+        ? Object.fromEntries(Object.entries(workflows!).filter(([id]) => !skipped.has(id)))
+        : (workflows ?? undefined),
+    ...(skipped.size > 0 && { warnings, skippedWorkflows: Object.fromEntries(skipped) }),
   };
 }
 
 /**
- * Try to read `.portal/pipeline.yml` from a project path.
- * Returns null if missing (not an error).
+ * Try to read `.portal/pipeline.yml` from a project path. A workflow with a malformed
+ * `foreach` is left out and named in `file.warnings`; the rest of the file loads.
+ * Returns null if there is no file, and also when it fails any other validation.
  */
 export async function loadPortalPipelineFile(
   projectPath: string
@@ -143,7 +164,9 @@ export async function loadPortalPipelineFile(
         path: relative,
       });
       if (!content?.trim()) continue;
-      return { path: relative, file: parsePortalPipelineFile(content) };
+      const file = parsePortalPipelineFile(content);
+      for (const warning of file.warnings ?? []) log.warn(warning, { projectPath, relative });
+      return { path: relative, file };
     } catch {
       // Missing file or outside workspace — try next candidate
     }

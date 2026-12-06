@@ -168,6 +168,10 @@ export interface PortalPipelineFile {
       }>;
     }
   >;
+  /** Set by the parser, not read from the file: what it left out and why. */
+  warnings?: string[];
+  /** Set by the parser: the workflows left out of `workflows` (see `warnings`). */
+  skippedWorkflows?: PortalPipelineFile['workflows'];
 }
 
 /** Resolved project context for command templates */

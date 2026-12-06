@@ -35,10 +35,10 @@ function publishingSteps(ship: UnifiedWorkflow, actions: UnifiedAction[]): strin
 }
 
 export function releaseRisk(
-  catalog: Pick<ActionCatalog, 'release' | 'workflows' | 'actions'>,
+  catalog: Pick<ActionCatalog, 'release' | 'workflows' | 'actions' | 'skippedWorkflows'>,
   target: string | string[]
 ): ReleaseRisk | null {
-  const { release, workflows, actions } = catalog;
+  const { release, workflows, actions, skippedWorkflows = [] } = catalog;
   if (!release) return null;
   const find = (id?: string) => workflows.find((w) => w.id === id);
   const pairs = [release, release.server].filter((p) => !!p);
@@ -51,7 +51,8 @@ export function releaseRisk(
 
   const publishing = new Set(
     pairs.flatMap((p) => {
-      const ship = find(p.ship);
+      // A ship workflow that could not load still says which actions publish.
+      const ship = find(p.ship) ?? skippedWorkflows.find((w) => w.id === p.ship);
       return ship ? publishingSteps(ship, actions) : [];
     })
   );

@@ -248,7 +248,7 @@ describe('foreach steps (QA-199)', () => {
     expect(fan('~', true)).toBeNull();
   });
 
-  it('rejects a foreach of the wrong shape in both modes', () => {
+  it('strict rejects a foreach of the wrong shape; otherwise only its workflow is left out', () => {
     for (const [foreach, message] of [
       ['{ items: [[a]] }', /`items` must be a list of strings/],
       ['{ items: [{ a: 1 }] }', /`items` must be a list of strings/],
@@ -258,10 +258,64 @@ describe('foreach steps (QA-199)', () => {
       ['[a, b]', /foreach on 'qa-fan' must be an object/],
       ['just-text', /foreach on 'qa-fan' must be an object/],
     ] as const) {
-      for (const strict of [false, true]) {
-        expect(() => fan(foreach, strict), `${foreach} strict=${strict}`).toThrow(message);
-      }
+      expect(() => fan(foreach, true), foreach).toThrow(message);
+      const parsed = parsePortalPipelineFile(file(foreach));
+      expect(parsed.workflows, foreach).toEqual({});
+      expect(parsed.warnings?.[0], foreach).toMatch(message);
     }
+  });
+});
+
+describe('a malformed foreach in a file with other things in it', () => {
+  const raw = `
+version: 1
+actions:
+  qa-fan: { run: node item.js }
+  publish: { run: node publish.js }
+workflows:
+  ci:
+    steps:
+      - { action: qa-fan, foreach: { items: "a,b" } }
+      - { action: qa-fan, foreach: { items: [a], as: 1 } }
+      - { action: publish, needs: [qa-fan] }
+  good:
+    steps:
+      - { action: publish }
+`;
+
+  it('keeps every action and the other workflows, and says what it left out', () => {
+    const parsed = parsePortalPipelineFile(raw);
+
+    expect(Object.keys(parsed.actions!)).toEqual(['qa-fan', 'publish']);
+    expect(Object.keys(parsed.workflows!)).toEqual(['good']);
+    expect(Object.keys(parsed.skippedWorkflows!)).toEqual(['ci']);
+    // One per workflow, naming the workflow, the action and the problem.
+    expect(parsed.warnings).toHaveLength(1);
+    expect(parsed.warnings?.[0]).toMatch(
+      /Workflow "ci": foreach on 'qa-fan': `items` must be a list of strings/
+    );
+  });
+
+  it('carries the warning into the catalog and puts no default in the bad workflow place', () => {
+    const catalog = resolveCatalogFromFileContent(nodeProfile(), raw);
+
+    expect(catalog.warnings.some((w) => w.includes('Workflow "ci"'))).toBe(true);
+    expect(catalog.actions.map((a) => a.id)).toEqual(
+      expect.arrayContaining(['qa-fan', 'publish', 'install', 'test'])
+    );
+    // The profile has a default `ci`; the file's own `ci` is the one the user meant.
+    expect(catalog.workflows.map((w) => w.id)).toEqual(['good']);
+  });
+
+  it('strict mode (doctor verify) still throws', () => {
+    expect(() => parsePortalPipelineFile(raw, true)).toThrow(/Workflow "ci": foreach on 'qa-fan'/);
+  });
+
+  it('adds no warnings or skipped list to a file with nothing wrong', () => {
+    const parsed = parsePortalPipelineFile('version: 1\nactions:\n  a: { run: echo }\n');
+
+    expect(parsed).not.toHaveProperty('warnings');
+    expect(parsed).not.toHaveProperty('skippedWorkflows');
   });
 });
 
