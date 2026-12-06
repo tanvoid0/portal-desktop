@@ -123,15 +123,6 @@ async function expandFanOut(
   const only = options.only;
   const selected = only?.length ? nodes.filter((n) => only.includes(n.action)) : nodes;
 
-  // The item is also a `${VAR}` value; it must not silently replace a built-in one.
-  const builtIns = Object.keys(profileVariables(profileFromProject(project)));
-  const clash = selected.find((n) => n.item && builtIns.includes(n.item.var))?.item;
-  if (clash) {
-    return {
-      error: `Workflow "${workflow.id}": foreach \`as: ${clash.var}\` collides with the built-in variable ${clash.var}`,
-    };
-  }
-
   // An external node is a catalog action the file does not define (a default or
   // custom one): it stays the catalog's entry, so it runs exactly as in a plain workflow.
   const derived: UnifiedAction[] = selected

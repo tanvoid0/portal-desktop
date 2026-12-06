@@ -406,26 +406,6 @@ describe('workflow with foreach (QA-199)', () => {
     expect(h.executeScript).not.toHaveBeenCalled();
   });
 
-  it('refuses an item variable that would replace a built-in placeholder value', async () => {
-    const plan = fanPlan();
-    for (const n of plan.steps) {
-      if (n.item) n.item.var = 'PROJECT_PATH';
-    }
-    h.plan.mockResolvedValue(plan);
-
-    const result = await actionsService.run('fan', { project });
-    expect(result.success).toBe(false);
-    expect(result.steps).toHaveLength(1);
-    expect(result.steps[0].error).toMatch(
-      /foreach `as: PROJECT_PATH` collides with the built-in variable PROJECT_PATH/
-    );
-    expect(h.executeScript).not.toHaveBeenCalled();
-
-    const preview = await actionsService.preview('fan', { project });
-    expect(preview.ready).toBe(false);
-    expect(preview.errors[0]).toMatch(/collides with the built-in variable PROJECT_PATH/);
-  });
-
   it('with stopOnError false the later items still run and the run is failed', async () => {
     h.getExecution.mockResolvedValueOnce({ status: 'success', exitCode: 0, output: '' });
     h.getExecution.mockResolvedValueOnce({ status: 'failed', exitCode: 2, output: 'boom' });
