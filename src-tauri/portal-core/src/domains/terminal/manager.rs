@@ -1027,7 +1027,9 @@ fn bash_osc133_rcfile(system_bashrc: bool) -> String {
 ///   (QA-312). PS0 runs no command (a command substitution would fork, slow on
 ///   Windows, and could not set a variable): it prints the `A` marker with
 ///   `${PWD}`, and `${__portal_osc133_open=}` marks the block as open in the
-///   shell itself. The ST terminator comes from a variable because a `\` before
+///   shell itself. All of it sits in `${__portal_osc133_ready:+...}`, and only `arm`
+///   sets that: a shell that lost our PROMPT_COMMAND (`source ~/.bashrc` assigning
+///   it) prints no start that nothing would ever end. The ST terminator comes from a variable because a `\` before
 ///   `${` would escape it (the ESC and ST bytes are made with `printf -v`: a `$'\e'`
 ///   in a command word is shown as a real ESC by `$BASH_COMMAND`, and a user's DEBUG
 ///   trap that prints it would forge a marker). Older bash, or `shopt -u promptvars`, has no PS0 and
@@ -1071,11 +1073,13 @@ fn bash_osc133_rcfile(system_bashrc: bool) -> String {
 /// - The user's own `PS0` stays, after ours.
 ///
 /// Not handled: a PROMPT_COMMAND, PS0 or trap the user changes after the rc has
-/// run (a tool that appends to PROMPT_COMMAND at runtime) is outside the wrapper,
-/// and its commands may be reported as the user's.
+/// run. A PROMPT_COMMAND that is assigned drops our entries: the line that did it
+/// stays open until the shell exits, and nothing after it is reported. One that is
+/// only added to (a tool at runtime) is outside the wrapper, and its commands may
+/// be reported as the user's.
 const BASH_OSC133_HOOKS: &str = r##"[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"
 
-__portal_osc133_ready=0
+__portal_osc133_ready=
 __portal_osc133_hcmd=0
 __portal_osc133_ps0=0
 __portal_osc133_ps0text=
@@ -1097,7 +1101,7 @@ __portal_osc133_preexec() {
   if [ "$__portal_osc133_ps0" = 1 ] && [ -z "${__portal_osc133_open+x}" ]; then
     return 0
   fi
-  __portal_osc133_ready=0
+  __portal_osc133_ready=
   __portal_osc133_typed
   if [ "$__portal_osc133_ps0" != 1 ] && [ -z "${__portal_osc133_open+x}" ]; then
     __portal_osc133_open=1
@@ -1141,7 +1145,7 @@ __portal_osc133_precmd() {
       fi
     fi
   fi
-  __portal_osc133_ready=0
+  __portal_osc133_ready=
   unset __portal_osc133_open
   printf '\033]133;B;%s\033\\' "$st"
   case $- in *e* ) return 0 ;; esac
@@ -1194,7 +1198,7 @@ if [ -n "$__portal_osc133_t" ]; then
   __portal_osc133_prev=${__portal_osc133_w[2]-}
   unset __portal_osc133_w
 fi
-__portal_osc133_t='__portal_osc133_xs=$?'$'\n''__portal_osc133_ready=0'
+__portal_osc133_t='__portal_osc133_xs=$?'$'\n''__portal_osc133_ready='
 if [ -n "$__portal_osc133_prev" ]; then
   __portal_osc133_t+=$'\n''case $- in *e* ) ;; * ) __portal_osc133_ret "$__portal_osc133_xs" ;; esac'$'\n'"$__portal_osc133_prev"
 fi
@@ -1204,7 +1208,7 @@ unset __portal_osc133_f __portal_osc133_t __portal_osc133_prev
 if [ -z "${__portal_osc133_legacy-}" ] && shopt -q promptvars &&
   (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
   __portal_osc133_ps0=1
-  printf -v __portal_osc133_ps0text '\033]133;A;${PWD}${__portal_osc133_ST}${__portal_osc133_open=}'
+  printf -v __portal_osc133_ps0text '${__portal_osc133_ready:+\033]133;A;${PWD}${__portal_osc133_ST}${__portal_osc133_open=}}'
   PS0=$__portal_osc133_ps0text"${PS0-}"
 fi
 
@@ -2020,6 +2024,24 @@ mod shell_kind_tests {
             run.events
         );
         assert_eq!(run.started(), 3, "{:?}", run.events);
+    }
+
+    #[test]
+    fn bash_hooks_start_no_block_once_the_prompt_command_was_replaced() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // `source ~/.bashrc` that assigns PROMPT_COMMAND drops `precmd` and `arm`: a start
+        // that nothing ends would leave every later command running forever.
+        let run = run_through_bash(&bash, "", "PROMPT_COMMAND=:\nfalse\n(exit 3)\nexit\n");
+        // Only the line that did it, which the EXIT trap closes when the shell goes.
+        assert_eq!(run.started(), 1, "{:?}", run.events);
+        assert_eq!(
+            run.completed(),
+            [done("PROMPT_COMMAND=:", 3)],
+            "{:?}",
+            run.events
+        );
     }
 
     #[test]
