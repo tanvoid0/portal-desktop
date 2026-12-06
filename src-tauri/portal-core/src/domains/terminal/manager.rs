@@ -246,55 +246,11 @@ impl TerminalManager {
                 process_id.replace('-', "_")
             ));
 
-            // Loads the user's own profile first (we spawn with -NoProfile),
-            // then wraps — not replaces — their prompt, waveterm-style.
-            let ps_profile = r#"
-if (Test-Path $PROFILE) {
-  try { . $PROFILE } catch { Write-Host "portal: error loading profile: $_" }
-}
-
-function Global:__PortalOscWrite([string]$s) {
-  [Console]::Write("$([char]27)]133;$s$([char]27)\")
-}
-
-if (Test-Path Function:\prompt) {
-  $Global:__portal_original_prompt = $function:prompt
-} else {
-  $Global:__portal_original_prompt = {
-    "PS $($ExecutionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) "
-  }
-}
-
-function Global:prompt {
-  $code = if ($?) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }
-  __PortalOscWrite "B;$code"
-  & $Global:__portal_original_prompt
-}
-
-# Pre-exec hook: requires PSReadLine (loaded by default in console hosts).
-if (Get-Command -Name Set-PSReadLineOption -ErrorAction SilentlyContinue) {
-  function Global:PSConsoleHostReadLine {
-    $line = [Microsoft.PowerShell.PSConsoleReadLine]::ReadLine($Host.Runspace, $ExecutionContext)
-    if ($line -and $line.Trim()) {
-      __PortalOscWrite "A;$($ExecutionContext.SessionState.Path.CurrentLocation.Path)"
-      __PortalOscWrite "C;$line"
-    }
-    $line
-  }
-}
-"#;
-
-            std::fs::write(&ps_profile_path, ps_profile).map_err(|e| {
+            std::fs::write(&ps_profile_path, POWERSHELL_OSC133_PROFILE).map_err(|e| {
                 format!("Failed to write temporary PowerShell profile for OSC133 injection: {e}")
             })?;
 
-            shell_args = vec![
-                "-NoLogo".to_string(),
-                "-NoProfile".to_string(),
-                "-NoExit".to_string(),
-                "-Command".to_string(),
-                format!(". '{}'", ps_profile_path.to_string_lossy()),
-            ];
+            shell_args = powershell_interactive_args(&ps_profile_path);
             temp_rc_path = Some(ps_profile_path);
         } else if !is_oneshot {
             // Only a shell the caller asked for by name gets hooks (an empty
@@ -378,6 +334,8 @@ add-zsh-hook precmd __portal_precmd
             cmd.env(k, v);
         }
 
+        #[cfg(windows)]
+        enable_ctrl_c_for_children();
         let child = pair
             .slave
             .spawn_command(cmd)
@@ -765,6 +723,86 @@ fn answer_startup_cursor_query(
             "PTY {process_id}: could not answer the startup cursor query, the shell will not start: {e}"
         );
     }
+}
+
+/// Windows: Ctrl+C is switched off for a process started with CREATE_NEW_PROCESS_GROUP
+/// (what a Node `spawn(..., { detached: true })` does, as `scripts/ensure-portal.mjs`
+/// does for the shared Portal), and every child inherits that. A PTY shell and the
+/// commands in it then never get the CTRL_C_EVENT the ConPTY makes of a `\x03` (QA-320:
+/// PowerShell and `ping` ignore it; Git Bash does not use the event). The flag is the
+/// process's own, so clearing it before the shell is spawned gives the shell the
+/// default; nothing else in Portal relies on ignoring Ctrl+C.
+#[cfg(windows)]
+fn enable_ctrl_c_for_children() {
+    set_ctrl_c_ignored(false);
+}
+
+/// Sets or clears this process's "ignore CTRL+C" attribute, which children inherit.
+#[cfg(windows)]
+fn set_ctrl_c_ignored(ignored: bool) {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetConsoleCtrlHandler(
+            handler: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
+    }
+    // SAFETY: no handler routine is the documented way to set or clear the
+    // "ignore CTRL+C" attribute of this process; no pointer is passed.
+    unsafe {
+        SetConsoleCtrlHandler(None, ignored as i32);
+    }
+}
+
+/// The PowerShell session hooks, sourced from a temp file at start-up (see
+/// `powershell_interactive_args`). Loads the user's own profile first (we spawn with
+/// -NoProfile), then wraps, not replaces, their prompt, waveterm-style.
+const POWERSHELL_OSC133_PROFILE: &str = r#"
+if (Test-Path $PROFILE) {
+  try { . $PROFILE } catch { Write-Host "portal: error loading profile: $_" }
+}
+
+function Global:__PortalOscWrite([string]$s) {
+  [Console]::Write("$([char]27)]133;$s$([char]27)\")
+}
+
+if (Test-Path Function:\prompt) {
+  $Global:__portal_original_prompt = $function:prompt
+} else {
+  $Global:__portal_original_prompt = {
+    "PS $($ExecutionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) "
+  }
+}
+
+function Global:prompt {
+  $code = if ($?) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }
+  __PortalOscWrite "B;$code"
+  & $Global:__portal_original_prompt
+}
+
+# Pre-exec hook: requires PSReadLine (loaded by default in console hosts).
+if (Get-Command -Name Set-PSReadLineOption -ErrorAction SilentlyContinue) {
+  function Global:PSConsoleHostReadLine {
+    $line = [Microsoft.PowerShell.PSConsoleReadLine]::ReadLine($Host.Runspace, $ExecutionContext)
+    if ($line -and $line.Trim()) {
+      __PortalOscWrite "A;$($ExecutionContext.SessionState.Path.CurrentLocation.Path)"
+      __PortalOscWrite "C;$line"
+    }
+    $line
+  }
+}
+"#;
+
+/// How an interactive PowerShell tab is started: no profile of its own, then `profile`
+/// dot-sourced as the initial command, and the shell stays.
+fn powershell_interactive_args(profile: &Path) -> Vec<String> {
+    vec![
+        "-NoLogo".to_string(),
+        "-NoProfile".to_string(),
+        "-NoExit".to_string(),
+        "-Command".to_string(),
+        format!(". '{}'", profile.to_string_lossy()),
+    ]
 }
 
 /// Non-interactive shell args to run a single command and exit with its code.
@@ -2653,5 +2691,289 @@ mod startup_query_pump_tests {
             Some(StartupCursorQuery::new()),
         );
         assert_eq!(events.output(), "\x1b[?25l\x1b[6");
+    }
+}
+
+/// QA-320: Ctrl+C in a PowerShell tab. Real PowerShell in a real ConPTY, so the tests
+/// only run on request: `cargo test --lib terminal::manager -- --ignored --test-threads=1`.
+///
+/// A process started detached (CREATE_NEW_PROCESS_GROUP, what `scripts/ensure-portal.mjs`
+/// does to Portal) ignores Ctrl+C and passes that on to every child. Each test starts by
+/// putting this test process in that state, so the result does not depend on how the
+/// test runner itself was launched.
+#[cfg(all(test, windows))]
+mod powershell_ctrl_c_tests {
+    use super::test_events::Recorded;
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// The shell starts in a directory with this name, so its prompt (`PS C:\...\qa320cwd> `)
+    /// can be counted in the output whatever the hooks do to it.
+    const CWD_NAME: &str = "qa320cwd";
+
+    /// A shell started straight in a ConPTY, without `create_process`: the control that shows
+    /// the cause is not in the hooks. Answers the startup cursor query like the app's reader.
+    struct Raw {
+        child: Box<dyn portable_pty::Child + Send + Sync>,
+        _master: Box<dyn MasterPty + Send>,
+        writer: PtyWriter,
+        out: Arc<std::sync::Mutex<String>>,
+    }
+
+    impl Raw {
+        fn bare_powershell(cwd: &Path) -> Raw {
+            let pair = NativePtySystem::default()
+                .openpty(PtySize {
+                    rows: 30,
+                    cols: 120,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                })
+                .expect("a pty");
+            let mut cmd = CommandBuilder::new("powershell.exe");
+            cmd.args(["-NoLogo", "-NoProfile"]);
+            cmd.cwd(cwd);
+            let child = pair.slave.spawn_command(cmd).expect("the shell starts");
+            let mut reader = pair.master.try_clone_reader().expect("a reader");
+            let writer: PtyWriter = Arc::new(std::sync::Mutex::new(
+                pair.master.take_writer().expect("a writer"),
+            ));
+            let out = Arc::new(std::sync::Mutex::new(String::new()));
+            let (writer_for_reader, out_for_reader) = (Arc::downgrade(&writer), out.clone());
+            std::thread::spawn(move || {
+                let mut query = StartupCursorQuery::new();
+                let mut buf = [0u8; 8192];
+                while let Ok(n) = reader.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let fed = query.feed(&buf[..n]);
+                    if fed.answer {
+                        if let Some(w) = writer_for_reader.upgrade() {
+                            let _ = w.lock().unwrap().write_all(query.reply());
+                        }
+                    }
+                    out_for_reader
+                        .lock()
+                        .unwrap()
+                        .push_str(&String::from_utf8_lossy(&fed.pass));
+                }
+            });
+            Raw {
+                child,
+                _master: pair.master,
+                writer,
+                out,
+            }
+        }
+    }
+
+    /// The tab a scenario drives: a bare shell, or one started by `create_process`.
+    enum Tab {
+        Raw(Raw),
+        Managed {
+            manager: TerminalManager,
+            id: String,
+            events: Arc<Recorded>,
+        },
+    }
+
+    impl Tab {
+        async fn managed(shell: &str, cwd: &Path) -> Tab {
+            let manager = TerminalManager::without_sweep(true);
+            let events = Arc::new(Recorded::default());
+            let process = manager
+                .create_process(
+                    CreateProcessRequest {
+                        tab_id: "qa-320".to_string(),
+                        shell: shell.to_string(),
+                        working_directory: cwd.to_string_lossy().to_string(),
+                        environment: HashMap::new(),
+                        cols: 120,
+                        rows: 30,
+                        command: None,
+                        cursor_row: None,
+                        cursor_col: None,
+                    },
+                    events.clone(),
+                )
+                .await
+                .expect("the tab starts");
+            Tab::Managed {
+                manager,
+                id: process.id,
+                events,
+            }
+        }
+
+        async fn send(&self, input: &str) {
+            match self {
+                Tab::Raw(raw) => {
+                    let mut w = raw.writer.lock().unwrap();
+                    w.write_all(input.as_bytes()).unwrap();
+                    w.flush().unwrap();
+                }
+                Tab::Managed { manager, id, .. } => manager
+                    .send_input(id.clone(), input.to_string())
+                    .await
+                    .expect("input is sent"),
+            }
+        }
+
+        fn output(&self) -> String {
+            match self {
+                Tab::Raw(raw) => raw.out.lock().unwrap().clone(),
+                Tab::Managed { events, .. } => events.output(),
+            }
+        }
+
+        /// Always: the shell is killed (and a managed tab's temp profile removed).
+        async fn close(self) {
+            match self {
+                Tab::Raw(mut raw) => {
+                    let _ = raw.child.kill();
+                }
+                Tab::Managed { manager, id, .. } => {
+                    let _ = manager.kill_process(id).await;
+                }
+            }
+        }
+    }
+
+    fn prompts(output: &str) -> usize {
+        output.matches(&format!("{CWD_NAME}>")).count()
+    }
+
+    /// Polls `ready` on the tab's output; true once it holds, false on timeout.
+    async fn until(tab: &Tab, within: Duration, ready: impl Fn(&str) -> bool) -> bool {
+        let started = Instant::now();
+        while started.elapsed() < within {
+            if ready(&tab.output()) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    fn temp_cwd() -> PathBuf {
+        let dir = std::env::temp_dir().join(CWD_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Runs `command` (which keeps going for 30 s) twice and interrupts it with `\x03` each
+    /// time, then sends `\x03` at an empty prompt. After each, the prompt has to come back
+    /// within a few seconds and the next command has to run. `running` is text the command
+    /// shows once it is going. The error says which step failed.
+    async fn interrupt_scenario(tab: &Tab, command: &str, running: &str) -> Result<(), String> {
+        let fail = |what: String| format!("{what}; output so far: {:?}", tab.output());
+        let secs = Duration::from_secs;
+        if !until(tab, secs(20), |o| prompts(o) >= 1).await {
+            return Err(fail("no first prompt".to_string()));
+        }
+        for round in 1..=2 {
+            let (shown, seen) = (
+                prompts(&tab.output()),
+                tab.output().matches(running).count(),
+            );
+            tab.send(&format!("{command}\r")).await;
+            if !until(tab, secs(10), |o| o.matches(running).count() > seen).await {
+                return Err(fail(format!("round {round}: the command never ran")));
+            }
+            // Let it get going before the interrupt.
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            tab.send("\x03").await;
+            if !until(tab, secs(6), |o| prompts(o) > shown).await {
+                return Err(fail(format!(
+                    "round {round}: no prompt within 6 s of Ctrl+C, the command was not interrupted"
+                )));
+            }
+            let typed_at = prompts(&tab.output());
+            tab.send(&format!("Write-Output ('qa320-' + 'ok{round}')\r"))
+                .await;
+            if !until(tab, secs(6), |o| o.contains(&format!("qa320-ok{round}"))).await {
+                return Err(fail(format!("round {round}: the next command did not run")));
+            }
+            // The prompt after it: what comes next counts from a settled screen (input typed
+            // while a Ctrl+C is still being handled is thrown away with the console's input).
+            if !until(tab, secs(6), |o| prompts(o) > typed_at).await {
+                return Err(fail(format!(
+                    "round {round}: no prompt after the next command"
+                )));
+            }
+        }
+        let shown = prompts(&tab.output());
+        tab.send("\x03").await;
+        if !until(tab, secs(6), |o| prompts(o) > shown).await {
+            return Err(fail(
+                "no new prompt after Ctrl+C at an empty prompt".to_string(),
+            ));
+        }
+        tab.send("Write-Output ('qa320-' + 'ok3')\r").await;
+        if !until(tab, secs(6), |o| o.contains("qa320-ok3")).await {
+            return Err(fail(
+                "the command after Ctrl+C at an empty prompt did not run".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// An app-started PowerShell tab (hooks and all) in a Portal that was started detached.
+    async fn ctrl_c_interrupts_a_hooked_tab(shell: &str, command: &str, running: &str) {
+        set_ctrl_c_ignored(true);
+        let tab = Tab::managed(shell, &temp_cwd()).await;
+        let outcome = interrupt_scenario(&tab, command, running).await;
+        let Tab::Managed { id, events, .. } = &tab else {
+            unreachable!()
+        };
+        // The hooks still report: the interrupted command's block is finished, with a code.
+        let completed = events.completed();
+        let rc_name = format!("{}ps_{}.ps1", rc_name_prefix(), id.replace('-', "_"));
+        eprintln!("{shell} [{command}] reported: {completed:?}");
+        let interrupted = completed.iter().find(|(c, _)| c == command).cloned();
+        tab.close().await;
+        assert!(
+            !std::env::temp_dir().join(rc_name).exists(),
+            "the temp profile outlived the tab"
+        );
+        outcome.expect("Ctrl+C interrupts the command and the tab keeps working");
+        let (_, code) = interrupted.expect("the interrupted command's block was finished");
+        assert!(
+            code.is_some_and(|c| c != 0),
+            "exit code of the interrupt: {code:?}"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "spawns PowerShell in a ConPTY and waits for it"]
+    async fn ctrl_c_interrupts_ping_in_a_powershell_tab() {
+        ctrl_c_interrupts_a_hooked_tab("powershell.exe", "ping -n 30 127.0.0.1", "Reply from")
+            .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "spawns PowerShell in a ConPTY and waits for it"]
+    async fn ctrl_c_interrupts_start_sleep_in_a_powershell_tab() {
+        ctrl_c_interrupts_a_hooked_tab("powershell.exe", "Start-Sleep 30", "Start-Sleep 30").await;
+    }
+
+    /// The control, and the cause: the same bare PowerShell (no hooks, no profile) started
+    /// while Ctrl+C is ignored is deaf to it, and once the flag is cleared it is not.
+    #[tokio::test]
+    #[ignore = "spawns PowerShell in a ConPTY and waits for it"]
+    async fn a_bare_powershell_ignores_ctrl_c_only_when_its_parent_does() {
+        set_ctrl_c_ignored(true);
+        let tab = Tab::Raw(Raw::bare_powershell(&temp_cwd()));
+        let deaf = interrupt_scenario(&tab, "ping -n 30 127.0.0.1", "Reply from").await;
+        tab.close().await;
+        let err = deaf.expect_err("started with Ctrl+C ignored, it must not be interrupted");
+        assert!(err.contains("the command was not interrupted"), "{err}");
+
+        enable_ctrl_c_for_children();
+        let tab = Tab::Raw(Raw::bare_powershell(&temp_cwd()));
+        let outcome = interrupt_scenario(&tab, "ping -n 30 127.0.0.1", "Reply from").await;
+        tab.close().await;
+        outcome.expect("with Ctrl+C enabled, a bare PowerShell is interrupted");
     }
 }
