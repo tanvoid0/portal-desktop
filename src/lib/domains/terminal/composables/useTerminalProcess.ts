@@ -12,6 +12,12 @@ export interface ProcessConfig {
   command?: string;
   /** Extra environment overrides forwarded to the PTY. */
   env?: Record<string, string>;
+  /**
+   * 1-based position of the terminal's cursor now. ConPTY asks for it at startup and the
+   * backend answers with it; left out, the answer is 1;1.
+   */
+  cursorRow?: number;
+  cursorCol?: number;
 }
 
 export async function createTerminalProcess(
@@ -26,6 +32,8 @@ export async function createTerminalProcess(
     rows: config.rows ?? 24,
     ...(config.command ? { command: config.command } : {}),
     ...(config.env ? { environment: config.env } : {}),
+    ...(config.cursorRow ? { cursor_row: config.cursorRow } : {}),
+    ...(config.cursorCol ? { cursor_col: config.cursorCol } : {}),
   });
 }
 

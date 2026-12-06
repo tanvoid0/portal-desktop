@@ -12,9 +12,15 @@ const mocks = vi.hoisted(() => ({
   appendToRunningBlock: vi.fn(),
   /** The data handler xterm was given, the way the app registers it. */
   onData: { current: null as null | ((data: string) => void) },
+  /** A parser that never gets to a write: its callback never fires. */
+  parserStalled: { current: false },
 }));
 
-/** xterm: parses a cursor-position query out of what it is written and answers like the real one. */
+/**
+ * xterm: parses a cursor-position query out of what it is written and answers like the real
+ * one. Like the real one it parses a write a task later: the cursor only moves, and the write
+ * callback only fires, once the data is through.
+ */
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 120;
@@ -30,8 +36,18 @@ vi.mock('@xterm/xterm', () => ({
     onData(handler: (data: string) => void) {
       mocks.onData.current = handler;
     }
-    write(data: string) {
+    write(data: string, callback?: () => void) {
       if (data.includes('\x1b[6n')) mocks.onData.current?.('\x1b[1;1R');
+      if (mocks.parserStalled.current) return;
+      setTimeout(() => {
+        const lines = data.split('\n');
+        if (lines.length > 1) {
+          this.buffer.active.cursorY += lines.length - 1;
+          this.buffer.active.cursorX = 0;
+        }
+        this.buffer.active.cursorX += lines[lines.length - 1].length;
+        callback?.();
+      }, 0);
     }
   },
 }));
@@ -86,6 +102,7 @@ beforeEach(() => {
     if ('mockReset' in mock) mock.mockReset();
   }
   mocks.onData.current = null;
+  mocks.parserStalled.current = false;
   mocks.createTerminalProcess.mockResolvedValue({ id: 'p1' });
   mocks.sendProcessInput.mockResolvedValue(undefined);
   mocks.resizeTerminalProcess.mockResolvedValue(undefined);
@@ -185,5 +202,52 @@ describe('a oneshot session', () => {
 
     expect(connectedAtSubscribe).toBe(true);
     expect(mocks.sendProcessInput).toHaveBeenCalledWith('p1', '\x1b[1;1R', 't1');
+  });
+});
+
+/**
+ * QA-321. ConPTY's startup cursor query is answered by the backend with the position it is
+ * given at spawn: a oneshot's header is already on screen, and the shell has to start below it.
+ */
+describe('the cursor position the session gives the backend', () => {
+  it('is 1;1 for a fresh interactive terminal', async () => {
+    const session = new XtermSession({ tabId: 't1', settings, mode: 'interactive' });
+
+    await session.mount({} as HTMLElement);
+
+    expect(mocks.createTerminalProcess).toHaveBeenCalledWith(
+      expect.objectContaining({ cursorRow: 1, cursorCol: 1 })
+    );
+  });
+
+  it('is the row below the header for a oneshot, though xterm parses the header a task later', async () => {
+    const session = new XtermSession({
+      tabId: 't1',
+      settings,
+      mode: 'oneshot',
+      oneshotCommand: 'echo hi',
+    });
+
+    await session.mount({} as HTMLElement);
+
+    expect(mocks.createTerminalProcess).toHaveBeenCalledWith(
+      expect.objectContaining({ command: 'echo hi', cursorRow: 3, cursorCol: 1 })
+    );
+  });
+
+  it('does not wait forever for a parser that never calls back', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.parserStalled.current = true;
+      const session = new XtermSession({ tabId: 't1', settings, mode: 'interactive' });
+      const mounted = session.mount({} as HTMLElement);
+
+      await vi.advanceTimersByTimeAsync(300);
+      await mounted;
+
+      expect(mocks.createTerminalProcess).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -43,9 +43,10 @@ export class TerminalService {
 
     try {
       // The listener goes in before the shell exists. Tauri does not queue an event for a
-      // listener that is not registered yet, and the first thing a Windows shell emits is
-      // ConPTY's cursor query, which the terminal has to answer before the shell runs at all.
-      // Registering after the spawn lost that query for the first terminal of a page load (QA-309).
+      // listener that is not registered yet, so one registered after the spawn missed the
+      // shell's first output. On Windows that was ConPTY's cursor query, which the shell waits
+      // on (QA-309); the Rust reader answers it itself now (QA-321), the first prompt and the
+      // `133;` markers still need the listener in place.
       await ensureTerminalOutputListener();
 
       return await invokeClient.request<TerminalProcess>('create_terminal_process', {

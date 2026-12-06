@@ -47,6 +47,14 @@ pub struct CreateProcessRequest {
     /// (script runners, install progress panes).
     #[serde(default)]
     pub command: Option<String>,
+    /// Where the creator's terminal has its cursor right now, 1-based. On Windows
+    /// ConPTY asks for it once at startup and the reader thread answers; a terminal
+    /// that already shows something (a header above a oneshot command) passes its
+    /// real row and column so conhost starts below it. Omitted: 1;1.
+    #[serde(default)]
+    pub cursor_row: Option<u16>,
+    #[serde(default)]
+    pub cursor_col: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
