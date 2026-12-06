@@ -17,6 +17,7 @@ import { setProjectPackageManagerOverride } from '$lib/domains/projects/api/proj
 import { coderSession } from '$lib/domains/coder/state/coderSession.svelte.js';
 import { releaseRisk } from '../releaseGuard';
 import { isActive } from '../runActions';
+import { isInsideProject } from '../projectScope';
 import { pickRunSelection } from '../stepGraph';
 import { getRecentRuns, getRunningRuns, onRunUpdates } from '../runsService';
 import type { RunSummary } from '../types';
@@ -32,10 +33,6 @@ import {
 export type SourceFilter = 'all' | ActionSource;
 
 const log = logger.createScoped('ProjectActions');
-
-function normalizePath(path: string): string {
-  return path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-}
 
 /**
  * Catalog / run / history state of ProjectActionsPanel. Construct during
@@ -189,8 +186,8 @@ export class ProjectActionsState {
 
   isProjectExecution = (exec: RunSummary): boolean => {
     if (exec.projectId) return String(exec.projectId) === String(this.project.id);
-    if (!exec.workingDirectory) return false;
-    return normalizePath(exec.workingDirectory) === normalizePath(this.project.path);
+    // A fanned-out foreach node runs from <project>/<cwd>, so "inside" counts too.
+    return isInsideProject(exec.workingDirectory, this.project.path);
   };
 
   loadCatalog = async (opts?: { silent?: boolean; project?: Project }) => {
