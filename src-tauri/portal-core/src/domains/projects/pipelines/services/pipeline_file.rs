@@ -16,19 +16,20 @@ const CANDIDATES: [&str; 3] = [
 ];
 
 /// Names `foreach.as` may not take, spelled exactly so (`shell` is an ordinary name):
-/// Portal's placeholders, run controls and POSIX-style env.
+/// Portal's placeholders and POSIX-style env.
 #[rustfmt::skip]
 const RESERVED_ITEM_VARS: &[&str] = &[
     "PROJECT_PATH", "CWD", "WORKING_DIR", "PROJECT_NAME", "PACKAGE_MANAGER", "PROJECT_ID",
     "BUILD_COMMAND", "START_COMMAND", "TEST_COMMAND", "FRAMEWORK",
-    "CI", "RELEASE_DRY_RUN", "BUMP",
     "HOME", "SHELL", "NODE_OPTIONS",
 ];
 
-/// Windows env a process depends on, taken in any case: `path` is `PATH` there.
+/// Taken in any case, because Windows env is: `path` is `PATH` there. System vars a
+/// process depends on, and the run controls (`release_dry_run` would override a rehearsal).
 #[rustfmt::skip]
 const RESERVED_WINDOWS_VARS: &[&str] = &[
     "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "WINDIR", "USERPROFILE", "TEMP", "TMP",
+    "CI", "RELEASE_DRY_RUN", "BUMP",
 ];
 
 /// Most items one `foreach` step may fan out to in a catalog run, where each node
@@ -716,7 +717,7 @@ workflows:
     fn foreach_as_accepts_ordinary_variable_names() {
         // Portal's own and the POSIX names are reserved as spelled, not in other cases.
         #[rustfmt::skip]
-        let names = ["APP", "_x1", "ITEM", "shell", "home", "node_options", "ci", "bump", "cwd", "Framework"];
+        let names = ["APP", "_x1", "ITEM", "shell", "home", "node_options", "cwd", "Framework"];
         for var in names {
             let yml = INLINE.replace("as: WHO", &format!("as: {var}"));
             let file = parse(&yml).unwrap();
@@ -733,6 +734,7 @@ workflows:
         let windows = ["PATH", "path", "Path", "pathext", "ComSpec", "systemroot"]
             .into_iter()
             .chain(["WinDir", "userprofile", "Temp", "tmp"])
+            .chain(["CI", "ci", "BUMP", "bump", "RELEASE_DRY_RUN", "release_dry_run"])
             .map(|v| (v, v, RESERVED));
         let invalid = [("a=b", "a=b"), ("1X", "1X"), ("a b", "a b"), ("''", "")]
             .into_iter()

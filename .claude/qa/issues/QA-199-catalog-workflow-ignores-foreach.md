@@ -96,8 +96,9 @@ Review follow-up (independent review of c63046c8):
   `D:/project2` does not match `D:/proj`). A run inside another registered project nested in that
   folder is listed under the innermost one only.
 - `foreach.as` is validated once, in Rust `pipeline_file::build_nodes`, for the workflow being
-  built only: a valid env var name; Portal's placeholders, `CI`, `RELEASE_DRY_RUN`, `BUMP`, `HOME`,
-  `SHELL` and `NODE_OPTIONS` are reserved as spelled, `PATH` and the other Windows names in any
+  built only: a valid env var name; Portal's placeholders, `HOME`,
+  `SHELL` and `NODE_OPTIONS` are reserved as spelled; `CI`, `RELEASE_DRY_RUN`, `BUMP`, `PATH` and
+  the other Windows names in any
   case. The TS copy is gone. The read-only RPC `pipeline_check` reports it per workflow, so the
   catalog leaves that workflow out with a warning and strict doctor verify throws.
 - A fan-out step is capped at 100 items on catalog runs only (`MAX_FANOUT_ITEMS`, documented in
