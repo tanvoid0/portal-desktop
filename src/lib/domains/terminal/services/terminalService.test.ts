@@ -12,7 +12,9 @@ vi.mock('$lib/utils/toast', () => ({ toast: { error: vi.fn() } }));
 vi.mock('$lib/domains/shared/services/logger', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
-vi.mock('$lib/domains/learning', () => ({ patternCollector: { collectCommandPattern } }));
+vi.mock('$lib/domains/learning', () => ({
+  patternCollector: { collectCommandPattern, noteTyped: vi.fn() },
+}));
 vi.mock('./terminalOutputBus', () => ({
   subscribeTerminalOutput: vi.fn(),
   ensureTerminalOutputListener: vi.fn(),

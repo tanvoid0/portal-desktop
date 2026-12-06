@@ -67,6 +67,7 @@ export class TerminalService {
     try {
       // Track command line for history (but don't intercept)
       if (input === '\r\n' || input === '\n' || input === '\r') {
+        patternCollector.noteTyped(this.lastCommandLine);
         const commandLine = this.lastCommandLine.trim();
 
         if (commandLine) {
@@ -239,7 +240,9 @@ export class TerminalService {
    * Start tracking a command for history (used by quick commands)
    */
   static startCommandTracking(command: string, tabId?: string): void {
-    console.log('Starting command tracking for:', command, 'tabId:', tabId);
+    // The text stays out of the console: it can be a command the user asked not to keep.
+    console.log('Starting command tracking, tabId:', tabId);
+    patternCollector.noteTyped(command);
     this.currentCommand = {
       command: command.trim(),
       startTime: Date.now(),

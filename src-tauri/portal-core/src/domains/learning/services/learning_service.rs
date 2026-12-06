@@ -2,10 +2,39 @@ use crate::domains::learning::repositories::{
     LearnedPatternRepository, LearningEventRepository, UserPreferenceRepository,
 };
 use crate::domains::learning::services::{LearningSettings, MLIntensity, MLIntensityManager};
+use crate::utils::logger::redact_credentials;
 use sea_orm::DatabaseConnection;
 use serde_json::{json, Value};
 // FUTURE: PreferenceEngine is imported directly for now, will be re-exported when advanced learning features are fully implemented
 use crate::domains::learning::services::preference_engine::PreferenceEngine;
+
+/// The UI matches on "looks like it holds a password or token" to tell this deliberate
+/// skip from a real failure. Do not reword it.
+const CREDENTIAL_MESSAGE: &str = "Not recorded: it looks like it holds a password or token";
+
+/// Refuse data that looks like it holds a credential: nothing of it is stored, not even a
+/// masked copy. Best effort, by the log's redaction rules. Each string is checked on its own
+/// and again behind its key, since `{"password": …}` only shows with it. Not the serialized
+/// JSON: its escaping hides quoted values and its punctuation reads as one.
+fn ensure_no_credential(data: &Value) -> Result<(), String> {
+    fn found(text: &str) -> bool {
+        redact_credentials(text) != text
+    }
+    fn in_value(key: Option<&str>, value: &Value) -> bool {
+        match value {
+            Value::String(text) => {
+                found(text) || key.is_some_and(|key| found(&format!("{key}={text}")))
+            }
+            Value::Array(items) => items.iter().any(|item| in_value(key, item)),
+            Value::Object(fields) => fields.iter().any(|(k, v)| in_value(Some(k), v)),
+            _ => false,
+        }
+    }
+    if in_value(None, data) {
+        return Err(CREDENTIAL_MESSAGE.to_string());
+    }
+    Ok(())
+}
 
 /// Core learning orchestrator
 pub struct LearningService {
@@ -71,6 +100,7 @@ impl LearningService {
         context: Option<String>,
     ) -> Result<i32, String> {
         LearningSettings::ensure_enabled(db).await?;
+        ensure_no_credential(&event_data)?;
         let event = LearningEventRepository::create(
             db,
             event_type,
@@ -99,6 +129,7 @@ impl LearningService {
             // real failure (like "Vault is locked"). Do not reword it.
             return Err("Pattern type not analyzed at current intensity level".to_string());
         }
+        ensure_no_credential(&pattern_data)?;
 
         let pattern_str = serde_json::to_string(&pattern_data)
             .map_err(|e| format!("Failed to serialize pattern data: {}", e))?;
@@ -211,6 +242,7 @@ impl LearningService {
         learned_from: Option<String>,
     ) -> Result<i32, String> {
         LearningSettings::ensure_enabled(db).await?;
+        ensure_no_credential(&preference_value)?;
         let value_str = serde_json::to_string(&preference_value)
             .map_err(|e| format!("Failed to serialize preference value: {}", e))?;
 
@@ -320,7 +352,9 @@ mod tests {
 
     async fn temp_db() -> (DatabaseManager, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
-        let db = DatabaseManager::new(dir.path().to_path_buf()).await.unwrap();
+        let db = DatabaseManager::new(dir.path().to_path_buf())
+            .await
+            .unwrap();
         (db, dir)
     }
 
@@ -356,11 +390,19 @@ mod tests {
         let svc = LearningService::with_default();
         LearningSettings::set_enabled(db, false).await.unwrap();
 
-        let refused = |r: Result<_, String>| assert_eq!(r.map(|_: i32| ()), Err(LEARNING_OFF_MESSAGE.to_string()));
+        let refused = |r: Result<_, String>| {
+            assert_eq!(r.map(|_: i32| ()), Err(LEARNING_OFF_MESSAGE.to_string()))
+        };
         refused(learn(&svc, db).await);
         refused(
-            svc.record_event(db, "command_executed".into(), json!({"command": "ls"}), None, None)
-                .await,
+            svc.record_event(
+                db,
+                "command_executed".into(),
+                json!({"command": "ls"}),
+                None,
+                None,
+            )
+            .await,
         );
         refused(
             svc.learn_preference(
@@ -389,14 +431,21 @@ mod tests {
         LearningSettings::set_enabled(db, false).await.unwrap();
         assert!(svc.record_pattern_outcome(db, id, false).await.is_err());
         assert!(learn(&svc, db).await.is_err());
-        let row = LearnedPatternRepository::get_by_id(db, id).await.unwrap().unwrap();
+        let row = LearnedPatternRepository::get_by_id(db, id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!((row.frequency, row.success_rate), (1, 1.0));
 
         // Switching it back on has to work while it is off: settings are not learning writes.
         LearningSettings::set_enabled(db, true).await.unwrap();
         assert!(svc.record_pattern_outcome(db, id, true).await.is_ok());
         assert_eq!(
-            LearnedPatternRepository::get_by_id(db, id).await.unwrap().unwrap().frequency,
+            LearnedPatternRepository::get_by_id(db, id)
+                .await
+                .unwrap()
+                .unwrap()
+                .frequency,
             2
         );
     }
@@ -416,9 +465,109 @@ mod tests {
         .await
         .unwrap();
 
-        let err = learn(&LearningService::with_default(), db).await.unwrap_err();
+        let err = learn(&LearningService::with_default(), db)
+            .await
+            .unwrap_err();
         assert!(err.contains("Could not read the learning setting"), "{err}");
         assert_eq!(stored(db).await, (0, 0, 0));
+    }
+
+    // The credential filter. None of these values is real.
+
+    #[tokio::test]
+    async fn commands_holding_a_credential_are_not_stored() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        let svc = LearningService::with_default();
+        // Built here so no key-shaped literal sits in the source.
+        let key = format!("ghp_{}", "b2".repeat(18));
+        let shapes = [
+            format!("export GITHUB_TOKEN={key}"),
+            format!("echo {key} | gh auth login --with-token"),
+            "export AWS_SECRET_ACCESS_KEY=notarealvalue0".into(),
+            "DEPLOY_KEY=notarealvalue0 ./deploy.sh".into(),
+            "$env:API_KEY = \"notarealvalue0\"".into(),
+            "PGPASSWORD=hunter22 psql -h db".into(),
+            "set DB_PWD=hunter22".into(),
+            "mysql -uroot -pS3cret".into(),
+            "mysqldump -u root -pS3cret shop".into(),
+            "psql postgres://admin:hunter22@db:5432/shop".into(),
+            "git clone https://me:hunter22@example.com/repo.git".into(),
+            "curl -H \"Authorization: token abc123def456\" https://example.com".into(),
+            "curl -H 'Authorization: Basic dXNlcjpwYXNz' https://example.com".into(),
+            "curl -H 'Authorization: abc123def456abc123' https://example.com".into(),
+            "curl -u admin:hunter22 https://example.com".into(),
+            "docker login -u me -p hunter22".into(),
+            "sshpass -p hunter22 ssh me@host".into(),
+            "redis-cli -a hunter22 ping".into(),
+            "deploy --password hunter22".into(),
+            "deploy --api-key=notarealvalue0".into(),
+            "Connect-Thing -Token notarealvalue0".into(),
+            "npm config set //registry.npmjs.org/:_authToken notarealvalue0".into(),
+            "aws configure set aws_secret_access_key notarealvalue0".into(),
+            "ConvertTo-SecureString \"hunter22\" -AsPlainText -Force".into(),
+        ];
+        for command in shapes {
+            let data = json!({ "command": command });
+            assert_eq!(
+                svc.learn_pattern(db, "command".into(), data.clone(), None)
+                    .await,
+                Err(CREDENTIAL_MESSAGE.to_string()),
+                "learned: {command}"
+            );
+            assert_eq!(
+                svc.record_event(db, "command_executed".into(), data, None, None)
+                    .await,
+                Err(CREDENTIAL_MESSAGE.to_string()),
+                "recorded: {command}"
+            );
+        }
+        // A secret under its own key, and a preference, are caught the same way.
+        let by_key = json!({ "password": "hunter22" });
+        assert!(svc
+            .learn_preference(db, "sdk_version".into(), None, by_key, None)
+            .await
+            .is_err());
+        assert_eq!(stored(db).await, (0, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn ordinary_commands_are_still_learned() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        let svc = LearningService::with_default();
+        let commands = [
+            "mkdir -p src",
+            "git log -p",
+            "ssh -p 22 host",
+            "docker run -p 8080:80 nginx",
+            "mysql -u root -p",
+            "mysql -h db -P 3306 -u root -p shop",
+            "cargo test -p portal-core",
+            "cp -rp a b",
+            "echo $GITHUB_TOKEN",
+            "export PATH=$HOME/bin:$PATH",
+            "curl -H \"Authorization: Bearer $TOKEN\" https://example.com",
+            "curl -u admin https://example.com:8443/v1",
+            "docker login --password-stdin registry.example.com",
+            "gh auth login --with-token < token.txt",
+            "git commit -m \"fix token refresh\"",
+            "git config --global credential.helper store",
+            "grep -rn password src",
+            "kubectl get secrets -n prod",
+            "redis-cli -n 1 ping",
+        ];
+        for command in commands {
+            let data = json!({ "command": command });
+            let learned = svc
+                .learn_pattern(db, "command".into(), data.clone(), None)
+                .await;
+            assert!(learned.is_ok(), "{command}: {learned:?}");
+            svc.record_event(db, "command_executed".into(), data, None, None)
+                .await
+                .unwrap();
+        }
+        assert_eq!(stored(db).await, (commands.len(), commands.len(), 0));
     }
 
     #[tokio::test]

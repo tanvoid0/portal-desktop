@@ -237,7 +237,8 @@
         <span class="font-medium text-foreground">What it records:</span>
         the framework, package manager, build and start commands and dev port you save on a project, the
         frameworks, languages and package managers you add in Settings, and the commands you run in the
-        Terminal.
+        Terminal. Anything that looks like it holds a password or token is left out, as is a command you
+        start with a space. That check is a best guess, so do not rely on it for secrets.
       </li>
       <li>
         <span class="font-medium text-foreground">Where it shows up:</span>

@@ -81,8 +81,9 @@
     const command = inputValue.trim();
     if (!command || disabled) return;
 
-    // Extract actual command and AI mode
-    let actualCommand = command;
+    // Extract actual command and AI mode. A command keeps a leading space: the shell's
+    // "do not remember this", which Learning honours too.
+    let actualCommand = inputValue.trimEnd();
     let aiMode = false;
 
     if (command.startsWith('/ai ')) {

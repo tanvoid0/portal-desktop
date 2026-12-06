@@ -431,7 +431,8 @@ mod tests {
     use crate::database::DatabaseManager;
     use crate::domains::learning::services::{LearningService, LearningSettings, MemoryManager};
 
-    const SECRET: &str = "deploy --token hunter2-do-not-upload";
+    /// Stands for private text. Not credential-shaped, or Learning would not store it at all.
+    const SECRET: &str = "deploy internal-staging-box-do-not-upload";
 
     /// A live DB where Portal learned one Terminal command (pattern and activity entry).
     async fn learned_db() -> (DatabaseManager, tempfile::TempDir) {

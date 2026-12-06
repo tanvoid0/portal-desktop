@@ -32,6 +32,14 @@ export function isIntensitySkip(error: unknown): boolean {
   return message.includes(INTENSITY_SKIP_MESSAGE);
 }
 
+/** The refusal Rust returns for data that looks like it holds a credential. */
+const SECRET_SKIP_MESSAGE = 'looks like it holds a password or token';
+
+export function isSecretSkip(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes(SECRET_SKIP_MESSAGE);
+}
+
 class LearningService {
   private initialized = false;
   private cleanupInterval: ReturnType<typeof setInterval> | null = null;
@@ -155,7 +163,14 @@ class LearningService {
       log.info('Learning event recorded', { event_id: eventId });
       return eventId;
     } catch (error) {
-      log.error('Failed to record learning event', error);
+      // Refusing to store a credential is the filter working, not a failure.
+      if (isSecretSkip(error)) {
+        log.debug('Event not recorded: it holds a credential', {
+          event_type: request.event_type,
+        });
+      } else {
+        log.error('Failed to record learning event', error);
+      }
       throw error;
     }
   }
@@ -181,6 +196,10 @@ class LearningService {
       // failure. The text is matched on purpose: it is stable on the Rust side.
       if (isIntensitySkip(error)) {
         log.debug('Pattern skipped at current ML intensity', {
+          pattern_type: request.pattern_type,
+        });
+      } else if (isSecretSkip(error)) {
+        log.debug('Pattern not recorded: it holds a credential', {
           pattern_type: request.pattern_type,
         });
       } else {
