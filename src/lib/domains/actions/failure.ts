@@ -3,6 +3,7 @@
  * input the Pipeline-Doctor reasons about. Pure functions; no I/O.
  */
 
+import { isJsPackageManager } from '$lib/domains/projects/utils/packageManager';
 import type {
   ActionFailure,
   ActionFailureKind,
@@ -136,7 +137,7 @@ export function failedActionSource(
  * The one-click way out of a package-manager preflight failure: run this
  * project's Actions with npm. Null when the failure is not the pnpm preflight,
  * the switch would not change the command (hard-coded, or its source is unknown),
- * or the project already runs with npm.
+ * or the project already runs with npm (or is not a JS project at all).
  */
 export function suggestPackageManagerSwitch(
   failure: PreflightFailure,
@@ -145,7 +146,8 @@ export function suggestPackageManagerSwitch(
 ): PackageManagerSwitch | null {
   if (!isPnpmPreflight(failure)) return null;
   if (!source || !followsPin(source, failure.command)) return null;
-  if (currentPm.trim().toLowerCase() === 'npm') return null;
+  // npm: nothing to change. Not a JS manager: the pin is ignored there.
+  if (!isJsPackageManager(currentPm) || currentPm.trim().toLowerCase() === 'npm') return null;
   return {
     to: 'npm',
     reason:

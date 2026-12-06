@@ -195,6 +195,10 @@ describe('suggestPackageManagerSwitch', () => {
     expect(suggestPackageManagerSwitch(preflight, ' NPM ', 'local')).toBeNull();
   });
 
+  it('offers nothing on a project the pin does not apply to', () => {
+    expect(suggestPackageManagerSwitch(preflight, 'cargo', 'local')).toBeNull();
+  });
+
   it('offers nothing for failures that are not environment failures', () => {
     expect(
       suggestPackageManagerSwitch(

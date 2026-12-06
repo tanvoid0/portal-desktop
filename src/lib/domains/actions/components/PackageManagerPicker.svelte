@@ -4,6 +4,7 @@
   import Select from '$lib/components/ui/select.svelte';
   import {
     PACKAGE_MANAGER_CHOICES,
+    isJsPackageManager,
     normalizePackageManagerOverride,
   } from '$lib/domains/projects/utils/packageManager';
 
@@ -21,10 +22,14 @@
 
   const AUTO = 'auto';
   const value = $derived(normalizePackageManagerOverride(pinned) ?? AUTO);
-  const options = $derived([
-    { value: AUTO, label: `Auto (detected: ${detected})` },
-    ...PACKAGE_MANAGER_CHOICES.map((pm) => ({ value: pm, label: pm })),
-  ]);
+  const options = $derived.by(() => {
+    const auto = { value: AUTO, label: `Auto (detected: ${detected})` };
+    if (isJsPackageManager(detected)) {
+      return [auto, ...PACKAGE_MANAGER_CHOICES.map((pm) => ({ value: pm, label: pm }))];
+    }
+    // A pin left on a non-JS project does nothing: say so, and only offer to clear it.
+    return value === AUTO ? [auto] : [auto, { value, label: `${value} (not used)` }];
+  });
 
   // The select keeps what the user picked; remounting it re-reads `value`
   // when the save failed.

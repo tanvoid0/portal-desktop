@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   PACKAGE_MANAGER_CHOICES,
   effectivePackageManager,
+  isJsPackageManager,
   normalizePackageManagerOverride,
+  showPackageManagerPicker,
 } from './packageManager';
 
 describe('normalizePackageManagerOverride', () => {
@@ -48,5 +50,46 @@ describe('effectivePackageManager', () => {
   it('passes an undetected manager through unchanged', () => {
     expect(effectivePackageManager(null, undefined)).toBeUndefined();
     expect(effectivePackageManager('npm', undefined)).toBe('npm');
+  });
+
+  it('applies the pin whatever the case of the detected JS manager', () => {
+    expect(effectivePackageManager('npm', 'PNPM')).toBe('npm');
+    expect(effectivePackageManager('npm', 'Yarn')).toBe('npm');
+  });
+
+  it('ignores the pin on a project that is not JS-family', () => {
+    for (const detected of ['cargo', 'Cargo', 'pip', 'poetry', 'go', 'maven']) {
+      expect(effectivePackageManager('npm', detected)).toBe(detected);
+    }
+  });
+});
+
+describe('isJsPackageManager', () => {
+  it('is true for the four JS managers only', () => {
+    for (const pm of PACKAGE_MANAGER_CHOICES) expect(isJsPackageManager(pm)).toBe(true);
+    expect(isJsPackageManager('NPM')).toBe(true);
+    expect(isJsPackageManager('cargo')).toBe(false);
+    expect(isJsPackageManager(undefined)).toBe(false);
+  });
+});
+
+describe('showPackageManagerPicker', () => {
+  it('shows for a JS-family project, pinned or not', () => {
+    for (const detected of ['npm', 'pnpm', 'yarn', 'bun', 'PNPM']) {
+      expect(showPackageManagerPicker(detected, null)).toBe(true);
+    }
+    expect(showPackageManagerPicker('pnpm', 'npm')).toBe(true);
+  });
+
+  it('is hidden on a non-JS project with no pin', () => {
+    for (const detected of ['cargo', 'pip', 'go', undefined]) {
+      expect(showPackageManagerPicker(detected, null)).toBe(false);
+      expect(showPackageManagerPicker(detected, undefined)).toBe(false);
+      expect(showPackageManagerPicker(detected, '')).toBe(false);
+    }
+  });
+
+  it('stays on a non-JS project that already has a pin, so it can be cleared', () => {
+    expect(showPackageManagerPicker('cargo', 'npm')).toBe(true);
   });
 });

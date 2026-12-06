@@ -22,6 +22,7 @@
   import { dismissReviewPointer } from '../state/doctor.svelte';
   import { ProjectActionsState } from '../state/projectActions.svelte';
   import { resolveDetectedPackageManagerName, resolvePackageManagerName } from '../profile';
+  import { showPackageManagerPicker } from '$lib/domains/projects/utils/packageManager';
 
   interface Props {
     project: Project;
@@ -71,12 +72,14 @@
       </p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <PackageManagerPicker
-        pinned={project.package_manager_override}
-        detected={detectedPm}
-        disabled={a.running || a.settingPackageManager || a.doctorBusy || a.genRunning}
-        onChange={a.setPackageManager}
-      />
+      {#if showPackageManagerPicker(detectedPm, project.package_manager_override)}
+        <PackageManagerPicker
+          pinned={project.package_manager_override}
+          detected={detectedPm}
+          disabled={a.running || a.settingPackageManager || a.doctorBusy || a.genRunning}
+          onChange={a.setPackageManager}
+        />
+      {/if}
       <Button
         variant="outline"
         size="sm"

@@ -85,6 +85,19 @@ describe('profileFromProject with a pinned package manager', () => {
     expect(commands.install).toBe('npm install');
   });
 
+  it('leaves the cargo defaults alone on a Rust project pinned to npm', () => {
+    registry.frameworks.mockReturnValue([{ name: 'Rust' }]);
+    registry.packageManagers.mockReturnValue([{ name: 'cargo' }]);
+
+    const profile = profileFromProject(project({ package_manager_override: 'npm' }));
+    const commands = Object.fromEntries(buildDefaultActions(profile).map((a) => [a.id, a.command]));
+
+    expect(profile.packageManager).toBe('cargo');
+    expect(commands.build).toBe('cargo build');
+    expect(commands.test).toBe('cargo test');
+    expect(commands.install).toBe('cargo fetch');
+  });
+
   it('keeps the detected manager in the default actions without a pin', () => {
     const commands = Object.fromEntries(
       buildDefaultActions(profileFromProject(project())).map((a) => [a.id, a.command])
