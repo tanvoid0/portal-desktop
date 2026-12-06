@@ -58,7 +58,8 @@ workflows:
 
 A step on a file-defined action may fan out with `foreach` (`items: [...]` or
 `items_file: list.txt`; each item reaches its node as `$ITEM`, or the variable
-named by `as`), up to 100 items per step.
+named by `as`). A catalog run takes up to 100 items per step; a release has no
+limit.
 
 ## Releases
 

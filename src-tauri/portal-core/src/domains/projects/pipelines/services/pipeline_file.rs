@@ -31,7 +31,8 @@ const RESERVED_WINDOWS_VARS: &[&str] = &[
     "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "WINDIR", "USERPROFILE", "TEMP", "TMP",
 ];
 
-/// Most items one `foreach` step may fan out to: each node of a catalog run stores the whole plan.
+/// Most items one `foreach` step may fan out to in a catalog run, where each node
+/// stores the whole plan. A release stores its steps once and has no limit.
 pub const MAX_FANOUT_ITEMS: usize = 100;
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -227,19 +228,49 @@ pub struct WorkflowProblem {
     pub message: String,
 }
 
-/// What the file alone says would refuse a workflow, at most one per workflow, so
-/// the catalog does not list it as runnable.
+/// What the file alone says would refuse a catalog run, at most one per workflow,
+/// so the catalog does not list it as runnable.
 pub fn workflow_problems(file: &PipelineFile) -> Vec<WorkflowProblem> {
+    let inline_only = HashMap::new();
     file.workflows
         .iter()
         .filter_map(|(id, wf)| {
-            let message = wf.steps.iter().find_map(|s| check_item_var(s).err())?;
+            let message = wf
+                .steps
+                .iter()
+                .find_map(|s| check_item_var(s).err())
+                .or_else(|| check_catalog_fanout(file, id, &inline_only).err())?;
             Some(WorkflowProblem {
                 workflow: id.clone(),
                 message,
             })
         })
         .collect()
+}
+
+/// The catalog's `MAX_FANOUT_ITEMS`, over inline `items` and the lists in `resolved`.
+/// Not part of `build_nodes`: a release run is not capped.
+pub fn check_catalog_fanout(
+    file: &PipelineFile,
+    workflow_id: &str,
+    resolved: &HashMap<String, Vec<String>>,
+) -> Result<(), String> {
+    let steps = file.workflows.get(workflow_id).map(|w| &w.steps);
+    for step in steps.into_iter().flatten() {
+        let Some(fe) = &step.foreach else { continue };
+        let count = if fe.items.is_empty() {
+            resolved.get(&step.action).map_or(0, Vec::len)
+        } else {
+            fe.items.len()
+        };
+        if count > MAX_FANOUT_ITEMS {
+            return Err(format!(
+                "foreach on '{}' has {count} items; the limit is {MAX_FANOUT_ITEMS} per step — split the list or run it in batches",
+                step.action
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Items become node ids, so each must be unique.
@@ -422,13 +453,6 @@ pub fn build_nodes(
 
         match (step.foreach.as_ref(), items) {
             (Some(fe), Some(items)) => {
-                if items.len() > MAX_FANOUT_ITEMS {
-                    return Err(format!(
-                        "foreach on '{}' has {} items; the limit is {MAX_FANOUT_ITEMS} per step — split the list or run it in batches",
-                        step.action,
-                        items.len()
-                    ));
-                }
                 let var = fe.as_var.as_deref().unwrap_or("ITEM");
                 let mut ids = Vec::with_capacity(items.len());
                 for item in items {
@@ -741,35 +765,49 @@ workflows:
         assert!(workflow_problems(&parse(INLINE).unwrap()).is_empty());
     }
 
+    fn numbered(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("i{i}")).collect()
+    }
+
+    /// `INLINE` with `n` inline items.
+    fn inline_of(n: usize) -> PipelineFile {
+        parse(&INLINE.replace("alpha, beta, gamma", &numbered(n).join(", "))).unwrap()
+    }
+
     #[test]
-    fn foreach_fan_out_is_capped_per_step() {
-        let list = |n: usize| (0..n).map(|i| format!("i{i}")).collect::<Vec<_>>();
+    fn a_release_is_not_capped() {
+        // a resolved `items_file` list, then an inline one: plan + the fan-out + stage
+        let resolved = HashMap::from([("build".to_string(), numbered(150))]);
+        let file = parse(FANOUT).unwrap();
+        assert_eq!(build_steps(&file, "ship", &resolved).unwrap().len(), 152);
+        let inline = build_steps(&inline_of(150), "ship", &no_items()).unwrap();
+        assert_eq!(inline.len(), 152);
+    }
+
+    #[test]
+    fn catalog_fan_out_is_capped_per_step() {
         let over = |action: &str| {
             format!("foreach on '{action}' has 101 items; the limit is 100 per step — split the list or run it in batches")
         };
 
-        // a resolved `items_file` list: plan + the fan-out + stage
         let file = parse(FANOUT).unwrap();
         let from_file = |n| {
-            let resolved = HashMap::from([("build".to_string(), list(n))]);
-            build_steps(&file, "ship", &resolved)
+            let resolved = HashMap::from([("build".to_string(), numbered(n))]);
+            check_catalog_fanout(&file, "ship", &resolved)
         };
-        assert_eq!(
-            from_file(MAX_FANOUT_ITEMS).unwrap().len(),
-            MAX_FANOUT_ITEMS + 2
-        );
+        assert!(from_file(MAX_FANOUT_ITEMS).is_ok());
         assert_eq!(from_file(MAX_FANOUT_ITEMS + 1).unwrap_err(), over("build"));
 
-        // an inline list
-        let inline = |n| {
-            let yml = INLINE.replace("alpha, beta, gamma", &list(n).join(", "));
-            build_steps(&parse(&yml).unwrap(), "ship", &no_items())
-        };
-        assert_eq!(
-            inline(MAX_FANOUT_ITEMS).unwrap().len(),
-            MAX_FANOUT_ITEMS + 2
-        );
+        let inline = |n| check_catalog_fanout(&inline_of(n), "ship", &no_items());
+        assert!(inline(MAX_FANOUT_ITEMS).is_ok());
         assert_eq!(inline(MAX_FANOUT_ITEMS + 1).unwrap_err(), over("fan"));
+
+        // The catalog is told about an inline list before it offers the workflow.
+        assert!(workflow_problems(&inline_of(MAX_FANOUT_ITEMS)).is_empty());
+        let problems = workflow_problems(&inline_of(MAX_FANOUT_ITEMS + 1));
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].workflow, "ship");
+        assert_eq!(problems[0].message, over("fan"));
     }
 
     /// The release preview and the catalog run read the same expansion, so they

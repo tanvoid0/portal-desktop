@@ -1430,6 +1430,8 @@ impl ExecutionService {
         let file = pipeline_file::load(&project.path)?
             .ok_or_else(|| "No .portal/pipeline.yml in this project".to_string())?;
         let resolved = resolve_foreach_items(&project.path, &file, workflow_id, true)?;
+        // The one limit a release does not have.
+        pipeline_file::check_catalog_fanout(&file, workflow_id, &resolved)?;
         let mut nodes = pipeline_file::build_nodes(&file, workflow_id, &resolved, true, false)?;
         for node in &mut nodes {
             node.cwd = node
@@ -3029,13 +3031,6 @@ mod foreach_tests {
         std::fs::write(root.join("l.txt"), "# nothing\n").unwrap();
         let err = svc.plan_file_workflow(project.id, "w").await.unwrap_err();
         assert!(err.contains("lists no items"), "{err}");
-        // The fan-out cap reaches the catalog's plan too.
-        let long: String = (0..=pipeline_file::MAX_FANOUT_ITEMS)
-            .map(|i| format!("i{i}\n"))
-            .collect();
-        std::fs::write(root.join("l.txt"), long).unwrap();
-        let err = svc.plan_file_workflow(project.id, "w").await.unwrap_err();
-        assert!(err.contains("the limit is 100 per step"), "{err}");
         assert!(svc.plan_file_workflow(project.id, "nope").await.is_err());
     }
 
@@ -3065,6 +3060,38 @@ mod foreach_tests {
             .await
             .unwrap();
         (svc, project.id, root)
+    }
+
+    #[tokio::test]
+    async fn a_long_items_file_releases_but_is_refused_by_the_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        let (svc, id, root) = project_with(
+            dir.path(),
+            "release: { ship: ship }\nactions:\n  go: { run: echo go }\nworkflows:\n  ship: { steps: [ { action: go, foreach: { items_file: l.txt } } ] }\n",
+        )
+        .await;
+        let list = |n: usize| {
+            let lines: String = (0..n).map(|i| format!("i{i}\n")).collect();
+            std::fs::write(root.join("l.txt"), lines).unwrap();
+        };
+
+        // The release preview, and what a release run builds its steps from.
+        list(150);
+        let described = svc.describe_release(id).await.unwrap().unwrap();
+        assert_eq!(described["ship"]["steps"].as_array().unwrap().len(), 150);
+        let file = pipeline_file::load(root.to_str().unwrap())
+            .unwrap()
+            .unwrap();
+        let resolved = resolve_foreach_items(root.to_str().unwrap(), &file, "ship", true).unwrap();
+        let steps = pipeline_file::build_steps(&file, "ship", &resolved).unwrap();
+        assert_eq!(steps.len(), 150);
+
+        list(101);
+        let err = svc.plan_file_workflow(id, "ship").await.unwrap_err();
+        assert!(err.contains("has 101 items; the limit is 100"), "{err}");
+        list(100);
+        let plan = svc.plan_file_workflow(id, "ship").await.unwrap();
+        assert_eq!(plan["steps"].as_array().unwrap().len(), 100);
     }
 
     #[tokio::test]
