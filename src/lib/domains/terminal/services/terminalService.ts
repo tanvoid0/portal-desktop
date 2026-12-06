@@ -42,16 +42,17 @@ export class TerminalService {
     };
 
     try {
-      const process = await invokeClient.request<TerminalProcess>('create_terminal_process', {
+      // The listener goes in before the shell exists. Tauri does not queue an event for a
+      // listener that is not registered yet, and the first thing a Windows shell emits is
+      // ConPTY's cursor query, which the terminal has to answer before the shell runs at all.
+      // Registering after the spawn lost that query for the first terminal of a page load (QA-309).
+      await ensureTerminalOutputListener();
+
+      return await invokeClient.request<TerminalProcess>('create_terminal_process', {
         data: {
           request: defaultConfig,
         },
       });
-
-      // Set up output listener for this process
-      this.setupOutputListener(process.id);
-
-      return process;
     } catch (error) {
       console.error('Failed to create terminal process:', error);
       throw error;
@@ -203,10 +204,6 @@ export class TerminalService {
       console.error('Failed to resize terminal:', error);
       throw error;
     }
-  }
-
-  private static setupOutputListener(_processId: string): void {
-    ensureTerminalOutputListener().catch(console.error);
   }
 
   /**

@@ -1,7 +1,7 @@
 ---
 id: QA-309
 title: "PowerShell tab sometimes starts without shell integration: blocks spin forever and History rows stay pending (1 in ~8 page loads at first, 5 of 8 once many leftover shells existed)"
-status: open
+status: fixed
 severity: major
 kind: bug
 area: terminal (shell integration startup)
@@ -38,7 +38,69 @@ Observation 2026-12-05 on the QA-307/308 fix build (commit 47b83108): the PowerS
 
 ## Fix
 
-<!-- coder -->
+Fixed in code on branch `fix/qa-309-dead-restored-tabs`. Not run in the live app (the coder cannot); the cause is confirmed at the OS and unit level, the live rate is for the tester.
+
+**Root cause (one line).** The shell does not start until the terminal answers ConPTY's cursor query (`ESC[6n`), and the app could lose that query between the spawn and the first subscription: the `terminal-output` listener was registered after `create_terminal_process` returned and the handler after that, so the first terminal of a page load (a restored tab, or the first start of the app) emitted its query into nothing. Tabs made later find the listener in place, which is why they never stalled.
+
+### What is proven and what is inferred
+
+Proven, by tests in this branch:
+
+- `portable-pty` 0.9 creates the ConPTY with `PSEUDOCONSOLE_INHERIT_CURSOR`. Real ConPTY (Git Bash through the explicit `Git\bin\bash.exe`, and `powershell.exe`, three runs each): the only output a started tab produces is `ESC[6n`, 24 to 286 ms after `create_process` returns.
+- With that query unanswered for 3 s the shell process has exactly the signature in the second-pass notes: **1 thread, 25 handles, 0 children** (Git Bash: the launcher with no `usr\bin\bash.exe` under it; PowerShell: `powershell.exe` before any of its own code), and no `133;` marker was output. In every run (five runs, both shells).
+- Answering 3 s late still starts the shell (Git Bash 4 threads, 90 handles, 1 child; PowerShell about 30 threads, about 690 handles; first prompt 0.9 to 2.7 s after the reply), also with a `resize_terminal` in between (what `fit()` does right after subscribing). So "reply late" is harmless; a dead tab needs a reply that never comes. ("Never" is inferred: 3 s of silence plus the dead tabs in the QA runs that stayed dead.)
+- On main, output emitted before a handler subscribes is dropped (`emit()` in `terminalOutputBus.ts` returned when the process had no handler yet). Run against the main sources, 17 of the 39 tests in the three touched test files fail: the replay tests, `useXtermSession` (the cursor reply is not forwarded while the subscribe is pending) and `createProcess` (listener registered after the spawn). All pass on the fix.
+
+Inferred, needs the live run:
+
+- That the listener setup of the first terminal of a page load (dynamic `import('@tauri-apps/api/event')` plus the `listen` IPC, which only started after the create call returned) is slower than the 24 to 286 ms the query needs, and that Tauri does not queue an event for a listener that is not registered. It fits every observation: only tabs present at load or start, both shells, Git Bash 8 of 21 and PowerShell 2 of 10, a fresh instance with few leftover shells already stalling, tabs from New tab never stalling (the listener exists, and the create response reaches the page before the event, with only microtasks before the subscription).
+- A second drop point in the same chain, fixed too: xterm's answer goes out through `onData`, which forwards only while `isConnected`, and that was set after the subscribe await.
+
+### Design chosen: buffer in the bus, listener before spawn (option A)
+
+1. `TerminalService.createProcess` awaits `ensureTerminalOutputListener()` before it invokes `create_terminal_process` (it used to start it after, fire-and-forget). If the listener cannot be registered the create fails with that error (logged, thrown) instead of starting a shell that will stall.
+2. `terminalOutputBus` holds output for a process nobody subscribed to yet and replays it, in order, to the first handler registered, before the subscribe call returns, then forgets it. Limits: 128k characters per process (the start of the stream is kept, later chunks dropped, the `exit` marker always kept, one `console.warn` per process), 16 processes (oldest first), 30 s TTL counted from the first chunk and freed by a timer even when no further event arrives. A process that was subscribed and released is remembered (256 ids) and never held again. Second and later subscribers get live output only (no double replay).
+3. `XtermSession.startInteractive` sets `isConnected` and maps the process to its tab before subscribing, so a reply produced while the held output is replayed is forwarded.
+4. `ensureListener` no longer caches a failed registration for the life of the page.
+
+Why A and not a client-generated process id (B): all five callers (interactive and oneshot terminals, the coder's oneshot, the script runner, the running-scripts view) go through `createProcess` and `subscribeTerminalOutput`, so one fix at that choke point covers them and any later caller; B needs every caller to subscribe before creating, widens the Rust and `/rpc` contract and still needs the listener-before-spawn change. Nothing is timing-based. The residual window of A is only the TTL and the caps, which are far beyond the milliseconds between the spawn and the subscription.
+
+No MCP impact: `create_terminal_process` and `terminal-output` are not used in `portal.js` (grep), and no command, parameter or event changed.
+
+### Files
+
+- `src/lib/domains/terminal/services/terminalOutputBus.ts` (hold and replay, release memory, retry after a failed registration)
+- `src/lib/domains/terminal/services/terminalService.ts` (listener before spawn; the post-spawn `setupOutputListener` is gone)
+- `src/lib/domains/terminal/composables/useXtermSession.ts` (connected and tab-mapped before subscribing)
+- tests: `services/terminalOutputBus.test.ts` (new, 21), `composables/useXtermSession.test.ts` (new, 5), `services/terminalService.test.ts` (+2), and in `src-tauri/portal-core/src/domains/terminal/manager.rs` two real-ConPTY tests (`git_bash_waits_for_the_cursor_reply_and_starts_when_it_comes_late`, `powershell_waits_for_the_cursor_reply_and_starts_when_it_comes_late`; `#[ignore]` like the existing Git Bash tab test because they spawn shells: `cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml waits_for_the_cursor_reply -- --ignored --nocapture`).
+
+### Checked
+
+- `pnpm check`: 0 errors. `pnpm lint`: prettier clean, eslint 0 errors (the repo carries about 3200 warnings; none from the new files, the three in `terminalService.ts` were there before), shadcn check passed.
+- `pnpm exec vitest run src/lib/domains/terminal`: 10 files, 136 tests pass (3 touched files: 39 tests).
+- `cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml domains::terminal -- --include-ignored --test-threads=1`: 29 passed, 0 failed (includes the existing Git Bash tab test and both new ones).
+- Other restored-tab causes looked for and not found: no double mount for one tab in the restore path (`TerminalWorkspace` mounts a tab's session once, on first activation, and its `{#key}` only changes with the tab's shell or directory); a hidden xterm is not an issue (the session sits in a `visibility: hidden` box with its real size, and xterm answers the query in its parser either way); the `resize` after subscribing is harmless (tested above). The shell-integration listener (`shell-integration-event-v2`) can lose events the same way, but only from the first prompt on, which is seconds after the spawn: a lost first prompt only delays `hasIntegration` until the first command's own `133;A/C`, which supersedes the manual block, so it is not part of this cause and was left alone.
+
+### Residual risk
+
+- If the live restored-tab runs still stall after this, there is a second cause; the first thing to look at is whether xterm saw the query at all (the held-output replay or the live event) versus whether `send_terminal_input` for `\x1b[1;1R` reached the shell. `Get-Process` on the stalled shell shows the same 1 thread, 25 handles when it is this.
+- Proposed, not built: (a) in Rust, if the reader has seen `ESC[6n` and nothing has been written to the PTY within about 5 s, log it and emit a `terminal-stalled` event the tab can show as "shell did not start" with a restart button (this is also the visible state QA-318 asks for); (b) answering the query in Rust and stripping it from the stream would remove the dependency on the webview entirely, but it loses the real cursor position that `INHERIT_CURSOR` exists for, so it is a design call.
+
+### How to verify live
+
+1. Dev instance 2 as for the earlier passes: `CDP_PORT=9223 node .claude/qa/scripts/QA-307-308-pass2-restored-tab-start-rate.mjs "Terminal 2" 30` (Git Bash) and `"Terminal 1" 30` (PowerShell), then `QA-309-powershell-intermittently-no-integration.mjs 8`. Suggested pass bar: **0 stalls in 30 restored-tab loads per shell** (before: about 38% and 20%, so 30 clean loads is not luck), plus one app restart with the Terminal page open at start, and New tab still fine.
+2. Make the race wider on purpose, with nothing left in the product: before the app's scripts run (Playwright `page.addInitScript`, or CDP `Page.addScriptToEvaluateOnNewDocument`) and then reload, delay only the registration of the output listener:
+
+```js
+const invoke = window.__TAURI_INTERNALS__.invoke;
+window.__TAURI_INTERNALS__.invoke = (cmd, args, opts) =>
+  cmd === 'plugin:event|listen' && args?.event === 'terminal-output'
+    ? new Promise((r) => setTimeout(r, 1500)).then(() => invoke(cmd, args, opts))
+    : invoke(cmd, args, opts);
+```
+
+Tauri's `listen` calls `window.__TAURI_INTERNALS__.invoke('plugin:event|listen', { event, target, handler })` late-bound (checked in `@tauri-apps/api` 2), so this holds the listener back by 1.5 s. Expectation: a build without this fix stalls the restored tab on nearly every load (the query is out 24 to 286 ms after the spawn); with it the create waits for the listener and the tab starts 1.5 s later, 0 stalls. I could not run this; try it on the fixed build first, and on main (or the earlier installed release) as the control.
+3. While a tab is stalled (if one ever is): `Get-Process -Id <shell pid>` showing 1 thread and 25 handles means the query was not answered; any other state is a different problem.
 
 ## Verification
 

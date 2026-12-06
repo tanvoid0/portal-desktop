@@ -163,12 +163,16 @@ export class XtermSession {
 
     if (!this.currentProcess) return;
 
+    // Connected and mapped to its tab before the first output is handled: on Windows that
+    // output opens with ConPTY's cursor query, xterm answers it through `onData`, and
+    // `onData` only forwards while connected. Output held since the spawn is replayed
+    // while subscribing (QA-309).
+    this.isConnected = true;
+    commandBlockStore.registerProcessTab(this.currentProcess.id, this.opts.tabId);
+
     this.outputUnsubscribe = await subscribeProcessOutput(this.currentProcess.id, (output) =>
       this.handleOutput(output)
     );
-
-    this.isConnected = true;
-    commandBlockStore.registerProcessTab(this.currentProcess.id, this.opts.tabId);
 
     this.fit();
   }

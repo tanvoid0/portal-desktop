@@ -273,3 +273,46 @@ describe('a command whose shell report is handled more than once', () => {
     ]);
   });
 });
+
+/**
+ * QA-309: Tauri does not queue an event for a listener that is not registered yet, and a
+ * Windows shell's first output is a cursor query it waits on. The listener has to exist
+ * before the shell does.
+ */
+describe('creating a process', () => {
+  it('has the output listener registered before it asks the backend to spawn', async () => {
+    const { TerminalService } = await fresh();
+    const bus = await import('./terminalOutputBus');
+    const order: string[] = [];
+    vi.mocked(bus.ensureTerminalOutputListener).mockImplementation(async () => {
+      await Promise.resolve();
+      order.push('listener registered');
+    });
+    request.mockImplementation(async (command: string) => {
+      if (command === 'create_terminal_process') {
+        order.push('shell spawned');
+        return { id: 'p1' };
+      }
+      return [];
+    });
+
+    const process = await TerminalService.createProcess('t1', { shell: 'bash' });
+
+    expect(process).toEqual({ id: 'p1' });
+    expect(order).toEqual(['listener registered', 'shell spawned']);
+  });
+
+  it('starts no shell when the listener cannot be registered, and says why', async () => {
+    const { TerminalService } = await fresh();
+    const bus = await import('./terminalOutputBus');
+    vi.mocked(bus.ensureTerminalOutputListener).mockRejectedValue(new Error('listen failed'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(TerminalService.createProcess('t1', { shell: 'bash' })).rejects.toThrow(
+      'listen failed'
+    );
+
+    expect(request).not.toHaveBeenCalledWith('create_terminal_process', expect.anything());
+    expect(logged).toHaveBeenCalled();
+  });
+});
