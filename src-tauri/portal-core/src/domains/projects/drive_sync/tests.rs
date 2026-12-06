@@ -637,9 +637,142 @@ fn unfinished_copy_sees_drive_edits_and_refuses_what_it_cannot_compare() {
     let s = f.state();
     assert_eq!(s.state, S::Error, "{s:?}");
     assert!(f.push_err().contains("cannot be checked"));
+    assert!(pull_err(&f).contains("Overwrite the drive"));
     // Overwriting is the way out.
     let r = to_drive(&f.local, f.drive.path(), "proj", true, u64::MAX).unwrap();
     assert_eq!(r.status.state, S::InSync, "{r:?}");
+}
+
+/// The manifest as a copy from another PC leaves it when the cable is pulled.
+fn unfinished_by_another_pc(f: &Fx) {
+    let mut m = load_manifest(f.drive.path()).unwrap();
+    for e in m.projects.values_mut() {
+        e.in_progress = true;
+        e.writer = Some("OTHER-PC|elsewhere".into());
+    }
+    write_meta(f.drive.path(), MANIFEST, &m).unwrap();
+}
+
+fn pull_err(f: &Fx) -> String {
+    to_local(&f.local, f.drive.path()).unwrap_err()
+}
+
+/// QA-240: the drive held nothing this PC lacks, yet it read as diverged and
+/// merge and update each said to do the other first.
+#[test]
+fn another_pcs_unfinished_copy_of_identical_files_is_finished_by_updating() {
+    let f = Fx::plain();
+    write(&f.local, "a.txt", "one");
+    f.push();
+    unfinished_by_another_pc(&f);
+
+    let s = f.state();
+    assert_eq!(s.state, S::DriveBehind, "{s:?}");
+    let note = s.note.unwrap();
+    assert!(note.contains("did not finish"), "{note}");
+    assert!(
+        note.contains("OTHER-PC"),
+        "names the PC that started it: {note}"
+    );
+    // Nothing to merge, and the refusal names the step that works.
+    assert!(pull_err(&f).contains("Update the drive"));
+
+    let r = f.push();
+    assert_eq!(r.status.state, S::InSync, "{r:?}");
+    assert!(!all_in_progress(&f));
+}
+
+/// QA-240: with something to bring over, merging is the way out of an
+/// unfinished copy, and updating works once it is done.
+#[test]
+fn another_pcs_unfinished_copy_with_drive_changes_merges_then_updates() {
+    let f = Fx::git();
+    f.push();
+    commit(&f.replica(), "d.txt", "drive");
+    write(&f.replica(), "extra.txt", "only on the drive");
+    unfinished_by_another_pc(&f);
+    let s = f.state();
+    assert_eq!((s.state, s.drive_ahead), (S::Diverged, 1), "{s:?}");
+    assert!(f.push_err().contains("Update this PC first"));
+
+    let r = f.pull();
+    assert!(r.conflicts.is_empty(), "{r:?}");
+    assert_eq!(read(&f.local, "d.txt"), "drive");
+    assert_eq!(read(&f.local, "extra.txt"), "only on the drive");
+    // Nothing left to bring; the copy itself still needs finishing.
+    assert_eq!(r.status.state, S::DriveBehind, "{r:?}");
+    assert!(
+        r.notes.iter().any(|n| n.contains("Update the drive")),
+        "{r:?}"
+    );
+
+    let r = f.push();
+    assert_eq!(r.status.state, S::InSync, "{r:?}");
+    assert!(!all_in_progress(&f));
+}
+
+/// Our own interrupted copy, plus an edit made on the drive meanwhile.
+#[test]
+fn own_unfinished_copy_with_a_drive_edit_merges_then_updates() {
+    let f = Fx::plain();
+    write(&f.local, "a.txt", "one");
+    f.push();
+    let mut m = load_manifest(f.drive.path()).unwrap();
+    m.projects.values_mut().for_each(|e| e.in_progress = true);
+    write_meta(f.drive.path(), MANIFEST, &m).unwrap();
+    write(&f.replica(), "a.txt", "edited on the drive");
+    assert_eq!(f.state().state, S::Diverged);
+
+    let r = f.pull();
+    assert_eq!(read(&f.local, "a.txt"), "edited on the drive");
+    assert_eq!(r.status.state, S::DriveBehind, "{r:?}");
+    assert_eq!(f.push().status.state, S::InSync);
+}
+
+/// A copy that stops after removing a file out of its way (a case rename) has
+/// not yet written its replacement: that is no deletion to carry out here.
+#[test]
+fn an_unfinished_copy_does_not_delete_here() {
+    let f = Fx::plain();
+    write(&f.local, "a.txt", "one");
+    write(&f.local, "b.txt", "two");
+    f.push();
+    remove_file(&f.replica().join("a.txt")).unwrap();
+    unfinished_by_another_pc(&f);
+
+    let s = f.state();
+    assert_eq!((s.state, s.drive_only_files), (S::DriveBehind, 0), "{s:?}");
+    assert!(pull_err(&f).contains("Update the drive"));
+    assert_eq!(read(&f.local, "a.txt"), "one");
+
+    // With something else to bring, that comes and the missing file stays.
+    write(&f.replica(), "c.txt", "three");
+    assert_eq!(f.state().state, S::Diverged);
+    let r = f.pull();
+    assert_eq!(read(&f.local, "c.txt"), "three");
+    assert_eq!(read(&f.local, "a.txt"), "one");
+    assert_eq!(r.status.state, S::DriveBehind, "{r:?}");
+    assert!(r.notes.iter().any(|n| n.contains("left alone")), "{r:?}");
+
+    assert_eq!(f.push().status.state, S::InSync);
+    assert_eq!(read(&f.replica(), "a.txt"), "one");
+}
+
+/// A repository only the drive has may be half copied: not adopted from an
+/// unfinished copy, and the advice names the step that works.
+#[test]
+fn an_unfinished_copy_is_not_adopted_as_a_repository() {
+    let f = Fx::git();
+    f.push();
+    let there = f.replica().join("tool");
+    init(&there);
+    commit(&there, "t.txt", "tool");
+    unfinished_by_another_pc(&f);
+
+    let s = f.state();
+    assert_eq!(s.state, S::Diverged, "{s:?}");
+    assert!(pull_err(&f).contains("overwrite the drive"));
+    assert!(!f.local.join("tool").exists());
 }
 
 #[test]
