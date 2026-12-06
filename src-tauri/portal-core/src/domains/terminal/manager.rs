@@ -788,17 +788,25 @@ function Global:prompt {
   & $Global:__portal_original_prompt
 }
 
-# Pre-exec hook: requires PSReadLine (loaded by default in console hosts). It wraps
-# PSReadLine's own PSConsoleHostReadLine instead of calling [PSConsoleReadLine]::ReadLine
-# itself: that method's overloads differ between versions (2.0.0 takes the runspace and
-# the engine, 2.4.5 also wants the last command's status and has no shorter form), and a
-# call that does not exist throws, so the host got no line, drew the prompt again, and
-# the tab never ran anything (QA-314). The original reads `$?` first thing (for its prompt
-# colouring), so it is the first statement here; that `$?` carries into a function called
-# this way was checked by hand with a stand-in (5.1 and 7), no test covers the colouring.
-# A failure in our own markers must not eat the line.
+# Pre-exec hook: requires PSReadLine (loaded by default in console hosts). Which ReadLine
+# to call differs between versions: 2.0.0 (Windows PowerShell) takes the runspace and the
+# engine, 2.4.5 also wants the last command's status and has no shorter form, and a call
+# that does not exist throws, so the host got no line, drew the prompt again, and the tab
+# never ran anything (QA-314). Where the short form exists we call it ourselves: going
+# through PSReadLine's own function there (a cmdlet call before ReadLine) lost a Ctrl+C
+# sent to a fresh prompt about half the time (QA-320's test). Elsewhere we call that
+# function. It reads `$?` first thing (for its prompt colouring), so it is the first
+# statement here; that `$?` carries into a function called this way was checked by hand
+# with a stand-in, no test covers the colouring. A failure in our markers must not eat
+# the line.
 if (Get-Command -Name Set-PSReadLineOption -ErrorAction SilentlyContinue) {
-  $Global:__portal_original_readline = $function:PSConsoleHostReadLine
+  $__portal_short = [Microsoft.PowerShell.PSConsoleReadLine].GetMethods() |
+    Where-Object { $_.Name -eq 'ReadLine' -and $_.GetParameters().Count -eq 2 }
+  $Global:__portal_original_readline = if ($__portal_short) {
+    { [Microsoft.PowerShell.PSConsoleReadLine]::ReadLine($Host.Runspace, $ExecutionContext) }
+  } else {
+    $function:PSConsoleHostReadLine
+  }
   if ($Global:__portal_original_readline) {
     function Global:PSConsoleHostReadLine {
       $line = & $Global:__portal_original_readline
