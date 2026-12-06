@@ -1,7 +1,7 @@
 ---
 id: QA-289
 title: Setting a task to Cancelled makes it vanish from the board and list (it is silently filed under Archive); the Cancelled filter shows nothing
-status: fixed
+status: verified
 severity: major
 kind: ux
 area: tasks
@@ -59,4 +59,12 @@ Checks: `pnpm check` 0 errors; prettier and eslint clean on the three files. Liv
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-06, mode tauri, throwaway instance 2 (debug exe copy from `D:/build/cargo/portal-desktop-qa317`, rpc 18422, CDP 9223; vite from `D:\projects\portal-desktop` at `main` 8f74ba69). Fixtures were tasks 662, 663 and 664 on instance 2, each deleted by exact id.
+
+- `CDP_PORT=9223 node .claude/qa/scripts/QA-289.mjs`: 11 of 11 checks, no console errors. Context menu > Set status > Cancelled toasts "Moved to Archive" with the task name, where to find it, and Undo; Undo puts the status back to pending, the card returns, no second toast; "These tasks are in Archive" + "Show in Archive" replaces the three empty columns; the button opens the Archive view (`view=archive`) where the task is listed with its Cancelled badge; Filters > Status > Cancelled > Apply shows the same hint. Shots: `QA-289-after-cancelled-task-says-archive.png`, `QA-289-after-cancelled-filter-points-at-archive.png`.
+- `CDP_PORT=9223 node .claude/qa/scripts/QA-289-verify.mjs` (new, mine, 18 of 18; a first run failed one assertion of mine, which wrongly expected "Cancelled" badges in pocket_portal's archive, whose 5 tasks are old Completed ones; fixed and rerun clean): the Kanban card checkbox cycles pending > in-progress > completed with no toast, the third press (cancelled) toasts "Moved to Archive" + Undo and shows the hint; Undo restores `completed` and the card is back without a second toast. The same in the List view (toggle: completed > cancelled toasts, hint shown). "Show in Archive" from the hint opens Archive; Restore still returns the task to To Do (unchanged, as the fix notes say). Archived-only project (pocket_portal, id 12: 0 on the board, 5 archived): the board shows "These tasks are in Archive / 5 tasks here are archived ..." and "Show in Archive" keeps the project (`/tasks?project=12&view=archive`). Normal board unchanged: All projects shows To Do / In Progress / Completed with no hint; a search with no hits still says "No matching tasks". Shots: `QA-289-after-card-checkbox-cancel-toast.png`, `QA-289-after-list-view-cancel-toast.png`, `QA-289-after-board-unchanged.png`, `QA-289-after-rail-pocket_portal-explore.png`, `QA-289-after-archived-only-project-archive-view.png`.
+- Result: gone. Verified.
+
+Side notes, not part of this issue: the card checkbox needs three presses to reach Cancelled (QA-295 covers the toggle semantics); the List view toggle has no accessible name (filed as QA-325). Not tested: the toast's 10 s auto-dismiss, dark theme and the 1024x600 window for the new empty state, the "Failed to update status" toast (no way to make an update fail on the instance), status changes in the task detail editor (the fix notes say these deliberately do not toast).
+
+<!-- lead, 2026-12-06: the verification re-run overwrote five tracked shots that carry the coder's original names (QA-289-after-cancelled-filter-points-at-archive, QA-289-after-cancelled-task-says-archive, QA-317-after-wsl-profile-opens-wsl, QA-317-legacy-ubuntu-tab-says-why, QA-317-wsl-d-docker-desktop). The originals were restored from git; the tester's versions are saved as <name>-verify.png. Where this section cites one of those names, the -verify copy is the tester's evidence. -->
