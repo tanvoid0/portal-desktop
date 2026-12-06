@@ -3,7 +3,14 @@
  * input the Pipeline-Doctor reasons about. Pure functions; no I/O.
  */
 
-import type { ActionFailure, ActionFailureKind, ActionRunResult, ActionStepResult } from './types';
+import type {
+  ActionFailure,
+  ActionFailureKind,
+  ActionRunResult,
+  ActionSource,
+  ActionStepResult,
+  UnifiedAction,
+} from './types';
 
 const OUTPUT_TAIL_MAX = 8 * 1024;
 
@@ -93,24 +100,71 @@ export interface PackageManagerSwitch {
   reason: string;
 }
 
+type PreflightFailure = Pick<ActionFailure, 'kind' | 'outputTail' | 'command'>;
+
+function isPnpmPreflight(failure: PreflightFailure): boolean {
+  if (failure.kind !== 'environment') return false;
+  return /pnpm/i.test(failure.outputTail) || /^\s*pnpm\b/i.test(failure.command ?? '');
+}
+
+/**
+ * Whether pinning another package manager changes the command that ran: true for
+ * the profile's own defaults (`local`) and for anything that reads
+ * `${PACKAGE_MANAGER}`. A file or custom command is otherwise run as written.
+ */
+function followsPin(source: ActionSource, command: string | undefined): boolean {
+  return source === 'local' || !!command?.includes('${PACKAGE_MANAGER}');
+}
+
+/**
+ * Source of the catalog entry behind a failed step. A fanned-out node is not in the
+ * catalog: its id is `<action id>:<item>`, so it takes its action's source.
+ */
+export function failedActionSource(
+  actions: ReadonlyArray<Pick<UnifiedAction, 'id' | 'source'>>,
+  actionId: string
+): ActionSource | undefined {
+  const exact = actions.find((a) => a.id === actionId);
+  if (exact) return exact.source;
+  // Longest first: `test:unit:web` is an item of `test:unit`, not of `test`.
+  return actions
+    .filter((a) => actionId.startsWith(`${a.id}:`))
+    .sort((a, b) => b.id.length - a.id.length)[0]?.source;
+}
+
 /**
  * The one-click way out of a package-manager preflight failure: run this
  * project's Actions with npm. Null when the failure is not the pnpm preflight,
- * or the project already runs with npm (switching would change nothing).
+ * the switch would not change the command (hard-coded, or its source is unknown),
+ * or the project already runs with npm.
  */
 export function suggestPackageManagerSwitch(
-  failure: Pick<ActionFailure, 'kind' | 'outputTail' | 'command'>,
-  currentPm: string
+  failure: PreflightFailure,
+  currentPm: string,
+  source: ActionSource | undefined
 ): PackageManagerSwitch | null {
-  if (failure.kind !== 'environment') return null;
+  if (!isPnpmPreflight(failure)) return null;
+  if (!source || !followsPin(source, failure.command)) return null;
   if (currentPm.trim().toLowerCase() === 'npm') return null;
-  const pnpm = /pnpm/i.test(failure.outputTail) || /^\s*pnpm\b/i.test(failure.command ?? '');
-  if (!pnpm) return null;
   return {
     to: 'npm',
     reason:
       "pnpm's lockfile-policy preflight rejected this project before the action ran. Running its Actions with npm skips that check.",
   };
+}
+
+/**
+ * Replaces the "switch to npm" hint when switching cannot help because the command
+ * is written out in the pipeline file or a custom action. Null otherwise.
+ */
+export function hardCodedCommandHint(
+  failure: PreflightFailure,
+  source: ActionSource | undefined
+): string | null {
+  if (source !== 'file' && source !== 'custom') return null;
+  if (!isPnpmPreflight(failure) || followsPin(source, failure.command)) return null;
+  const where = source === 'file' ? '`.portal/pipeline.yml`' : 'the custom action';
+  return `Package-manager preflight failed: pnpm's lockfile policy rejected this project before the command ran. The command is hard-coded in ${where}, so changing the package manager will not change it: edit it there, or run \`pnpm clean --lockfile\` then \`pnpm install\`.`;
 }
 
 /** Build a failure event from a run result, or null when the run succeeded. */

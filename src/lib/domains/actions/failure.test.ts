@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyFailure,
+  failedActionSource,
+  hardCodedCommandHint,
   preflightExcerpt,
   suggestPackageManagerSwitch,
   toFailure,
@@ -153,8 +155,10 @@ describe('preflightExcerpt', () => {
 });
 
 describe('suggestPackageManagerSwitch', () => {
-  it('offers npm for the pnpm preflight failure', () => {
-    const s = suggestPackageManagerSwitch(failure({ outputTail: PREFLIGHT_OUTPUT }), 'pnpm');
+  const preflight = failure({ outputTail: PREFLIGHT_OUTPUT, command: 'pnpm test' });
+
+  it('offers npm for the pnpm preflight failure of a default action', () => {
+    const s = suggestPackageManagerSwitch(preflight, 'pnpm', 'local');
     expect(s?.to).toBe('npm');
     expect(s?.reason).toMatch(/pnpm/i);
   });
@@ -162,25 +166,41 @@ describe('suggestPackageManagerSwitch', () => {
   it('offers it from the command alone when the output never names pnpm', () => {
     const s = suggestPackageManagerSwitch(
       failure({ command: 'pnpm run test', outputTail: 'policies reject this lockfile' }),
-      'pnpm'
+      'pnpm',
+      'local'
     );
     expect(s?.to).toBe('npm');
   });
 
+  it('offers nothing for a command written out in the file or a custom action', () => {
+    expect(suggestPackageManagerSwitch(preflight, 'pnpm', 'file')).toBeNull();
+    expect(suggestPackageManagerSwitch(preflight, 'pnpm', 'custom')).toBeNull();
+  });
+
+  it('offers it for a file or custom command that reads ${PACKAGE_MANAGER}', () => {
+    const templated = failure({
+      outputTail: PREFLIGHT_OUTPUT,
+      command: '${PACKAGE_MANAGER} test',
+    });
+    expect(suggestPackageManagerSwitch(templated, 'pnpm', 'file')?.to).toBe('npm');
+    expect(suggestPackageManagerSwitch(templated, 'pnpm', 'custom')?.to).toBe('npm');
+  });
+
+  it('offers nothing when the source of the action is unknown', () => {
+    expect(suggestPackageManagerSwitch(preflight, 'pnpm', undefined)).toBeNull();
+  });
+
   it('offers nothing when the project already runs with npm', () => {
-    expect(
-      suggestPackageManagerSwitch(failure({ outputTail: PREFLIGHT_OUTPUT }), 'npm')
-    ).toBeNull();
-    expect(
-      suggestPackageManagerSwitch(failure({ outputTail: PREFLIGHT_OUTPUT }), ' NPM ')
-    ).toBeNull();
+    expect(suggestPackageManagerSwitch(preflight, 'npm', 'local')).toBeNull();
+    expect(suggestPackageManagerSwitch(preflight, ' NPM ', 'local')).toBeNull();
   });
 
   it('offers nothing for failures that are not environment failures', () => {
     expect(
       suggestPackageManagerSwitch(
         failure({ kind: 'unknown', outputTail: 'pnpm test failed' }),
-        'pnpm'
+        'pnpm',
+        'local'
       )
     ).toBeNull();
   });
@@ -189,8 +209,71 @@ describe('suggestPackageManagerSwitch', () => {
     expect(
       suggestPackageManagerSwitch(
         failure({ outputTail: 'disk full', command: 'yarn test' }),
-        'yarn'
+        'yarn',
+        'local'
       )
     ).toBeNull();
+  });
+});
+
+describe('hardCodedCommandHint', () => {
+  const preflight = failure({ outputTail: PREFLIGHT_OUTPUT, command: 'pnpm test' });
+
+  it('says to edit the pipeline file for a file action', () => {
+    const hint = hardCodedCommandHint(preflight, 'file');
+    expect(hint).toMatch(/hard-coded in `\.portal\/pipeline\.yml`/);
+    expect(hint).toMatch(/edit it there/);
+    expect(hint).not.toMatch(/Switch this project/);
+  });
+
+  it('says to edit the custom action for a custom one', () => {
+    expect(hardCodedCommandHint(preflight, 'custom')).toMatch(
+      /hard-coded in the custom action.*edit it there/
+    );
+  });
+
+  it('keeps the classified hint for a default or unknown action', () => {
+    expect(hardCodedCommandHint(preflight, 'local')).toBeNull();
+    expect(hardCodedCommandHint(preflight, undefined)).toBeNull();
+  });
+
+  it('keeps it when the command follows the pin, or the failure is something else', () => {
+    expect(
+      hardCodedCommandHint(
+        failure({ outputTail: PREFLIGHT_OUTPUT, command: '${PACKAGE_MANAGER} test' }),
+        'file'
+      )
+    ).toBeNull();
+    expect(hardCodedCommandHint(failure({ kind: 'unknown' }), 'file')).toBeNull();
+  });
+
+  it('leaves the output excerpt as it was', () => {
+    expect(preflightExcerpt(preflight)).toContain('ERR_PNPM_LOCKFILE_CONFIG_MISMATCH');
+  });
+});
+
+describe('failedActionSource', () => {
+  const actions = [
+    { id: 'test', source: 'local' as const },
+    { id: 'test:unit', source: 'file' as const },
+    { id: 'qa-fan', source: 'file' as const },
+    { id: 'db', source: 'custom' as const },
+  ];
+
+  it('reads the source of the catalog action', () => {
+    expect(failedActionSource(actions, 'test')).toBe('local');
+    expect(failedActionSource(actions, 'test:unit')).toBe('file');
+    expect(failedActionSource(actions, 'db')).toBe('custom');
+  });
+
+  it('maps a fanned-out node id to its action, longest id first', () => {
+    expect(failedActionSource(actions, 'qa-fan:alpha')).toBe('file');
+    expect(failedActionSource(actions, 'test:unit:web')).toBe('file');
+  });
+
+  it('is unknown for an id the catalog does not have', () => {
+    expect(failedActionSource(actions, 'ghost')).toBeUndefined();
+    expect(failedActionSource(actions, 'testing')).toBeUndefined();
+    expect(failedActionSource([], 'test')).toBeUndefined();
   });
 });

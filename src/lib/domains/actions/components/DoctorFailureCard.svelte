@@ -7,7 +7,7 @@
   import RightLeft from '~icons/fa6-solid/right-left';
   import ChevronRight from '~icons/fa6-solid/chevron-right';
   import SectionCard from '$lib/components/shared/SectionCard.svelte';
-  import type { ActionFailure } from '../types';
+  import type { ActionFailure, ActionSource } from '../types';
   import type { DoctorRun } from '../state/doctor.svelte';
   import { preflightExcerpt, suggestPackageManagerSwitch } from '../failure';
   import AgentRunFollowUp from './AgentRunFollowUp.svelte';
@@ -17,6 +17,8 @@
     run: DoctorRun;
     /** Package manager this project's Actions run with right now. */
     packageManager: string;
+    /** Where the failed action is defined; unknown means no switch is offered. */
+    actionSource?: ActionSource;
     /** Doctor or generator is already working, so Diagnose is blocked. */
     busy: boolean;
     /** Changing the project's package manager is in flight. */
@@ -30,6 +32,7 @@
     failure: f,
     run,
     packageManager,
+    actionSource,
     busy,
     switching = false,
     onDiagnose,
@@ -38,7 +41,7 @@
   }: Props = $props();
 
   const excerpt = $derived(preflightExcerpt(f));
-  const switchTo = $derived(suggestPackageManagerSwitch(f, packageManager));
+  const switchTo = $derived(suggestPackageManagerSwitch(f, packageManager, actionSource));
 
   const statusLabel = $derived(
     run.status === 'diagnosing'

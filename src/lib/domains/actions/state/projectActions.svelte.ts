@@ -15,6 +15,7 @@ import { queryKeys } from '$lib/domains/shared/query/keys';
 import { logger } from '$lib/domains/shared/services/logger';
 import { setProjectPackageManagerOverride } from '$lib/domains/projects/api/projectApi';
 import { coderSession } from '$lib/domains/coder/state/coderSession.svelte.js';
+import { failedActionSource, hardCodedCommandHint } from '../failure';
 import { releaseRisk } from '../releaseGuard';
 import { isActive } from '../runActions';
 import { isInsideProject } from '../projectScope';
@@ -74,7 +75,17 @@ export class ProjectActionsState {
   );
   // Doctor state outlives this component (QA-156): back from Coder mid-run, the
   // card still shows the failure being worked on.
-  shownFailure = $derived(this.lastResult?.failure ?? this.doctorRun.failure);
+  private rawFailure = $derived(this.lastResult?.failure ?? this.doctorRun.failure);
+  shownFailureSource = $derived(
+    this.rawFailure && failedActionSource(this.actionsList, this.rawFailure.actionId)
+  );
+  // The hint is corrected here so the card and the doctor's message agree.
+  shownFailure = $derived.by(() => {
+    const failure = this.rawFailure;
+    if (!failure) return failure;
+    const hint = hardCodedCommandHint(failure, this.shownFailureSource);
+    return hint ? { ...failure, hint } : failure;
+  });
   genRun = $derived(getGenerateRun(this.project.id));
   genRunning = $derived(
     this.genRun.status === 'generating' ||

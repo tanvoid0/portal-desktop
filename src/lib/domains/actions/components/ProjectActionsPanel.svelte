@@ -111,6 +111,7 @@
       {failure}
       run={a.doctorRun}
       packageManager={currentPm}
+      actionSource={a.shownFailureSource}
       busy={a.doctorBusy || a.genRunning}
       switching={a.settingPackageManager || a.running}
       onDiagnose={() => void a.diagnoseFailure(failure)}
