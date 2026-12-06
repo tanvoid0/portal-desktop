@@ -38,7 +38,7 @@
   import { openExternalUrl } from '$lib/utils/tauri';
   import { copyRunText, isActive, rerun, stopRun } from '../runActions';
   import { runRequester, toTerminalText } from '../runOutput';
-  import { OutputLinkifier } from '../outputLinks';
+  import { linkifyLocalUrls } from '../outputLinks';
   import { createWorkflowRunQuery } from '../queries/workflowRunQueries';
   import WorkflowTree from './WorkflowTree.svelte';
 
@@ -84,9 +84,7 @@
   const active = $derived(exec ? isActive(exec) : false);
   const requester = $derived(runRequester(exec?.triggeredBy));
   const text = $derived(toTerminalText(active ? live : (exec?.output ?? '')));
-  // The output only grows between polls, so the linkifier scans just the new lines.
-  const linkifier = new OutputLinkifier();
-  const segments = $derived(linkifier.update(text));
+  const segments = $derived(linkifyLocalUrls(text));
 
   // Load the run, then poll its status + live buffer once a second while it runs.
   $effect(() => {

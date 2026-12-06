@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linkifyLocalUrls, OutputLinkifier, type OutputSegment } from './outputLinks';
+import { linkifyLocalUrls, type OutputSegment } from './outputLinks';
 
 const links = (segments: OutputSegment[]) => segments.filter((s) => s.href).map((s) => s.href);
 const joined = (segments: OutputSegment[]) => segments.map((s) => s.text).join('');
@@ -63,64 +63,11 @@ describe('linkifyLocalUrls', () => {
   it('returns nothing for empty text', () => {
     expect(linkifyLocalUrls('')).toEqual([]);
   });
-});
 
-describe('OutputLinkifier', () => {
-  it('gives the same segments as scanning the whole buffer, chunk by chunk', () => {
-    const chunks = [
-      'starting\n',
-      'ready on http://loc',
-      'alhost:5187\n',
-      'second http://127.0.0.1:9',
-      '000/ and http://localhost:1',
-      '\ndone',
-    ];
-    const linkifier = new OutputLinkifier();
-    let buffer = '';
-    for (const chunk of chunks) {
-      buffer += chunk;
-      expect(linkifier.update(buffer)).toEqual(linkifyLocalUrls(buffer));
-    }
-  });
-
-  it('scans only what is new: finished lines are not looked at again', () => {
-    const scanned: string[] = [];
-    const linkifier = new OutputLinkifier((text) => {
-      scanned.push(text);
-      return linkifyLocalUrls(text);
-    });
-    const first = linkifier.update('a http://localhost:1\nb http://localhost:2\nc');
-    expect(links(first)).toEqual(['http://localhost:1/', 'http://localhost:2/']);
-    expect(scanned).toEqual(['a http://localhost:1\nb http://localhost:2\n', 'c']);
-
-    scanned.length = 0;
-    const second = linkifier.update(
-      'a http://localhost:1\nb http://localhost:2\nc http://localhost:3\nd'
-    );
-    expect(links(second)).toEqual([
-      'http://localhost:1/',
-      'http://localhost:2/',
-      'http://localhost:3/',
+  it('links a URL at the end of a final line that has no newline', () => {
+    expect(linkifyLocalUrls('building...\nready on http://localhost:5187')).toEqual([
+      { text: 'building...\nready on ' },
+      { text: 'http://localhost:5187', href: 'http://localhost:5187/' },
     ]);
-    expect(scanned).toEqual(['c http://localhost:3\n', 'd']);
-
-    scanned.length = 0;
-    linkifier.update('a http://localhost:1\nb http://localhost:2\nc http://localhost:3\nd.');
-    expect(scanned).toEqual(['d.']);
-  });
-
-  it('follows a redrawn last line, which is not settled until its newline arrives', () => {
-    const linkifier = new OutputLinkifier();
-    expect(links(linkifier.update('building http://localhost:5'))).toEqual(['http://localhost:5/']);
-    expect(links(linkifier.update('ready http://localhost:5173/'))).toEqual([
-      'http://localhost:5173/',
-    ]);
-  });
-
-  it('starts over when the buffer is not an extension of the last one', () => {
-    const linkifier = new OutputLinkifier();
-    linkifier.update('run one http://localhost:1/\nmore\n');
-    expect(linkifier.update('other run\n')).toEqual([{ text: 'other run\n' }]);
-    expect(linkifier.update('')).toEqual([]);
   });
 });
