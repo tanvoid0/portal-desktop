@@ -793,8 +793,10 @@ function Global:prompt {
 # itself: that method's overloads differ between versions (2.0.0 takes the runspace and
 # the engine, 2.4.5 also wants the last command's status and has no shorter form), and a
 # call that does not exist throws, so the host got no line, drew the prompt again, and
-# the tab never ran anything (QA-314). The original reads `$?` first thing, so it has to
-# be the first statement here, and a failure in our own markers must not eat the line.
+# the tab never ran anything (QA-314). The original reads `$?` first thing (for its prompt
+# colouring), so it is the first statement here; that `$?` carries into a function called
+# this way was checked by hand with a stand-in (5.1 and 7), no test covers the colouring.
+# A failure in our own markers must not eat the line.
 if (Get-Command -Name Set-PSReadLineOption -ErrorAction SilentlyContinue) {
   $Global:__portal_original_readline = $function:PSConsoleHostReadLine
   if ($Global:__portal_original_readline) {
@@ -3677,74 +3679,6 @@ mod hooked_tab_tests {
         output.matches("\x1b]133;B;").count()
     }
 
-    /// A shell started straight in a ConPTY with the arguments given, without
-    /// `create_process`: for the control that shows what an older hook script did.
-    struct RawTab {
-        child: Box<dyn portable_pty::Child + Send + Sync>,
-        _master: Box<dyn MasterPty + Send>,
-        writer: PtyWriter,
-        out: Arc<std::sync::Mutex<String>>,
-    }
-
-    impl RawTab {
-        /// Answers the startup cursor query like the app's reader thread does.
-        fn start(exe: &str, args: &[String], cwd: &Path) -> RawTab {
-            let pair = NativePtySystem::default()
-                .openpty(PtySize {
-                    rows: 30,
-                    cols: 120,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                })
-                .expect("a pty");
-            let mut cmd = CommandBuilder::new(exe);
-            cmd.args(args);
-            cmd.cwd(cwd);
-            let child = pair.slave.spawn_command(cmd).expect("the shell starts");
-            let mut reader = pair.master.try_clone_reader().expect("a reader");
-            let writer: PtyWriter = Arc::new(std::sync::Mutex::new(
-                pair.master.take_writer().expect("a writer"),
-            ));
-            let out = Arc::new(std::sync::Mutex::new(String::new()));
-            let (writer_for_reader, out_for_reader) = (Arc::downgrade(&writer), out.clone());
-            std::thread::spawn(move || {
-                let mut query = StartupCursorQuery::new();
-                let mut buf = [0u8; 8192];
-                while let Ok(n) = reader.read(&mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                    let fed = query.feed(&buf[..n]);
-                    if fed.answer {
-                        if let Some(w) = writer_for_reader.upgrade() {
-                            let _ = w.lock().unwrap().write_all(query.reply());
-                        }
-                    }
-                    out_for_reader
-                        .lock()
-                        .unwrap()
-                        .push_str(&String::from_utf8_lossy(&fed.pass));
-                }
-            });
-            RawTab {
-                child,
-                _master: pair.master,
-                writer,
-                out,
-            }
-        }
-
-        fn type_line(&self, line: &str) {
-            let mut w = self.writer.lock().unwrap();
-            w.write_all(format!("{line}\r").as_bytes()).unwrap();
-            w.flush().unwrap();
-        }
-
-        fn output(&self) -> String {
-            self.out.lock().unwrap().clone()
-        }
-    }
-
     /// `pwsh.exe` run to completion with `script`: its output, or `None` when PowerShell
     /// Core is not installed.
     fn pwsh_says(script: &str) -> Option<String> {
@@ -3830,73 +3764,6 @@ mod hooked_tab_tests {
     async fn windows_powershell_tab_runs_each_typed_command_and_reports_it() {
         ps_tab_reports_each_command("powershell.exe").await;
     }
-
-    /// The profile as it was until QA-314: it calls `[PSConsoleReadLine]::ReadLine` with the
-    /// runspace and the engine only.
-    const QA314_OLD_PROFILE: &str = r#"
-function Global:__PortalOscWrite([string]$s) {
-  [Console]::Write("$([char]27)]133;$s$([char]27)\")
-}
-function Global:prompt {
-  $code = if ($?) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }
-  __PortalOscWrite "B;$code"
-  "PS $($ExecutionContext.SessionState.Path.CurrentLocation)> "
-}
-if (Get-Command -Name Set-PSReadLineOption -ErrorAction SilentlyContinue) {
-  function Global:PSConsoleHostReadLine {
-    $line = [Microsoft.PowerShell.PSConsoleReadLine]::ReadLine($Host.Runspace, $ExecutionContext)
-    if ($line -and $line.Trim()) {
-      __PortalOscWrite "A;$($ExecutionContext.SessionState.Path.CurrentLocation.Path)"
-      __PortalOscWrite "C;$line"
-    }
-    $line
-  }
-}
-"#;
-
-    /// The control, and the cause: with the old override a PowerShell Core whose PSReadLine
-    /// has no two-argument `ReadLine` (2.2 and later; Windows PowerShell has 2.0.0) gets no
-    /// line from it, so the typed command is never taken and the prompt is drawn in a loop.
-    #[tokio::test]
-    #[ignore = "spawns PowerShell Core in a ConPTY"]
-    async fn the_old_readline_override_leaves_a_pwsh_tab_dead() {
-        let overloads = pwsh_says(
-            "Import-Module PSReadLine; \
-             [Microsoft.PowerShell.PSConsoleReadLine]::ReadLine.OverloadDefinitions -join ' | '",
-        );
-        let Some(overloads) = overloads else {
-            eprintln!("skipped: PowerShell Core is not installed");
-            return;
-        };
-        if overloads.contains("EngineIntrinsics engineIntrinsics)") {
-            eprintln!("skipped: this PSReadLine still has the two-argument ReadLine");
-            return;
-        }
-        let dir = tempfile::tempdir().expect("temp dir");
-        let profile = dir.path().join("old-profile.ps1");
-        std::fs::write(&profile, QA314_OLD_PROFILE).unwrap();
-        let tab = RawTab::start(
-            "pwsh.exe",
-            &powershell_interactive_args(&profile),
-            dir.path(),
-        );
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        tab.type_line("Write-Output qa314-control-ran");
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        let output = tab.output();
-        let mut child = tab.child;
-        let _ = child.kill();
-        assert!(
-            !output.contains("qa314-control-ran"),
-            "the old hook ran the command after all (PSReadLine: {overloads}): {output:?}"
-        );
-        assert!(
-            end_markers(&output) > 5,
-            "expected the prompt to be redrawn in a loop (PSReadLine: {overloads}): {output:?}"
-        );
-    }
-
-    // ---- QA-312: a Git Bash tab, commands bash runs without its DEBUG trap, and exit ----
 
     #[tokio::test]
     #[ignore = "spawns Git Bash in a ConPTY"]
