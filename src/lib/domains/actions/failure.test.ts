@@ -251,6 +251,17 @@ describe('hardCodedCommandHint', () => {
     expect(hardCodedCommandHint(failure({ kind: 'unknown' }), 'file')).toBeNull();
   });
 
+  it('treats a default taken literally from the project command as hard-coded', () => {
+    const literal = failure({
+      outputTail: PREFLIGHT_OUTPUT,
+      command: 'pnpm --filter web build',
+    });
+    expect(suggestPackageManagerSwitch(literal, 'pnpm', 'local')).toBeNull();
+    expect(hardCodedCommandHint(literal, 'local')).toMatch(
+      /hard-coded in the project's own build\/start\/test command/
+    );
+  });
+
   it('leaves the output excerpt as it was', () => {
     expect(preflightExcerpt(preflight)).toContain('ERR_PNPM_LOCKFILE_CONFIG_MISMATCH');
   });

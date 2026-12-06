@@ -108,13 +108,18 @@ function isPnpmPreflight(failure: PreflightFailure): boolean {
   return /pnpm/i.test(failure.outputTail) || /^\s*pnpm\b/i.test(failure.command ?? '');
 }
 
+/** The shapes the profile defaults build (`defaults.ts`), which follow the pin. */
+const PROFILE_BUILT = /^\s*pnpm\s+(run|exec|install|build|dev|test|lint|start)(\s|$)/;
+
 /**
  * Whether pinning another package manager changes the command that ran: true for
  * the profile's own defaults (`local`) and for anything that reads
- * `${PACKAGE_MANAGER}`. A file or custom command is otherwise run as written.
+ * `${PACKAGE_MANAGER}`. Everything else runs as written, including a default
+ * taken literally from the project's command (`pnpm --filter web build`).
  */
 function followsPin(source: ActionSource, command: string | undefined): boolean {
-  return source === 'local' || !!command?.includes('${PACKAGE_MANAGER}');
+  if (command?.includes('${PACKAGE_MANAGER}')) return true;
+  return source === 'local' && (!command || PROFILE_BUILT.test(command));
 }
 
 /**
@@ -163,9 +168,13 @@ export function hardCodedCommandHint(
   failure: PreflightFailure,
   source: ActionSource | undefined
 ): string | null {
-  if (source !== 'file' && source !== 'custom') return null;
+  if (source !== 'file' && source !== 'custom' && source !== 'local') return null;
   if (!isPnpmPreflight(failure) || followsPin(source, failure.command)) return null;
-  const where = source === 'file' ? '`.portal/pipeline.yml`' : 'the custom action';
+  const where = {
+    file: '`.portal/pipeline.yml`',
+    custom: 'the custom action',
+    local: "the project's own build/start/test command",
+  }[source];
   return `Package-manager preflight failed: pnpm's lockfile policy rejected this project before the command ran. The command is hard-coded in ${where}, so changing the package manager will not change it: edit it there, or run \`pnpm clean --lockfile\` then \`pnpm install\`.`;
 }
 
