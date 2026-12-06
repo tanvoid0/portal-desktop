@@ -1,0 +1,266 @@
+### A restored PowerShell x15
+[QA-321-plain-ps] tab {"id":"4bb5ae06-7960-43df-88ef-c9427287dbb1","title":"Terminal 1","shell":"powershell.exe"} delay=0ms loads=15
+load 1: ok | new processes for tab: 1 | pid 51848 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 2: ok | new processes for tab: 1 | pid 52152 powershell.exe: 29 threads, 748 handles, 0 child(ren)
+load 3: ok | new processes for tab: 1 | pid 58312 powershell.exe: 29 threads, 748 handles, 0 child(ren)
+load 4: ok | new processes for tab: 1 | pid 61148 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 5: ok | new processes for tab: 1 | pid 54572 powershell.exe: 27 threads, 739 handles, 0 child(ren)
+  (cleanup before load 6: 13 leftover shell processes below exe 54072)
+load 6: ok | new processes for tab: 1 | pid 52772 powershell.exe: 28 threads, 743 handles, 0 child(ren)
+load 7: ok | new processes for tab: 1 | pid 34188 powershell.exe: 28 threads, 743 handles, 0 child(ren)
+load 8: ok | new processes for tab: 1 | pid 45288 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 9: ok | new processes for tab: 1 | pid 28572 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 10: ok | new processes for tab: 1 | pid 34948 powershell.exe: 26 threads, 733 handles, 0 child(ren)
+  (cleanup before load 11: 5 leftover shell processes below exe 54072)
+load 11: ok | new processes for tab: 1 | pid 35020 powershell.exe: 26 threads, 737 handles, 0 child(ren)
+load 12: ok | new processes for tab: 1 | pid 61164 powershell.exe: 27 threads, 736 handles, 0 child(ren)
+load 13: ok | new processes for tab: 1 | pid 15580 powershell.exe: 28 threads, 743 handles, 0 child(ren)
+load 14: ok | new processes for tab: 1 | pid 57212 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 15: ok | new processes for tab: 1 | pid 54648 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+[QA-321-plain-ps] "Terminal 1": 0 of 15 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+### A restored Git Bash x15
+[QA-321-plain-gitbash] tab {"id":"85015b25-c004-47e5-9457-7c03dbad6b24","title":"Terminal 2","shell":"bash.exe"} delay=0ms loads=15
+load 1: ok | new processes for tab: 1 | pid 36452 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:45440]
+load 2: ok | new processes for tab: 1 | pid 2284 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:57640]
+load 3: ok | new processes for tab: 1 | pid 36636 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:61696]
+load 4: ok | new processes for tab: 1 | pid 14720 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:47260]
+load 5: ok | new processes for tab: 1 | pid 50092 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:50644]
+  (cleanup before load 6: 18 leftover shell processes below exe 54072)
+load 6: ok | new processes for tab: 1 | pid 53028 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:23052]
+load 7: ok | new processes for tab: 1 | pid 38000 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:54240]
+load 8: ok | new processes for tab: 1 | pid 49280 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:58472]
+load 9: ok | new processes for tab: 1 | pid 10876 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:35268]
+load 10: ok | new processes for tab: 1 | pid 18600 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:37044]
+  (cleanup before load 11: 10 leftover shell processes below exe 54072)
+load 11: ok | new processes for tab: 1 | pid 46704 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:56632]
+load 12: ok | new processes for tab: 1 | pid 57504 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:12352]
+load 13: ok | new processes for tab: 1 | pid 59504 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:29976]
+load 14: ok | new processes for tab: 1 | pid 42684 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:35912]
+load 15: ok | new processes for tab: 1 | pid 61768 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:56916]
+[QA-321-plain-gitbash] "Terminal 2": 0 of 15 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+tab Terminal 2 (bash.exe): 35 rows, first non-empty row index 1 (0 = top)
+  row 0: ""
+  row 1: "tanvo@Zenbook MINGW64 ~"
+  row 2: "$"
+  row 3: ""
+  row 4: ""
+  row 5: ""
+stray cursor-report text on screen: none
+shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-first-prompt-gitbash-restored.png
+History rows stored for the tab: 30; with cursor-report text: 0 []
+History panel shows stray text: no
+mode: tauri
+console errors: none
+### B QA-321.mjs 25
+1. script runner path: {"procId":"2518902b-ad82-45df-924e-ec6ed926961c","pid":null,"tabId":"script-qa309-hello-1796549466873","finished":true,"ms":1065,"out":"\u001b[?9001h\u001b[?1004h\u001b[m\u001b]0;C:\\Program Files\\Git\\bin\\bash.exe\u0007\u001b[?25h\u001b]133;B;0\u001b\\\u001b[?2004h\u001b[?2004l\u001b[32m\r\ntanvo@Zenbook \u001b[35mMINGW64 \u001b[33m~\u001b[m\r\n$ echo qa309-$((40+2))\r\n\u001b]0;MINGW64:/c/Users/tanvo\u0007\u001b]133;A;/c/Users/tanvo\u001b\\\u001b]133;C;echo qa309-$((40+2))\u001b\\qa309-42\r\n\u001b]133;B;0\u001b\\\u001b[?2004h\u001b[32m\r\ntanvo@Zenbook \u001b[35mMINGW64 \u001b[33m~\u001b[m\r\n$ "}
+   OS view: pid 36708 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:33796]
+2. coder oneshot command: {"tabId":"coder-qa309-thread-a1347c2d","finished":true,"ms":2054,"result":"\u001b[?9001h\u001b[?1004h\u001b[m\u001b]0;C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\u0007\u001b[?25hqa309-hello\r\n\nProcess exited with code: 0\n\u001b[?9001l\u001b[?1004l"}
+   process 45515cf5-4ee6-4ab2-8b8f-2a9d42ad0c3d echo qa309-hello exited | OS view: pid 44020: gone
+mode: tauri
+console errors: none
+### A widened race (listen held back 1500 ms) PowerShell x6
+[QA-321-delayed1500-ps] tab {"id":"4bb5ae06-7960-43df-88ef-c9427287dbb1","title":"Terminal 1","shell":"powershell.exe"} delay=1500ms loads=6
+load 1: ok | new processes for tab: 1 | pid 44584 powershell.exe: 28 threads, 743 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":772,"what":"listen:requested"},{"t":2279,"what":"listen:registered"},{"t":2279,"what":"create:called"},{"t":2320,"what":"create:returned"}],"ipc":["http://ipc.localhost/plugin:event|listen","http://ipc.localhost/get_app_version_command","http://ipc.localhost/plug
+load 2: ok | new processes for tab: 1 | pid 51060 powershell.exe: 27 threads, 738 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":853,"what":"listen:requested"},{"t":2357,"what":"listen:registered"},{"t":2358,"what":"create:called"},{"t":2397,"what":"create:returned"}],"ipc":["http://ipc.localhost/plugin:event|listen","http://ipc.localhost/get_app_version_command","http://ipc.localhost/plug
+load 3: ok | new processes for tab: 1 | pid 57916 powershell.exe: 27 threads, 738 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":813,"what":"listen:requested"},{"t":2326,"what":"listen:registered"},{"t":2326,"what":"create:called"},{"t":2367,"what":"create:returned"}],"ipc":["http://ipc.localhost/plugin:event|listen","http://ipc.localhost/get_app_version_command","http://ipc.localhost/plug
+load 4: ok | new processes for tab: 1 | pid 50656 powershell.exe: 27 threads, 738 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":820,"what":"listen:requested"},{"t":2333,"what":"listen:registered"},{"t":2334,"what":"create:called"},{"t":2378,"what":"create:returned"}],"ipc":["http://ipc.localhost/plugin:event|listen","http://ipc.localhost/get_app_version_command","http://ipc.localhost/plug
+load 5: ok | new processes for tab: 1 | pid 4976 powershell.exe: 27 threads, 738 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":835,"what":"listen:requested"},{"t":2341,"what":"listen:registered"},{"t":2342,"what":"create:called"},{"t":2384,"what":"create:returned"}],"ipc":["http://ipc.localhost/plugin:event|listen","http://ipc.localhost/get_app_version_command","http://ipc.localhost/plugi
+  (cleanup before load 6: 24 leftover shell processes below exe 54072)
+load 6: ok | new processes for tab: 1 | pid 39812 powershell.exe: 27 threads, 739 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":929,"what":"listen:requested"},{"t":2446,"what":"listen:registered"},{"t":2446,"what":"create:called"},{"t":2486,"what":"create:returned"}],"ipc":["http://ipc.localhost/plugin:event|listen","http://ipc.localhost/get_app_version_command","http://ipc.localhost/plug
+[QA-321-delayed1500-ps] "Terminal 1": 0 of 6 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+### A widened race Git Bash x6
+[QA-321-delayed1500-gitbash] tab {"id":"85015b25-c004-47e5-9457-7c03dbad6b24","title":"Terminal 2","shell":"bash.exe"} delay=1500ms loads=6
+load 1: ok | new processes for tab: 1 | pid 30604 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:51848] | {"wrapped":true,"events":[{"t":819,"what":"listen:requested"},{"t":2337,"what":"listen:registered"},{"t":2337,"what":"create:called"},{"t":2364,"what":"create:returned"}],"ipc":["http://ipc.localhost/plugin:event|listen","http://ipc.localhost/get_app_version_command","http://ipc.local
+load 2: ok | new processes for tab: 1 | pid 23240 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:49692] | {"wrapped":true,"events":[{"t":878,"what":"listen:requested"},{"t":2383,"what":"listen:registered"},{"t":2384,"what":"create:called"},{"t":2412,"what":"create:returned"}],"ipc":["http://ipc.localhost/plugin:event|listen","http://ipc.localhost/get_app_version_command","http://ipc.local
+load 3: ok | new processes for tab: 1 | pid 20572 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:19140] | {"wrapped":true,"events":[{"t":787,"what":"listen:requested"},{"t":2296,"what":"listen:registered"},{"t":2296,"what":"create:called"},{"t":2329,"what":"create:returned"}],"ipc":["http://ipc.localhost/plugin:event|listen","http://ipc.localhost/get_app_version_command","http://ipc.local
+load 4: ok | new processes for tab: 1 | pid 34160 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:49420] | {"wrapped":true,"events":[{"t":804,"what":"listen:requested"},{"t":2311,"what":"listen:registered"},{"t":2311,"what":"create:called"},{"t":2340,"what":"create:returned"}],"ipc":["http://ipc.localhost/plugin:event|listen","http://ipc.localhost/get_app_version_command","http://ipc.local
+load 5: ok | new processes for tab: 1 | pid 51992 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:9132] | {"wrapped":true,"events":[{"t":808,"what":"listen:requested"},{"t":2323,"what":"listen:registered"},{"t":2324,"what":"create:called"},{"t":2350,"what":"create:returned"}],"ipc":["http://ipc.localhost/plugin:event|listen","http://ipc.localhost/get_app_version_command","http://ipc.localh
+  (cleanup before load 6: 14 leftover shell processes below exe 54072)
+load 6: ok | new processes for tab: 1 | pid 62664 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:14188] | {"wrapped":true,"events":[{"t":850,"what":"listen:requested"},{"t":2360,"what":"listen:registered"},{"t":2361,"what":"create:called"},{"t":2386,"what":"create:returned"}],"ipc":["http://ipc.localhost/plugin:event|listen","http://ipc.localhost/get_app_version_command","http://ipc.local
+[QA-321-delayed1500-gitbash] "Terminal 2": 0 of 6 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+bash: process b6f450b3-3990-403b-aaab-a9a998092fc9 status=running | pid 15376 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:59116]
+powershell.exe: process 8a62625d-05f2-4b4a-8b72-d3e936bd23f7 status=running | pid 14088 powershell.exe: 27 threads, 671 handles, 0 child(ren)
+### E powershell.exe ps-echo echo qa321-e-hello
+### E bash gitbash-echo echo qa321-e-hello
+### E bash gitbash-abs-printf printf\x20'\033[3;1Hxx\n'
+[ps-echo] shell=powershell.exe command="echo qa321-e-hello" -> exit 0 after 3103 ms
+create_terminal_process bodies: {"request":{"tab_id":"85015b25-c004-47e5-9457-7c03dbad6b24","shell":"bash","working_directory":"","environment":{},"cols":89,"rows":35,"cursor_row":1,"cursor_col":1}} || {"request":{"tab_id":"qa321-oneshot-1796549735170","shell":"powershell.exe","working_directory":"","environment":{},"cols":123,"rows":28,"command":"echo qa321-e-hello","cursor_row":3,"cursor_col":1}}
+  row 1: "$ echo qa321-e-hello"
+  row 2: ""
+  row 3: "qa321-e-hello"
+  row 4: ""
+  row 5: "Process exited with code: 0"
+  row 6: ""
+  row 7: ""
+  row 8: ""
+  row 9: ""
+  row 10: ""
+stray cursor-report text: none
+shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-oneshot-ps-echo.png
+mode: tauri
+console errors: none
+[gitbash-abs-row5] shell=bash command="printf 'one\\n\\033[5;3Hxx\\n'" -> exit 0 after 2070 ms
+create_terminal_process bodies: {"request":{"tab_id":"85015b25-c004-47e5-9457-7c03dbad6b24","shell":"bash","working_directory":"","environment":{},"cols":89,"rows":35,"cursor_row":1,"cursor_col":1}} || {"request":{"tab_id":"qa321-oneshot-1796549757852","shell":"bash","working_directory":"","environment":{},"cols":123,"rows":28,"command":"printf 'one\\n\\033[5;3Hxx\\n'","cursor_row":3,"cursor_col":1}}
+  row 1: "$ printf 'one\\n\\033[5;3Hxx\\n'"
+  row 2: ""
+  row 3: "one"
+  row 4: ""
+  row 5: "  xx"
+  row 6: ""
+  row 7: "Process exited with code: 0"
+  row 8: ""
+  row 9: ""
+  row 10: ""
+stray cursor-report text: none
+shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-oneshot-gitbash-abs-row5.png
+mode: tauri
+console errors: none
+[ps-clearhost] shell=powershell.exe command="Clear-Host; 'hello'" -> exit 0 after 2908 ms
+create_terminal_process bodies: {"request":{"tab_id":"85015b25-c004-47e5-9457-7c03dbad6b24","shell":"bash","working_directory":"","environment":{},"cols":89,"rows":35,"cursor_row":1,"cursor_col":1}} || {"request":{"tab_id":"qa321-oneshot-1796549769164","shell":"powershell.exe","working_directory":"","environment":{},"cols":123,"rows":28,"command":"Clear-Host; 'hello'","cursor_row":3,"cursor_col":1}}
+  row 1: "hello"
+  row 2: ""
+  row 3: "Process exited with code: 0"
+  row 4: ""
+  row 5: ""
+  row 6: ""
+  row 7: ""
+  row 8: ""
+  row 9: ""
+  row 10: ""
+stray cursor-report text: none
+shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-oneshot-ps-clearhost.png
+mode: tauri
+console errors: none
+[PowerShell] (powershell.exe) create row/col: 1/1 | first non-empty row 0: "PS C:\\Users\\tanvo>" | stray: none
+  shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-newtab-powershell.png
+  first command: completed (exit 0)
+[Git Bash] (bash.exe) create row/col: 1/1 | first non-empty row 1: "tanvo@Zenbook MINGW64 ~" | stray: none
+  shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-newtab-gitbash.png
+  first command: completed (exit 0)
+[Windows PowerShell] (%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe) create row/col: 1/1 | first non-empty row 0: "PS C:\\Users\\tanvo>" | stray: none
+  shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-newtab-windowspowershell.png
+  first command: completed (exit 0)
+[Command Prompt] (cmd.exe) create row/col: 1/1 | first non-empty row 0: "PS C:\\Users\\tanvo>" | stray: none
+  shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-newtab-commandprompt.png
+  first command: completed (exit 0)
+0 of 4 new tabs did not complete their first command
+mode: tauri
+console errors: none
+tab {"id":"15e04ade-f9a4-4730-a80c-c3aabebc1c66","title":"Terminal 3","shell":"cmd.exe"} xterm rows 0-3: ["PS C:\\Users\\tanvo>","","",""]
+process 76c47d1e-c1cf-4b1d-94b7-b5ba97eee569 command: "powershell.exe -NoLogo -NoProfile -NoExit" shell: undefined | pid 47388 powershell.exe: 26 threads, 666 handles, 0 child(ren)
+mode: tauri
+console errors: none
+Session terminal button enabled: false
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+locator.click: Timeout 30000ms exceeded.
+Call log:
+[2m  - waiting for locator('button[title="Session terminal"]')[22m
+[2m    - locator resolved to <button disabled type="button" data-slot="button" title="Session terminal" class="focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive inline-flex shrink-0 items-center justify-center text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:pointer-even…>…</button>[22m
+[2m  - attempting click action[22m
+[2m    2 × waiting for element to be visible, enabled and stable[22m
+[2m      - element is not enabled[22m
+[2m    - retrying click action[22m
+[2m    - waiting 20ms[22m
+[2m    2 × waiting for element to be visible, enabled and stable[22m
+[2m      - element is not enabled[22m
+[2m    - retrying click action[22m
+[2m      - waiting 100ms[22m
+[2m    57 × waiting for element to be visible, enabled and stable[22m
+[2m       - element is not enabled[22m
+[2m     - retrying click action[22m
+[2m       - waiting 500ms[22m
+
+    at D:\projects\portal-desktop-qa-321\.claude\qa\scripts\QA-321-live-coder-mounted.mjs:10:12 {
+  log: [
+    `  - waiting for locator('button[title="Session terminal"]')`,
+    '    - locator resolved to <button disabled type="button" data-slot="button" title="Session terminal" class="focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive inline-flex shrink-0 items-center justify-center text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:pointer-even…>…</button>',
+    '  - attempting click action',
+    '    2 × waiting for element to be visible, enabled and stable',
+    '      - element is not enabled',
+    '    - retrying click action',
+    '    - waiting 20ms',
+    '    2 × waiting for element to be visible, enabled and stable',
+    '      - element is not enabled',
+    '    - retrying click action',
+    '      - waiting 100ms',
+    '    57 × waiting for element to be visible, enabled and stable',
+    '       - element is not enabled',
+    '     - retrying click action',
+    '       - waiting 500ms'
+  ],
+  name: 'TimeoutError'
+}
+
+Node.js v22.23.5
+mounted coder xterm, before the agent command: ["PS C:\\Users\\tanvo>"]
+executeAgentCommand: finished=true in 5052 ms, ref registered=true, result="\u001b[?9001h\u001b[?1004h\u001b[m\u001b]0;C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\u0007\u001b[?25hqa321-c-hello\r\n\nProcess exited with code: 0\n\u001b[?9001l\u001b[?1004l"
+mounted coder xterm, after (non-empty rows):
+  row 0: "PS C:\\Users\\tanvo>"
+stray cursor-report text in the mounted coder xterm: none
+shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-coder-mounted-oneshot.png
+mode: tauri
+console errors: none
+### F regression PowerShell
+typing: marker lines on screen = 2 (2 = echoed command + its output)
+resize 1024x600: marker lines = 2
+shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-309-after-fix-terminal-regression-resized-1024x600.png
+window restored: marker lines at +1.8s = 0 , at +5.8s = 0 (2 = echoed command + output)
+shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-309-after-fix-terminal-regression-window-restored.png
+History rows visible: 45 ["✅ echo qa309-after-restore 19ms 15:42:18 qa309-after-restore","✅ echo qa309-after-resize 20ms 15:42:14 qa309-after-resize","✅ echo qa309-typed-1 150ms 15:42:10 qa309-typed-1"]
+mode: tauri
+console errors: none
+### F regression PowerShell (QA-321 shot names; the first run of QA-309's copy overwrote two QA-309 shots in the worktree, restored with git checkout)
+typing: marker lines on screen = 2 (2 = echoed command + its output)
+resize 1024x600: marker lines = 2
+shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-terminal-regression-resized-1024x600.png
+window restored: marker lines at +1.8s = 0 , at +5.8s = 0 (2 = echoed command + output)
+shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-terminal-regression-window-restored.png
+History rows visible: 48 ["✅ echo qa321-after-restore 17ms 15:43:05 qa321-after-restore","✅ echo qa321-after-resize 18ms 15:43:01 qa321-after-resize","✅ echo qa321-typed-1 131ms 15:42:57 qa321-typed-1"]
+mode: tauri
+console errors: none
+### F Ctrl+C Git Bash
+Terminal 2 / ping -n 30 127.0.0.1 -> INTERRUPTED (the shell ran the next command)
+screen tail: tanvo@Zenbook MINGW64 ~ | $ echo qa309-after-ctrlc | qa309-after-ctrlc | tanvo@Zenbook MINGW64 ~ | $  
+mode: tauri
+console errors: none
+### A restart #1 (active tab Terminal 1 PowerShell)
+url http://localhost:1420/
+navigated to http://localhost:1420/terminal
+tabs ["Terminal 1:powershell.exe","Terminal 2:bash.exe"] active 4bb5ae06-7960-43df-88ef-c9427287dbb1
+restart check, tab "Terminal 1" (powershell.exe): ok
+processes for the tab: pid 36792 powershell.exe: 27 threads, 743 handles, 0 child(ren)
+shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-restart-powershell-active.png
+console errors: none
+### A restart #2 (active tab Terminal 2 Git Bash)
+url http://localhost:1420/
+navigated to http://localhost:1420/terminal
+tabs ["Terminal 1:powershell.exe","Terminal 2:bash.exe"] active 85015b25-c004-47e5-9457-7c03dbad6b24
+restart check, tab "Terminal 2" (bash.exe): ok
+processes for the tab: pid 29980 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:28820]
+shot D:\projects\portal-desktop-qa-321\.claude\qa\shots\QA-321-after-restart-gitbash-active.png
+console errors: none
+### B run 2 (after restart)
+1. script runner path: {"procId":"94c04280-1368-45f6-8f47-9e9d8894397e","pid":null,"tabId":"script-qa309-hello-1796550362288","finished":true,"ms":818,"out":"\u001b[?9001h\u001b[?1004h\u001b[m\u001b]0;C:\\Program Files\\Git\\bin\\bash.exe\u0007\u001b[?25h\u001b]133;B;0\u001b\\\u001b[?2004h\u001b[?2004l\u001b[32m\r\ntanvo@Zenbook \u001b[35mMINGW64 \u001b[33m~\u001b[m\r\n$ echo qa309-$((40+2))\r\n\u001b]0;MINGW64:/c/Users/tanvo\u0007\u001b]133;A;/c/Users/tanvo\u001b\\\u001b]133;C;echo qa309-$((40+2))\u001b\\qa309-42\r\n\u001b]133;B;0\u001b\\"}
+   OS view: pid 52772 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:55472]
+2. coder oneshot command: {"tabId":"coder-qa309-thread-8307fba1","finished":true,"ms":2052,"result":"\u001b[?9001h\u001b[?1004h\u001b[m\u001b]0;C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\u0007\u001b[?25hqa309-hello\r\n\nProcess exited with code: 0\n\u001b[?9001l\u001b[?1004l"}
+   process d8ba986b-2dd3-4ff3-a5a8-23e02d06e1f2 echo qa309-hello exited | OS view: pid 39296: gone
+mode: tauri
+console errors: none
+### B run 3 (after restart)
+1. script runner path: {"procId":"8877baa4-d6b6-4c20-8354-e9741e7ba71e","pid":null,"tabId":"script-qa309-hello-1796550374682","finished":true,"ms":816,"out":"\u001b[?9001h\u001b[?1004h\u001b[m\u001b]0;C:\\Program Files\\Git\\bin\\bash.exe\u0007\u001b[?25h\u001b]133;B;0\u001b\\\u001b[?2004h\u001b[?2004l\u001b[32m\r\ntanvo@Zenbook \u001b[35mMINGW64 \u001b[33m~\u001b[m\r\n$ echo qa309-$((40+2))\r\n\u001b]0;MINGW64:/c/Users/tanvo\u0007\u001b]133;A;/c/Users/tanvo\u001b\\\u001b]133;C;echo qa309-$((40+2))\u001b\\qa309-42\r\n\u001b]133;B;0\u001b\\"}
+   OS view: pid 45140 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:61104]
+2. coder oneshot command: {"tabId":"coder-qa309-thread-ffa2c1cb","finished":true,"ms":2043,"result":"\u001b[?9001h\u001b[?1004h\u001b[m\u001b]0;C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\u0007\u001b[?25hqa309-hello\r\n\nProcess exited with code: 0\n\u001b[?9001l\u001b[?1004l"}
+   process e696c95b-ccd3-4d09-98c6-182109940e31 echo qa309-hello exited | OS view: pid 19688: gone
+mode: tauri
+console errors: none

@@ -1,7 +1,7 @@
 ---
 id: QA-321
 title: Shells started without an xterm never start on Windows: the coder agent's terminal command hangs forever (script runner path too)
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: terminal / coder (runOneshotPty) / custom_scripts (scriptRunner)
@@ -122,4 +122,37 @@ E) The widened race, `QA-309-live-delay-listen.init.js`, with this exe against t
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+### 2026-12-06: verified live on a throwaway dev instance 2 (mode: tauri)
+
+**Verdict: verified.** The shells that have no xterm now start (script runner path, coder oneshot, RPC-created), tabs did not regress (0 stalls in 42 page loads, 4 new tabs and 2 app restarts), the shell is told the terminal's real cursor (oneshot 3/1, fresh tab 1/1), and no cursor-report text (`^[[1;1R`, `[1;1R`, `[2;1R`, ...) showed anywhere: not at a prompt, not in the History rows, not in the coder tab's xterm. One new finding around the now-working oneshot path: QA-322 (minor).
+
+Setup: debug exe built from the worktree (branch `fix/qa-321-answer-cursor-query-in-rust`, 5dd09e82 + b7d1ff4c; exe timestamp 15:20, after the build, and it contains the `could not answer the startup cursor query` log string), started with `PORTAL_INSTANCE=2`, daemon 18422, CDP 9223, its own WebView2 folder. Isolation from the instance's side: log line `Portal Desktop 0.26.1 (dev, pid 54072) logging to ...\com.tanvoid0.portal-desktop.dev.instance-2\instance-2\logs\portal.jsonl`, `[daemon] listening on http://127.0.0.1:18422`. Frontend from vite on 1420 in the worktree only (served file checked: `terminalOutputBus.ts` has `holdEarly`, `useTerminalProcess.ts` has `cursor_row`). The release (pid 12572, port 18420) was not touched. Raw output of every run: `.claude/qa/scripts/QA-321-live-run-results-2026-12-06.txt`. Instance log at the end: 0 lines `could not answer the startup cursor query`, 0 panics, 0 error-level lines.
+
+| step | result |
+| --- | --- |
+| A, restored tab, PowerShell, 15 page loads | **0 of 15 stalled**; shells at 26 to 29 threads, 733 to 748 handles |
+| A, restored tab, Git Bash, 15 page loads | **0 of 15 stalled**; every shell 4 threads, 90 handles, 1 child (the stalled signature is 1 thread / 25 handles) |
+| A, widened race (listen registration held back 1500 ms, `QA-309-live-delay-listen.init.js`), 6 loads per shell | **0 of 6** PowerShell, **0 of 6** Git Bash; the delay was applied (Git Bash load 1: `listen:requested` 819 ms, `listen:registered` 2337, `create:called` 2337, `create:returned` 2364) |
+| A, New tab, PowerShell, Git Bash, Windows PowerShell, Command Prompt | 4 of 4 completed their first command (exit 0); every `create_terminal_process` carried `cursor_row 1, cursor_col 1` |
+| A, app restart, twice (PowerShell tab active, then Git Bash tab active) | both completed their commands (PowerShell 27 threads / 743 handles; Git Bash 4 / 90 / 1 child) |
+| A, first prompt in the terminal view, restored tabs | PowerShell: `PS C:\Users\tanvo>` at row 0, col 0. Git Bash: blank row 0 then `tanvo@Zenbook MINGW64 ~` / `$` (that leading blank line is Git for Windows' own PS1, which starts with a newline, not an offset). No cursor-report text on screen, none in the 30 stored History rows of the Git Bash tab, none in the History panel |
+| B, `QA-321.mjs 25`, 3 runs | **both paths finished every time**: script runner path 1065 / 818 / 816 ms with `qa309-42` in the output, shell at **4 threads, 90 handles, 1 child**; coder oneshot `executeAgentCommand` 2054 / 2052 / 2043 ms, result contains `qa309-hello` and `Process exited with code: 0`. Before the fix: `finished:false` after 20 to 25 s, 1 thread / 25 handles |
+| C, coder tab's xterm mounted while a oneshot runs | the real `CoderSessionTerminal` component mounted by hand (a coder thread only exists after a prompt, which is an AI call, so none was created), oneshot tab created in `coderTerminalStore`, `executeAgentCommand` run: finished in 5.0 s, the coder tab's interactive prompt shows `PS C:\Users\tanvo>` and **no `^[[1;1R`** (screen rows and xterm buffer read, 3 runs) |
+| D, Rust answerer alone | shells created over the instance's own daemon RPC (`create_terminal_process` on 18422, no webview, no xterm, nobody subscribed), read after 5 s: Git Bash **4 threads / 90 handles / 1 child**, PowerShell **27 threads / 671 handles**; status `running`. Plus B (no xterm exists there) |
+| E, oneshot in a non-empty xterm (`XtermSession` mode `oneshot`, as `EmbeddedTerminal` does) | request: **`cursor_row 3, cursor_col 1`**; a fresh interactive tab and the restored tabs: **1 / 1**. `echo` (PowerShell): `$ echo qa321-e-hello` stays on row 1, output on row 3, exit line on row 5. Git Bash `printf 'one\n\033[5;3Hxx\n'`: header on row 1 intact, `one` on row 3, `xx` lands exactly on **row 5, column 3**. PowerShell `Clear-Host; 'hello'`: the whole screen incl. the header is cleared and `hello` is on row 1 (that is what Clear-Host does, not an overwrite by the output) |
+| F, regressions | typing in the xterm echoes and runs (2 marker lines); History rows complete (48 visible, with exit code and duration); closing a tab works (New tab script closes 4); Ctrl+C in a Git Bash tab interrupts `ping -n 30` and the next command runs; resize to 1024x600: next command ran and showed; **no console errors in any run** |
+
+Notes:
+
+- Restored-tab rates used `QA-309-live-restored-rate.mjs` (the superset of `QA-307-308-pass2-restored-tab-start-rate.mjs`: same typed commands and verdict, plus the OS thread/handle view and leftover-shell cleanup). Control for this issue is its own `## Evidence` (same scripts on the QA-309 fix build: both paths hung) and the QA-309 verification (restored PowerShell tabs stalled 11 of 15 without the QA-309 frontend fix); the unfixed frontend was not served again, as the brief said.
+- The widened race cannot isolate the Rust answerer: on this frontend `create:called` follows `listen:registered` by 1 ms (the QA-309 listener-before-spawn code), so the delay is harmless by construction. The tests that isolate it are B and D (nothing in the page answers).
+- After clearing the 1024x600 emulation the xterm drew nothing new while the commands ran (History complete): the same observation as in QA-309, also seen there on the control build, not separable from the CDP emulation call, not filed.
+- The "Command Prompt" profile opens `powershell.exe -NoLogo -NoProfile -NoExit` (the terminal view shows `PS C:\Users\tanvo>`, process list confirms): that is QA-317, so "Command Prompt first command completed" does not test cmd.exe.
+- Not shown live, as the Fix section says: a later program `ESC[6n` reaching the xterm (this ConPTY does not forward it; covered by the pump unit tests).
+- Observed in the C harness, not filed: the oneshot's output and the mirrored `$ cmd` header did not show up in the mounted coder xterm (buffer row 0 stays the prompt, while a direct `ref.write` of a marker did show). The harness mounts the real component for a made-up thread id, so this may be an artefact of it; the lead may want a look in the real coder page when a thread exists. Unrelated to the cursor query.
+- Build note: the first two builds failed at link time (`LNK1318` / `LNK1201`, PDB write) because drive D: was down to 0.1 GB free; I deleted the worktree's own incremental cache `D:\build\cargo\portal-desktop\build\87\f8999d380f9328\debug\incremental` (4.2 GB, regenerable) and rebuilt with `CARGO_INCREMENTAL=0`. D: is at about 2.8 GB free, so the next debug build will hit it again.
+- Accident, repaired: the first F run used `QA-309-live-terminal-regression.mjs`, whose shot names collided with two tracked QA-309 shots and overwrote them in this worktree; I restored both with `git checkout --` (committed content back) and re-ran with a QA-321 copy of the script. No shot was deleted.
+
+Shots: `QA-321-after-first-prompt-powershell-restored.png`, `QA-321-after-first-prompt-gitbash-restored.png`, `QA-321-after-newtab-powershell.png`, `-gitbash.png`, `-windowspowershell.png`, `-commandprompt.png`, `QA-321-after-oneshot-ps-echo.png`, `QA-321-after-oneshot-gitbash-abs-row5.png`, `QA-321-after-oneshot-ps-clearhost.png`, `QA-321-after-coder-mounted-oneshot.png` (`-2`, `-3`), `QA-321-after-terminal-regression-resized-1024x600.png`, `QA-321-after-terminal-regression-window-restored.png`, `QA-321-after-restart-powershell-active.png`, `QA-321-after-restart-gitbash-active.png`, `sweep-coder-QA-321-probe.png`.
+
+Scripts: `QA-321-live-first-prompt.mjs`, `QA-321-live-newtab-shells.mjs`, `QA-321-live-make-tab.mjs`, `QA-321-live-oneshot-in-xterm.mjs`, `QA-321-live-capture-create.init.js`, `QA-321-live-rpc-no-frontend.mjs`, `QA-321-live-coder-mounted.mjs`, `QA-321-live-coder-probe.mjs`, `QA-321-live-cmd-tab.mjs`, `QA-321-live-terminal-regression.mjs`, `QA-321-live-restart-instance.mjs`, `QA-321-live-stop-instance.mjs` (plus the unchanged `QA-321.mjs`, `QA-309-live-restored-rate.mjs`, `QA-309-live-restart-check.mjs`, `QA-309-live-ctrlc.mjs`).
