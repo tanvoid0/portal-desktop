@@ -43,7 +43,7 @@
           variant="ghost"
           size="sm"
           onclick={() => (tags = tags.filter((t) => t !== tag))}
-          class="h-4 w-4 p-0 hover:bg-destructive hover:text-destructive-foreground"
+          class="h-4 w-4 p-0 hover:bg-destructive hover:text-destructive-foreground dark:hover:bg-destructive"
         >
           <FaXmark class="h-3 w-3" />
         </Button>

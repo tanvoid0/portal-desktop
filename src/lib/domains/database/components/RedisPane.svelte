@@ -514,7 +514,9 @@
     <AlertDialogFooter>
       <AlertDialogCancel>Cancel</AlertDialogCancel>
       <AlertDialogAction
-        class={confirm?.destructive ? 'bg-destructive text-white hover:bg-destructive/90' : ''}
+        class={confirm?.destructive
+          ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
+          : ''}
         disabled={busy}
         onclick={proceed}>Confirm</AlertDialogAction
       >

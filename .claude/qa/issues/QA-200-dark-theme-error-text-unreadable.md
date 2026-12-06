@@ -1,7 +1,7 @@
 ---
 id: QA-200
 title: Dark theme error text (text-destructive) is dark red on near-black, 1.87:1
-status: open
+status: fixed
 severity: major
 kind: a11y
 area: app-wide (seen on projects/sync External drive)
@@ -41,7 +41,64 @@ Changing the token also changes destructive buttons, so check both.
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: one token, `--destructive`, was doing three jobs (text, border/ring/tint, solid
+button fill) and in dark it was picked for the fill (30.6% lightness, 1.87:1 as text). Light had
+the mirror problem: 60.2% lightness is 3.57:1 as text and only 3.76:1 under the button's white
+label. `--status-error` (text for disk/terminal errors, also bar and dot fills) had the same
+shortfall in both themes (3.57 light, 3.68 dark).
+
+Fix is at token level, so none of the ~114 `text-destructive` files change:
+
+- `src/app.css` light: `--destructive` and `--status-error` 60.2% -> `0 72% 40%`. One darker red
+  clears AA both as text and as a fill under a white label.
+- `src/app.css` dark: `--destructive` and `--status-error` -> `0 94% 70.5%` (a light red, readable
+  on near-black), and `--destructive-foreground` -> `0 0% 9%` so a *solid* destructive fill
+  (`bg-destructive text-destructive-foreground`, used by CredentialCard, theme.ts, the tag
+  remove buttons) gets a dark label instead of white-on-light-red. The vendored Button/Badge
+  already dim the fill in dark (`dark:bg-destructive/60`, `/70`) under `text-white`, which is
+  the shape this token expects; `ui/` is untouched.
+- `MongoPane.svelte`, `RedisPane.svelte`: the confirm button was `bg-destructive text-white`,
+  which would have become white on light red in dark. Now `text-destructive-foreground`
+  (white-ish in light, dark in dark). Nothing else in `src/` pairs `bg-destructive` with a
+  hard-coded white label (grepped `bg-destructive`, `text-white`, `destructive-foreground`);
+  RunProgressBar, contextUsage and DeviceRow use it as a label-less indicator colour.
+- `TaskTagInput.svelte`, `TemplateManager.svelte`: the remove-tag (x) ghost button had
+  `hover:bg-destructive hover:text-destructive-foreground`, but the vendored ghost variant's
+  `dark:hover:bg-accent/50` won in dark, so the fill stayed grey and the new dark label would
+  have vanished on it (found in review). Added `dark:hover:bg-destructive` so it turns red on
+  hover in both themes, label 6.4:1.
+- Regression test `src/lib/utils/themeContrast.test.ts` (33 cases, node, no app) reads the real
+  tokens from `app.css` and asserts AA for text on background/card/popover/muted/accent, on the
+  `/10` and `/20` tints, and for the button/badge/foreground labels. It fails 30 of 33 against
+  the old tokens. Printable form: `node .claude/qa/scripts/QA-200-tokens.mjs [css-file]`.
+
+Contrast ratios from the CSS tokens (ratio, before -> after; AA small text needs 4.5):
+
+| text-destructive on        | light         | dark          |
+| -------------------------- | ------------- | ------------- |
+| background                 | 3.57 -> 6.59  | 1.87 -> 6.69  |
+| card / popover             | 3.76 -> 6.95  | 1.72 -> 6.16  |
+| muted / accent             | 3.45 -> 6.38  | 1.51 -> 5.40  |
+| `bg-destructive/10` (card) | 3.30 -> 5.86  | 1.68 -> 5.37  |
+| `bg-destructive/20` (card) | 2.89 -> 4.89  | 1.62 -> 4.53  |
+| text-status-error, bg      | 3.57 -> 6.59  | 3.68 -> 6.69  |
+| text-status-error, card    | 3.76 -> 6.95  | 3.39 -> 6.16  |
+
+Fills, so buttons are not worse: Button white label light 3.76 -> 6.95 (hover/90 3.38 -> 5.92);
+dark Button `/60` over card 13.2 -> 5.74, Badge `/70` 12.4 -> 4.74 (muted 4.53); solid
+`destructive-foreground` label light 3.60 -> 6.65, dark 8.97 -> 6.40. The dark fills are less
+contrasty than before but all stay AA. The dark value was searched to keep both the text (on the
+`/20` menu-row tint) and the Badge label above 4.5; the margin is thin (4.53), so a later
+lightness change needs `themeContrast.test.ts` to stay green.
+
+Checks: `vitest run --project server src/lib/utils/themeContrast.test.ts` 33 passed (30 failed on
+the old css); `pnpm check` 0 errors; `prettier --check` clean on the changed files; the full `pnpm lint` is run once on the branch tip (QA-240 commit).
+No MCP impact. Not run in the app: the dark and light rendering of real screens, see below.
+
+Needs the tester's live run: `node .claude/qa/scripts/QA-200.mjs` in both themes (prints computed
+ratios for `text-destructive`, `text-status-error`, muted), then look at an External drive error
+row, a destructive confirm dialog (Credentials delete, Mongo/Redis confirm) and a destructive
+Button/Badge in dark, for label legibility.
 
 ## Verification
 
