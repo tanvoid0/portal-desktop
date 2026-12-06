@@ -1115,7 +1115,7 @@ __portal_osc133_preexec() {
 __portal_osc133_typed() {
   __portal_osc133_text=
   [ -o history ] || return 0
-  local line num
+  local line= num=
   { HISTTIMEFORMAT= builtin history 1 >| "$__portal_osc133_hf" &&
     IFS= read -r -d '' line < "$__portal_osc133_hf"; } 2>/dev/null || :
   line=${line#"${line%%[![:space:]]*}"}
@@ -2063,6 +2063,21 @@ mod shell_kind_tests {
         after_exec.extend(expected);
         assert_eq!(typed.completed(), after_exec, "{:?}", typed.events);
         assert_eq!(typed.started(), 4, "{:?}", typed.events);
+    }
+
+    #[test]
+    fn bash_hooks_do_not_trip_nounset_when_history_cannot_be_read() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // A scratch file that cannot be written left `line` unset: under `set -u` the
+        // trap raised "unbound variable" and the user's command was thrown away.
+        let rc = "set -u\nPROMPT_COMMAND='__portal_osc133_hf=/no/such/dir/x'\n";
+        let run = run_through_bash(&bash, rc, "echo ran-$((40+2))\n(exit 3)\nexit\n");
+        assert!(run.stdout.contains("ran-42"), "{:?}", run.stdout);
+        assert!(!run.stdout.contains("unbound variable"), "{:?}", run.stdout);
+        let codes: Vec<_> = run.completed().into_iter().map(|(_, code)| code).collect();
+        assert_eq!(codes, [Some(0), Some(3), Some(3)], "{:?}", run.events);
     }
 
     #[test]
