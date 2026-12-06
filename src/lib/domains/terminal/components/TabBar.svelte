@@ -11,6 +11,7 @@
   import ShellIcon from './ShellIcon.svelte';
   import ShellProfileSelect from './ShellProfileSelect.svelte';
   import { resolveShellIcon } from '../utils/shellIcons';
+  import { windowsTerminalProfileCommand } from '../utils/terminalProfiles';
 
   const log = logger.createScoped('TabBar');
 
@@ -90,10 +91,21 @@
         // Add Windows Terminal profiles if available
         if (systemInfo.terminal_profiles.windows_terminal) {
           systemInfo.terminal_profiles.windows_terminal.forEach((profile: any) => {
+            // Only offer profiles Portal can really start; a profile it cannot open
+            // (Azure Cloud Shell, the VS developer prompts) used to fall back to
+            // PowerShell without a word (QA-317).
+            const command = windowsTerminalProfileCommand(profile);
+            if (!command) {
+              log.debug('Skipping a Windows Terminal profile Portal cannot start', {
+                name: profile.name,
+                source: profile.source,
+              });
+              return;
+            }
             profiles.push({
               name: profile.name,
-              command: profile.commandline || profile.name,
-              icon: resolveShellIcon(profile.name),
+              command,
+              icon: resolveShellIcon(command),
               category: 'windows_terminal',
             });
           });

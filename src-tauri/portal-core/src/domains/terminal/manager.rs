@@ -120,7 +120,7 @@ impl TerminalManager {
                         // Only WSL's launcher found: start it as always.
                         None => ("bash.exe".to_string(), vec![]),
                     },
-                    ShellKind::Wsl => ("wsl.exe".to_string(), vec![]),
+                    ShellKind::Wsl => ("wsl.exe".to_string(), wsl_distro_args(&request.shell)?),
                     _ => (allowed_shell(&request.shell)?, vec![]),
                 }
             } else {
@@ -139,7 +139,12 @@ impl TerminalManager {
         // quoting/builtins work and the exit status is the command's real code.
         // This replaces the old POSIX-only `stty -echo; exec ...` stdin hack.
         if let Some(cmd) = &oneshot_command {
-            shell_args = oneshot_shell_args(&shell_cmd, cmd);
+            let distro_args = if shell_kind == ShellKind::Wsl {
+                wsl_distro_args(&request.shell)?
+            } else {
+                Vec::new()
+            };
+            shell_args = [distro_args, oneshot_shell_args(&shell_cmd, cmd)].concat();
         }
 
         let process = TerminalProcess {
@@ -805,6 +810,35 @@ fn powershell_interactive_args(profile: &Path) -> Vec<String> {
     ]
 }
 
+/// `-d <name>` when a WSL request names a distribution (`wsl.exe -d Ubuntu`,
+/// `wsl --distribution Ubuntu`), nothing when it names none (WSL's default one).
+/// A Windows Terminal "Ubuntu" profile is `wsl.exe -d Ubuntu`; dropping the name
+/// would open whichever distribution happens to be the default (QA-317). The name
+/// goes onto a command line, so only plain names are accepted, and a `-d` without
+/// one is an error rather than a silent fall back to the default.
+fn wsl_distro_args(shell: &str) -> Result<Vec<String>, String> {
+    let mut words = shell.split_whitespace();
+    while let Some(word) = words.next() {
+        if word.eq_ignore_ascii_case("-d") || word.eq_ignore_ascii_case("--distribution") {
+            let name = words.next().unwrap_or("").trim_matches('"');
+            return if is_plain_distro_name(name) {
+                Ok(vec!["-d".to_string(), name.to_string()])
+            } else {
+                Err(format!("`{name}` is not a valid WSL distribution name"))
+            };
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// Letters, digits, `.`, `_` and `-`, starting with a letter or digit: what WSL
+/// gives distributions (`Ubuntu`, `Ubuntu-22.04`, `docker-desktop`).
+fn is_plain_distro_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 /// Non-interactive shell args to run a single command and exit with its code.
 fn oneshot_shell_args(shell_cmd: &str, command: &str) -> Vec<String> {
     match ShellKind::of_exe(shell_cmd) {
@@ -1322,6 +1356,33 @@ mod shell_kind_tests {
             );
             // Not launchable here: allowed_shell decides, as before.
             assert_eq!(ShellKind::requested("Windows PowerShell"), ShellKind::Other);
+        }
+    }
+
+    #[test]
+    fn a_wsl_profile_keeps_its_distribution() {
+        let args = |shell: &str| wsl_distro_args(shell).unwrap();
+        assert_eq!(args("wsl.exe"), Vec::<String>::new());
+        assert_eq!(args("wsl.exe -d Ubuntu"), ["-d", "Ubuntu"]);
+        assert_eq!(args("wsl.exe -D Ubuntu-22.04"), ["-d", "Ubuntu-22.04"]);
+        assert_eq!(
+            args("wsl --distribution docker-desktop"),
+            ["-d", "docker-desktop"]
+        );
+        assert_eq!(args("wsl.exe -d \"Debian\" --cd ~"), ["-d", "Debian"]);
+    }
+
+    #[test]
+    fn a_wsl_distribution_must_be_a_plain_name() {
+        for shell in [
+            "wsl.exe -d",
+            "wsl.exe -d \"\"",
+            "wsl.exe -d Ubuntu;calc",
+            "wsl.exe -d ..\\x",
+            "wsl.exe -d -u",
+            "wsl.exe -d Ubuntu&calc",
+        ] {
+            assert!(wsl_distro_args(shell).is_err(), "{shell:?}");
         }
     }
 

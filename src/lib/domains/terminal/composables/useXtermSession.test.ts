@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   onData: { current: null as null | ((data: string) => void) },
   /** A parser that never gets to a write: its callback never fires. */
   parserStalled: { current: false },
+  /** Everything written to the terminal, in order. */
+  written: [] as string[],
 }));
 
 /**
@@ -37,6 +39,7 @@ vi.mock('@xterm/xterm', () => ({
       mocks.onData.current = handler;
     }
     write(data: string, callback?: () => void) {
+      mocks.written.push(data);
       if (data.includes('\x1b[6n')) mocks.onData.current?.('\x1b[1;1R');
       if (mocks.parserStalled.current) return;
       setTimeout(() => {
@@ -103,6 +106,7 @@ beforeEach(() => {
   }
   mocks.onData.current = null;
   mocks.parserStalled.current = false;
+  mocks.written.length = 0;
   mocks.createTerminalProcess.mockResolvedValue({ id: 'p1' });
   mocks.sendProcessInput.mockResolvedValue(undefined);
   mocks.resizeTerminalProcess.mockResolvedValue(undefined);
@@ -249,5 +253,40 @@ describe('the cursor position the session gives the backend', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/**
+ * QA-317. A shell that cannot be started (a profile Portal cannot open, a saved shell name
+ * the backend refuses) used to leave a blank terminal with the reason only in the console.
+ */
+describe('a shell that could not be started', () => {
+  it('says why inside the terminal', async () => {
+    mocks.createTerminalProcess.mockRejectedValue(new Error('`Ubuntu` is not a recognised shell'));
+    const session = new XtermSession({ tabId: 't1', settings, mode: 'interactive' });
+
+    await expect(session.mount({} as HTMLElement)).rejects.toThrow('not a recognised shell');
+    session.showStartError('`Ubuntu` is not a recognised shell');
+
+    const shown = mocks.written.join('');
+    expect(shown).toContain('Could not start the shell: `Ubuntu` is not a recognised shell');
+    expect(shown).toContain('Close this tab and open a new one');
+  });
+
+  it('never writes control bytes from the reason into the terminal', () => {
+    const session = new XtermSession({ tabId: 't1', settings, mode: 'display' });
+    session.terminal = { write: (data: string) => mocks.written.push(data) } as never;
+
+    session.showStartError('bad\x1b[2Jname\x07\r\nnext');
+
+    const shown = mocks.written.join('');
+    expect(shown).not.toContain('\x1b[2J');
+    expect(shown).not.toContain('\x07');
+    expect(shown).toContain('bad [2Jname next');
+  });
+
+  it('does nothing when there is no terminal yet', () => {
+    const session = new XtermSession({ tabId: 't1', settings, mode: 'interactive' });
+    expect(() => session.showStartError('x')).not.toThrow();
   });
 });
