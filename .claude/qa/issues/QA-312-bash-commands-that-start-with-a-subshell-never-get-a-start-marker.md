@@ -1,7 +1,7 @@
 ---
 id: QA-312
 title: "Bash terminal: a command that starts with a subshell ( ... ) never gets a start marker, so its History row stays pending"
-status: open
+status: fixed
 severity: major
 kind: bug
 area: terminal (shell integration, bash hooks)
@@ -39,7 +39,19 @@ manual - in a hooked bash tab run `(false)` and look at the block / History row.
 
 ## Fix
 
-<!-- coder -->
+Root cause: bash fires the DEBUG trap only for simple commands (and `for`, `case`, `[[`, `((` ...). A subshell `( ... )` and a function definition are compound commands the trap does not fire for in the parent shell, so the old hooks never printed the start (`A`) for them. Only the prompt's `B` came out; the parser ignores an end with no open block, so the History row stayed pending and the next row that was reported with text that matched nothing (a pipeline: `ls | grep x` is reported as `ls`) took the oldest pending row (`anyPending`): that is the shift in the evidence. `exit` ended the shell with the block open because nothing runs after it.
+
+Fix (`src-tauri/portal-core/src/domains/terminal/manager.rs`, `BASH_OSC133_HOOKS`, doc comment above it has the design):
+- The block is opened from `PS0` (bash 4.4+), which bash expands once for every line it runs, whatever the line is. PS0 runs no command (a command substitution would fork, about 35 ms in Git Bash here, and could not set a variable): it prints `A;${PWD}` and `${__portal_osc133_open=}` marks the block open in the shell itself. The ST terminator and ESC bytes come from `printf -v` variables (a `\` before `${` escapes the `$`, and `$'\e'` in a command word shows up as a real ESC in `$BASH_COMMAND`, which a user DEBUG trap that prints it would turn into a forged marker).
+- The DEBUG trap now only names the command (`C`). Older bash, `shopt -u promptvars`, or a PS0 replaced after the rc ran (`arm` checks each prompt and takes our PS0 out when promptvars goes off) keep the old way: the trap opens the block. `__portal_osc133_legacy=1` in the user's rc forces that path (test seam).
+- When the prompt returns and the trap never fired (subshell, function definition), `precmd` names the command from history and then closes the block with `B`. With PS0 the subshell's own output is inside its block.
+- An EXIT trap closes the block of a command that ends the shell (`exit 3`) with the shell's status; the user's own EXIT trap is chained first and still sees `$?`.
+- The command name is what was typed, from `history 1` read through a scratch file `<rcfile>.hist` (no fork), only when the entry is newer than the prompt (HISTCONTROL ignorespace/ignoredups, `set +o history`, HISTTIMEFORMAT and noclobber are handled), first line only; otherwise `$BASH_COMMAND`. `remove_temp_rc` also deletes `<rcfile>.hist`.
+- `shell_integration.rs`: the parser classified a marker by `contains("133;A")` etc., so a typed `echo 133;B` ended a block. It now reads the kind from the marker's own start.
+
+Checks: `cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml domains::terminal`: 72 passed, 0 failed, 17 ignored (real Git Bash 5.2 driven through its generated rcfile and the real parser: subshell, function definition and call, `exit 5`, pipeline, `&&`, comment and empty lines, the forced pre-4.4 path, HISTCONTROL=ignoreboth + HISTTIMEFORMAT, history off, noclobber, BASH_REMATCH, here-doc, Ctrl-D, user DEBUG and EXIT traps, string and array PROMPT_COMMAND, a PS0 replaced later, promptvars off later, set -eu, extdebug). Real ConPTY (`-- --ignored --test-threads=1`): `hooked_tab_tests::git_bash_tab_reports_subshells_function_definitions_and_exit` passes (7 commands reported once each with the right code, the subshell's output inside its block), and `git_bash_tab_tests` (Git Bash tab, QA-309/321 cursor-reply tests) all pass. Reviewed by the `reviewer` agent; its findings (stale name with history off, promptvars off at runtime, user EXIT trap seeing `$?`=0, noclobber, BASH_REMATCH, Ctrl-D, here-doc titles) are fixed and each has a test. Also fixes QA-315. Side effects: a `$(__git_ps1)` firing under extdebug no longer opens a phantom block in PS0 mode (QA-316, not verified live); a bash `exit` block now completes (QA-313 for bash only: the other shells are untouched).
+
+Needs a live run (tester): see the hand-off note; summary: in a Git Bash tab type `(exit 3)`, `echo qa312-after-1`, `ls | grep x`, `false`, `f() { echo f; }`, `f`, `(echo out; exit 2)`, then `exit 5`: every row of History completes once with the right code, blocks are titled with what was typed, `out` is inside its block.
 
 ## Verification
 

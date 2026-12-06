@@ -96,7 +96,13 @@ impl ShellIntegrationParser {
     fn process_marker(&mut self, marker: &str) -> Vec<ShellIntegrationEvent> {
         let mut events = Vec::new();
 
-        if marker.contains("133;A") {
+        // What kind of marker this is comes from its own start, not from anything inside
+        // it: a command's text is in a `C` marker, and `echo 133;B` must not end a block.
+        let kind = marker
+            .strip_prefix("\x1b]133;")
+            .and_then(|rest| rest.chars().next());
+
+        if kind == Some('A') {
             // Command start marker
             self.command_counter += 1;
 
@@ -115,7 +121,7 @@ impl ShellIntegrationParser {
             };
             self.current_block = Some(block.clone());
             events.push(ShellIntegrationEvent::CommandStarted(block));
-        } else if marker.contains("133;B") {
+        } else if kind == Some('B') {
             // Orphan B (e.g. the shell's first prompt after startup, before any
             // command): no block to complete, but it proves the shell hooks are
             // live — surface it so the frontend can stop creating manual blocks.
@@ -139,7 +145,7 @@ impl ShellIntegrationParser {
                 self.blocks.push(block.clone());
                 events.push(ShellIntegrationEvent::CommandCompleted(block));
             }
-        } else if marker.contains("133;C") {
+        } else if kind == Some('C') {
             // Command text marker: `133;C;<command>` (emitted by our shell
             // hooks right after A). Bare `133;C` is a plain prompt marker.
             if let Some(command) = Self::extract_marker_arg(marker, "133;C;") {
@@ -222,6 +228,29 @@ mod tests {
         assert_eq!(block.command, "ls -la");
         assert_eq!(block.exit_code, Some(0));
         assert!(block.output.contains("file1"));
+    }
+
+    #[test]
+    fn a_command_that_spells_a_marker_is_still_just_its_text() {
+        let mut p = ShellIntegrationParser::new();
+        let events = p.process_output(
+            "\x1b]133;A;/tmp\x1b\\\x1b]133;C;echo 133;B;9 133;A\x1b\\hi\x1b]133;B;0\x1b\\",
+        );
+        let started = events
+            .iter()
+            .filter(|e| matches!(e, ShellIntegrationEvent::CommandStarted(_)))
+            .count();
+        let done: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                ShellIntegrationEvent::CommandCompleted(b) => {
+                    Some((b.command.clone(), b.exit_code))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(started, 1);
+        assert_eq!(done, [("echo 133;B;9 133;A".to_string(), Some(0))]);
     }
 
     #[test]
