@@ -206,6 +206,35 @@ pub fn load(project_path: &str) -> Result<Option<PipelineFile>, String> {
     Ok(None)
 }
 
+/// The item a fanned-out node runs for, injected as the env var `var`.
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanItem {
+    pub var: String,
+    pub value: String,
+}
+
+/// One runtime node of a workflow: a step, or one item of a fanned-out step.
+/// `build_steps` turns these into the runner's rows; `plan_file_workflow` hands
+/// them to the Actions catalog, so both always expand a workflow the same way.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanNode {
+    pub id: String,
+    pub name: String,
+    /// The pipeline-file action this node runs.
+    pub action: String,
+    pub item: Option<PlanItem>,
+    pub depends_on: Vec<String>,
+    pub command: String,
+    pub cwd: Option<String>,
+    pub env: HashMap<String, String>,
+    pub long_running: bool,
+    /// The step's action is not defined in this file (a default or custom catalog
+    /// action): a passthrough node with no command, resolved by the caller.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub external: bool,
+}
+
 /// A workflow as the runner's `steps_json` shape: `{id, name, dependsOn, config}`.
 ///
 /// `resolved` supplies the item lists for `foreach` steps whose items come from an
@@ -216,24 +245,81 @@ pub fn build_steps(
     workflow_id: &str,
     resolved: &HashMap<String, Vec<String>>,
 ) -> Result<Vec<Value>, String> {
+    Ok(build_nodes(file, workflow_id, resolved, false, true)?
+        .into_iter()
+        .map(|n| {
+            json!({
+                "id": n.id,
+                "name": n.name,
+                "dependsOn": n.depends_on,
+                "config": {
+                    "command": n.command,
+                    "cwd": n.cwd,
+                    "env": n.env,
+                    "longRunning": n.long_running,
+                },
+            })
+        })
+        .collect())
+}
+
+/// A workflow's runtime nodes, `foreach` steps fanned out; see `build_steps`.
+///
+/// `external`: a step whose action this file does not define (a default or custom
+/// catalog action) becomes a passthrough node instead of an error; a `foreach` step
+/// still must use a file action. `release_env`: merge the `release:` block's env
+/// into each node (a release run does; a catalog run is not a release).
+pub fn build_nodes(
+    file: &PipelineFile,
+    workflow_id: &str,
+    resolved: &HashMap<String, Vec<String>>,
+    external: bool,
+    release_env: bool,
+) -> Result<Vec<PlanNode>, String> {
     let wf = file
         .workflows
         .get(workflow_id)
         .ok_or_else(|| format!("No workflow '{workflow_id}'"))?;
-    let release_env = file.release.as_ref().map(|r| &r.env);
+    let release_env = file
+        .release
+        .as_ref()
+        .filter(|_| release_env)
+        .map(|r| &r.env);
 
-    // Pass 1: emit the (possibly fanned-out) rows, recording for each source
+    // Pass 1: emit the (possibly fanned-out) nodes, recording for each source
     // action the node ids it produced, so `needs` can be rewritten in pass 2.
-    let mut rows: Vec<Value> = Vec::with_capacity(wf.steps.len());
+    let mut nodes: Vec<PlanNode> = Vec::with_capacity(wf.steps.len());
     let mut produced: HashMap<&str, Vec<String>> = HashMap::new();
 
     for step in &wf.steps {
-        let action = file.actions.get(&step.action).ok_or_else(|| {
-            format!(
-                "Workflow '{workflow_id}' uses undefined action '{}'",
-                step.action
-            )
-        })?;
+        let Some(action) = file.actions.get(&step.action) else {
+            if !external {
+                return Err(format!(
+                    "Workflow '{workflow_id}' uses undefined action '{}'",
+                    step.action
+                ));
+            }
+            if step.foreach.is_some() {
+                return Err(format!(
+                    "foreach step '{}' must use an action defined in the pipeline file",
+                    step.action
+                ));
+            }
+            nodes.push(PlanNode {
+                id: step.action.clone(),
+                name: step.action.clone(),
+                action: step.action.clone(),
+                item: None,
+                depends_on: step.needs.clone(), // rewritten in pass 2
+                command: String::new(),
+                cwd: None,
+                env: HashMap::new(),
+                long_running: false,
+                external: true,
+            });
+            produced.insert(step.action.as_str(), vec![step.action.clone()]);
+            continue;
+        };
         let name = action.name.clone().unwrap_or_else(|| step.action.clone());
         let base_env = || {
             let mut env: HashMap<String, String> = release_env
@@ -244,18 +330,19 @@ pub fn build_steps(
             env.extend(action.env.iter().map(|(k, v)| (k.clone(), v.clone())));
             env
         };
-        let row = |id: &str, name: &str, env: HashMap<String, String>| {
-            json!({
-                "id": id,
-                "name": name,
-                "dependsOn": step.needs,          // rewritten in pass 2
-                "config": {
-                    "command": action.run,
-                    "cwd": action.cwd,
-                    "env": env,
-                    "longRunning": action.long_running,
-                },
-            })
+        let node = |id: &str, name: &str, item: Option<PlanItem>, env: HashMap<String, String>| {
+            PlanNode {
+                id: id.to_string(),
+                name: name.to_string(),
+                action: step.action.clone(),
+                item,
+                depends_on: step.needs.clone(), // rewritten in pass 2
+                command: action.run.clone(),
+                cwd: action.cwd.clone(),
+                env,
+                long_running: action.long_running,
+                external: false,
+            }
         };
 
         // A foreach step fans out when its items are known: inline `items`, or an
@@ -276,13 +363,17 @@ pub fn build_steps(
                     let id = format!("{}:{}", step.action, item);
                     let mut env = base_env();
                     env.insert(var.to_string(), item.clone());
-                    rows.push(row(&id, &format!("{name} · {item}"), env));
+                    let plan_item = PlanItem {
+                        var: var.to_string(),
+                        value: item.clone(),
+                    };
+                    nodes.push(node(&id, &format!("{name} · {item}"), Some(plan_item), env));
                     ids.push(id);
                 }
                 produced.insert(step.action.as_str(), ids);
             }
             _ => {
-                rows.push(row(&step.action, &name, base_env()));
+                nodes.push(node(&step.action, &name, None, base_env()));
                 produced.insert(step.action.as_str(), vec![step.action.clone()]);
             }
         }
@@ -290,20 +381,18 @@ pub fn build_steps(
 
     // Pass 2: a dependency on a fanned-out action becomes a dependency on all of
     // its node ids; a dependency on a normal action maps to itself.
-    for row in &mut rows {
-        let deps = row["dependsOn"].as_array().cloned().unwrap_or_default();
+    for node in &mut nodes {
         let mut out: Vec<String> = Vec::new();
-        for dep in deps {
-            let Some(d) = dep.as_str() else { continue };
-            match produced.get(d) {
+        for dep in std::mem::take(&mut node.depends_on) {
+            match produced.get(dep.as_str()) {
                 Some(ids) => out.extend(ids.iter().cloned()),
-                None => out.push(d.to_string()),
+                None => out.push(dep),
             }
         }
-        row["dependsOn"] = json!(out);
+        node.depends_on = out;
     }
 
-    Ok(rows)
+    Ok(nodes)
 }
 
 #[cfg(test)]
@@ -435,5 +524,168 @@ workflows:
         let ids: Vec<&str> = steps.iter().map(|s| s["id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["plan", "build", "stage"]);
         assert_eq!(steps[2]["dependsOn"], json!(["build"]));
+    }
+
+    const INLINE: &str = r#"
+actions:
+  plan: { run: echo plan, cwd: tools }
+  fan: { name: Fan, run: node item.js, env: { SHARED: "1" }, longRunning: true }
+  stage: { run: echo stage }
+workflows:
+  ship:
+    steps:
+      - { action: plan }
+      - { action: fan, needs: [plan], foreach: { items: [alpha, beta, gamma], as: WHO } }
+      - { action: stage, needs: [fan] }
+"#;
+
+    #[test]
+    fn build_nodes_fans_out_inline_items_with_the_item_and_rewritten_needs() {
+        let file = parse(INLINE).unwrap();
+        let nodes = build_nodes(&file, "ship", &no_items(), false, true).unwrap();
+
+        let ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["plan", "fan:alpha", "fan:beta", "fan:gamma", "stage"]
+        );
+
+        let beta = &nodes[2];
+        assert_eq!(beta.action, "fan");
+        assert_eq!(beta.name, "Fan · beta");
+        assert_eq!(beta.command, "node item.js");
+        assert!(beta.long_running);
+        assert_eq!(beta.depends_on, vec!["plan"]);
+        assert_eq!(beta.env["SHARED"], "1");
+        let item = beta.item.as_ref().unwrap();
+        assert_eq!((item.var.as_str(), item.value.as_str()), ("WHO", "beta"));
+        assert_eq!(beta.env["WHO"], "beta");
+
+        assert_eq!(
+            nodes[4].depends_on,
+            vec!["fan:alpha", "fan:beta", "fan:gamma"]
+        );
+    }
+
+    #[test]
+    fn a_step_without_foreach_is_one_node_with_no_item() {
+        let file = parse(INLINE).unwrap();
+        let nodes = build_nodes(&file, "ship", &no_items(), false, true).unwrap();
+        let plan = &nodes[0];
+        assert_eq!((plan.id.as_str(), plan.action.as_str()), ("plan", "plan"));
+        assert!(plan.item.is_none());
+        assert_eq!(plan.cwd.as_deref(), Some("tools"));
+        assert!(plan.depends_on.is_empty());
+        assert!(!plan.env.contains_key("WHO"));
+    }
+
+    #[test]
+    fn foreach_item_var_defaults_to_item() {
+        let yml = INLINE.replace(", as: WHO", "");
+        let nodes = build_nodes(&parse(&yml).unwrap(), "ship", &no_items(), false, true).unwrap();
+        let item = nodes[1].item.as_ref().unwrap();
+        assert_eq!((item.var.as_str(), item.value.as_str()), ("ITEM", "alpha"));
+        assert_eq!(nodes[1].env["ITEM"], "alpha");
+    }
+
+    /// The release preview and the catalog run read the same expansion, so they
+    /// can never disagree on how many steps a workflow has.
+    #[test]
+    fn build_nodes_and_build_steps_agree_on_every_workflow() {
+        let mut resolved = HashMap::new();
+        resolved.insert("build".to_string(), vec!["gym".to_string(), "task".to_string()]);
+        for (yml, resolved) in [
+            (INLINE, no_items()),
+            (FANOUT, no_items()),
+            (FANOUT, resolved),
+            (YML, no_items()),
+        ] {
+            let file = parse(yml).unwrap();
+            for id in file.workflows.keys() {
+                let nodes = build_nodes(&file, id, &resolved, false, true).unwrap();
+                let steps = build_steps(&file, id, &resolved).unwrap();
+                assert_eq!(nodes.len(), steps.len(), "{id}");
+                for (n, s) in nodes.iter().zip(&steps) {
+                    assert_eq!(s["id"], n.id.as_str());
+                    assert_eq!(s["dependsOn"], json!(n.depends_on));
+                    assert_eq!(s["config"]["env"], json!(n.env));
+                }
+            }
+        }
+    }
+
+    const MIXED: &str = r#"
+release: { ship: ship, env: { REL: "1" } }
+actions:
+  fan: { name: Fan, run: node item.js, cwd: sub, env: { OWN: "1" } }
+workflows:
+  ship:
+    steps:
+      - { action: install }
+      - { action: fan, needs: [install], foreach: { items: [a, b] } }
+      - { action: build, needs: [fan] }
+  bad:
+    steps:
+      - { action: ghost, foreach: { items: [a] } }
+"#;
+
+    #[test]
+    fn external_actions_pass_through_and_the_rest_fans_out() {
+        let file = parse(MIXED).unwrap();
+        let nodes = build_nodes(&file, "ship", &no_items(), true, false).unwrap();
+
+        let ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, vec!["install", "fan:a", "fan:b", "build"]);
+
+        let install = &nodes[0];
+        assert!(install.external);
+        assert_eq!(install.action, "install");
+        assert!(install.command.is_empty() && install.cwd.is_none() && install.env.is_empty());
+        assert!(install.item.is_none() && install.depends_on.is_empty());
+
+        assert!(!nodes[1].external);
+        assert_eq!(nodes[1].depends_on, vec!["install"]);
+        assert_eq!(nodes[1].cwd.as_deref(), Some("sub"));
+        assert!(nodes[3].external);
+        assert_eq!(nodes[3].depends_on, vec!["fan:a", "fan:b"]);
+
+        // `external` is only on the wire when set.
+        let wire = serde_json::to_value(&nodes).unwrap();
+        assert_eq!(wire[0]["external"], true);
+        assert!(wire[1].get("external").is_none());
+    }
+
+    #[test]
+    fn foreach_on_an_undefined_action_is_an_error() {
+        let file = parse(MIXED).unwrap();
+        assert_eq!(
+            build_nodes(&file, "bad", &no_items(), true, false).unwrap_err(),
+            "foreach step 'ghost' must use an action defined in the pipeline file"
+        );
+    }
+
+    #[test]
+    fn release_paths_still_reject_an_undefined_action() {
+        let file = parse(MIXED).unwrap();
+        for err in [
+            build_steps(&file, "ship", &no_items()).unwrap_err(),
+            build_nodes(&file, "ship", &no_items(), false, true).unwrap_err(),
+        ] {
+            assert_eq!(err, "Workflow 'ship' uses undefined action 'install'");
+        }
+    }
+
+    #[test]
+    fn release_env_reaches_nodes_only_when_asked() {
+        let file = parse(MIXED).unwrap();
+        let with = build_nodes(&file, "ship", &no_items(), true, true).unwrap();
+        assert_eq!(with[1].env["REL"], "1");
+        assert_eq!(with[1].env["OWN"], "1");
+
+        // A catalog run is not a release: the action's own env stays, the block's goes.
+        let without = build_nodes(&file, "ship", &no_items(), true, false).unwrap();
+        assert!(!without[1].env.contains_key("REL"));
+        assert_eq!(without[1].env["OWN"], "1");
+        assert_eq!(without[1].env["ITEM"], "a");
     }
 }

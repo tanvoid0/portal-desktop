@@ -1410,6 +1410,36 @@ impl ExecutionService {
         .await
     }
 
+    /// The nodes a workflow from the project's `.portal/pipeline.yml` would run,
+    /// `foreach` fanned out the way `execute_file_workflow` does, for the Actions
+    /// catalog to run itself. Read-only: nothing is written or started. Strict like
+    /// a real run, so an `items_file` that is missing, empty or repeats an item is
+    /// an error here too. Each `cwd` is made absolute. A step on an action the file
+    /// does not define (a default or custom one) comes back `external` for the
+    /// catalog to resolve, and the `release:` env is not applied: this is not a release.
+    pub async fn plan_file_workflow(
+        &self,
+        project_id: i32,
+        workflow_id: &str,
+    ) -> Result<Value, String> {
+        let project = self
+            .project_repo
+            .get_by_id(project_id)
+            .await?
+            .ok_or_else(|| "Project not found".to_string())?;
+        let file = pipeline_file::load(&project.path)?
+            .ok_or_else(|| "No .portal/pipeline.yml in this project".to_string())?;
+        let resolved = resolve_foreach_items(&project.path, &file, workflow_id, true)?;
+        let mut nodes = pipeline_file::build_nodes(&file, workflow_id, &resolved, true, false)?;
+        for node in &mut nodes {
+            node.cwd = node
+                .cwd
+                .take()
+                .map(|rel| Path::new(&project.path).join(rel).to_string_lossy().into_owned());
+        }
+        Ok(json!({ "id": workflow_id, "steps": nodes }))
+    }
+
     /// The project's `release:` block with each workflow's resolved steps, or
     /// `None` when there is no pipeline file or it declares no release.
     pub async fn describe_release(&self, project_id: i32) -> Result<Option<Value>, String> {
@@ -2141,8 +2171,16 @@ fn normalize_node_script_command(command: &str, detected_pm: &str, script: Optio
     normalize_package_manager_command(trimmed, detected_pm)
 }
 
+/// The project's pinned package manager (QA-129), else what its lockfiles say.
 fn resolve_package_manager(project: &ProjectResponse) -> String {
-    detect_package_manager_from_path(&project.path)
+    package_manager_for(project.package_manager_override.as_deref(), &project.path)
+}
+
+fn package_manager_for(pinned: Option<&str>, project_path: &str) -> String {
+    match pinned {
+        Some(pm) if !pm.trim().is_empty() => pm.trim().to_ascii_lowercase(),
+        _ => detect_package_manager_from_path(project_path),
+    }
 }
 
 /// Kill spawned processes and their child tree (e.g. node under cmd on Windows).
@@ -2216,6 +2254,25 @@ mod tests {
         };
         assert_eq!(tick("action")["stepExecutions"][0]["logs"].as_array().unwrap().len(), TICK_LOG_TAIL);
         assert_eq!(tick("pipeline")["stepExecutions"][0]["logs"].as_array().unwrap().len(), MAX_STEP_LOG_LINES);
+    }
+
+    /// QA-129: a pinned package manager beats the lockfile, so a pnpm-lock project
+    /// pinned to npm runs `npm ...` instead of being rewritten back to pnpm.
+    #[test]
+    fn pinned_package_manager_beats_lockfile_detection() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("pnpm-lock.yaml"), "").unwrap();
+        let path = dir.path().to_str().unwrap();
+
+        assert_eq!(package_manager_for(None, path), "pnpm");
+        assert_eq!(package_manager_for(Some("  "), path), "pnpm");
+        let pinned = package_manager_for(Some("npm"), path);
+        assert_eq!(pinned, "npm");
+        assert_eq!(
+            normalize_package_manager_command("pnpm run build", &pinned),
+            "npm run build"
+        );
+        assert_eq!(normalize_package_manager_command("npm run build", &pinned), "npm run build");
     }
 
     #[test]
@@ -2896,5 +2953,82 @@ mod foreach_tests {
                 .unwrap()
                 .is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn plan_file_workflow_expands_like_a_run_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            DatabaseManager::new(dir.path().to_path_buf())
+                .await
+                .unwrap(),
+        );
+        let svc = ExecutionService::new(db);
+        let root = dir.path().join("proj");
+        std::fs::create_dir_all(root.join(".portal")).unwrap();
+        std::fs::write(
+            root.join(".portal/pipeline.yml"),
+            "release: { ship: w, env: { REL: \"1\" } }\nactions:\n  fan: { run: node item.js, cwd: sub }\n  all: { run: echo all }\nworkflows:\n  w:\n    steps:\n      - { action: fan, foreach: { items_file: l.txt } }\n      - { action: all, needs: [fan] }\n  m:\n    steps:\n      - { action: install }\n      - { action: all, needs: [install] }\n",
+        )
+        .unwrap();
+        let project = svc
+            .project_repo
+            .create(
+                "p".into(),
+                None,
+                root.display().to_string(),
+                vec![],
+                vec![],
+                vec![],
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+
+        std::fs::write(root.join("l.txt"), "alpha\n# skip\nbeta\n").unwrap();
+        let plan = svc.plan_file_workflow(project.id, "w").await.unwrap();
+        let steps = plan["steps"].as_array().unwrap();
+        let ids: Vec<&str> = steps.iter().map(|s| s["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["fan:alpha", "fan:beta", "all"]);
+        assert_eq!(steps[1]["action"], "fan");
+        assert_eq!(steps[1]["item"], json!({ "var": "ITEM", "value": "beta" }));
+        assert_eq!(steps[1]["env"]["ITEM"], "beta");
+        assert_eq!(steps[2]["dependsOn"], json!(["fan:alpha", "fan:beta"]));
+        assert!(steps[2]["item"].is_null());
+        assert_eq!(
+            steps[0]["cwd"].as_str().map(Path::new),
+            Some(root.join("sub").as_path())
+        );
+        assert!(steps[2]["cwd"].is_null());
+        // Not a release: the `release:` env stays out of a catalog plan.
+        assert!(steps.iter().all(|s| s["env"].get("REL").is_none()));
+        assert!(steps.iter().all(|s| s.get("external").is_none()));
+
+        // A step on an action the file does not define passes through to the catalog.
+        let mixed = svc.plan_file_workflow(project.id, "m").await.unwrap();
+        let steps = mixed["steps"].as_array().unwrap();
+        assert_eq!(steps[0]["external"], true);
+        assert_eq!(steps[0]["action"], "install");
+        assert!(steps[0]["cwd"].is_null());
+        assert_eq!(steps[1]["dependsOn"], json!(["install"]));
+        assert!(steps[1].get("external").is_none());
+
+        assert!(svc
+            .pipeline_repo
+            .get_all_by_project(project.id)
+            .await
+            .unwrap()
+            .is_empty());
+
+        // Strict, like a real run: an empty list is an error, not one bare step.
+        std::fs::write(root.join("l.txt"), "# nothing\n").unwrap();
+        let err = svc.plan_file_workflow(project.id, "w").await.unwrap_err();
+        assert!(err.contains("lists no items"), "{err}");
+        assert!(svc.plan_file_workflow(project.id, "nope").await.is_err());
     }
 }

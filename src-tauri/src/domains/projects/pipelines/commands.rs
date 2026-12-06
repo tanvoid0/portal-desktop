@@ -274,6 +274,17 @@ pub async fn release_describe(
     service.describe_release(project_id).await
 }
 
+/// The nodes a pipeline-file workflow runs, `foreach` fanned out: what the Actions
+/// catalog previews and runs. Read-only.
+#[portal_rpc_macro::rpc(cap = "pipelines")]
+pub async fn workflow_plan(
+    project_id: i32,
+    workflow_id: String,
+    service: State<'_, Arc<ExecutionService>>,
+) -> Result<Value, String> {
+    service.plan_file_workflow(project_id, &workflow_id).await
+}
+
 #[portal_rpc_macro::rpc(cap = "pipelines")]
 pub async fn release_list(
     project_id: i32,

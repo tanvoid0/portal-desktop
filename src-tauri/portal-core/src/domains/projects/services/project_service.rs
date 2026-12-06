@@ -212,6 +212,18 @@ impl ProjectService {
         self.repository.set_push_ok(id, push_ok).await
     }
 
+    /// Pins the package manager Actions run with (`npm | pnpm | yarn | bun`), or
+    /// clears it (`None` / blank) so the detected one applies again.
+    pub async fn set_project_package_manager_override(
+        &self,
+        id: i32,
+        package_manager: Option<String>,
+    ) -> Result<Option<ProjectResponse>, String> {
+        self.repository
+            .set_package_manager_override(id, validate_package_manager(package_manager)?)
+            .await
+    }
+
     pub async fn toggle_project_star(&self, id: i32) -> Result<Option<ProjectResponse>, String> {
         // Get current project to check if it exists and get current starred status
         let current_project = self.repository.get_by_id(id).await?;
@@ -894,9 +906,154 @@ fn validate_stage(stage: Option<String>) -> Result<Option<String>, String> {
     }
 }
 
+/// Case-insensitive, trimmed; blank clears. Anything but the four managers
+/// Actions can build commands for is rejected so a typo cannot pin a command
+/// prefix that nothing recognizes.
+fn validate_package_manager(package_manager: Option<String>) -> Result<Option<String>, String> {
+    let Some(raw) = package_manager else {
+        return Ok(None);
+    };
+    let pm = raw.trim().to_lowercase();
+    match pm.as_str() {
+        "" => Ok(None),
+        "npm" | "pnpm" | "yarn" | "bun" => Ok(Some(pm)),
+        _ => Err(format!(
+            "Unsupported package manager '{}' (use npm, pnpm, yarn or bun)",
+            raw.trim()
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_manager_override_normalizes_known_values() {
+        for (input, want) in [
+            ("npm", "npm"),
+            ("PNPM", "pnpm"),
+            ("  Yarn ", "yarn"),
+            ("bun", "bun"),
+        ] {
+            assert_eq!(
+                validate_package_manager(Some(input.into())).unwrap(),
+                Some(want.into()),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn package_manager_override_clears_on_none_or_blank() {
+        assert_eq!(validate_package_manager(None).unwrap(), None);
+        assert_eq!(validate_package_manager(Some(String::new())).unwrap(), None);
+        assert_eq!(validate_package_manager(Some("  ".into())).unwrap(), None);
+    }
+
+    #[test]
+    fn package_manager_override_rejects_unknown_values() {
+        assert_eq!(
+            validate_package_manager(Some("cargo".into())).unwrap_err(),
+            "Unsupported package manager 'cargo' (use npm, pnpm, yarn or bun)"
+        );
+        assert!(validate_package_manager(Some("pnpm; rm -rf".into())).is_err());
+    }
+
+    /// The whole reason the override has its own column: "Re-detect" rewrites
+    /// `package_manager_ids` from the lockfile (`store_stack(.., true)`), and the
+    /// pin must come through it, and through `update_project`, untouched.
+    #[tokio::test]
+    async fn override_survives_redetect_and_update() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = Arc::new(
+            DatabaseManager::new(dir.path().to_path_buf())
+                .await
+                .expect("db init"),
+        );
+        let service = ProjectService::new(&db);
+        let project = service
+            .create_project(
+                "demo".to_string(),
+                None,
+                dir.path().to_string_lossy().into_owned(),
+                vec![],
+                vec![],
+                vec![],
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .expect("create project");
+        assert_eq!(project.package_manager_override, None);
+
+        let pinned = service
+            .set_project_package_manager_override(project.id, Some(" NPM ".into()))
+            .await
+            .expect("set override")
+            .expect("project exists");
+        assert_eq!(pinned.package_manager_override.as_deref(), Some("npm"));
+
+        let stack = Stack {
+            package_managers: vec!["pnpm".to_string()],
+            ..Stack::default()
+        };
+        service
+            .store_stack(&pinned, &stack, true)
+            .await
+            .expect("re-detect");
+        let after_detect = service
+            .get_project(project.id)
+            .await
+            .expect("get")
+            .expect("project exists");
+        assert_eq!(after_detect.package_manager_ids.len(), 1, "detection ran");
+        assert_eq!(
+            after_detect.package_manager_override.as_deref(),
+            Some("npm"),
+            "re-detect must not clear the pin"
+        );
+
+        let updated = service
+            .update_project(
+                project.id,
+                Some("renamed".to_string()),
+                None,
+                None,
+                None,
+                None,
+                Some(vec![]),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .expect("update")
+            .expect("project exists");
+        assert_eq!(updated.name, "renamed");
+        assert_eq!(updated.package_manager_override.as_deref(), Some("npm"));
+
+        let cleared = service
+            .set_project_package_manager_override(project.id, None)
+            .await
+            .expect("clear")
+            .expect("project exists");
+        assert_eq!(cleared.package_manager_override, None);
+
+        let err = service
+            .set_project_package_manager_override(project.id, Some("pip".into()))
+            .await
+            .expect_err("unsupported manager");
+        assert!(err.contains("Unsupported package manager 'pip'"), "{err}");
+    }
 
     #[test]
     fn accepts_known_stages_and_none() {

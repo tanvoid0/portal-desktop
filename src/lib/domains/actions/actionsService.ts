@@ -19,6 +19,7 @@ import {
 import { profileFromDirectory, profileFromProject, profileVariables } from './profile';
 import { toFailure } from './failure';
 import { stepRecordPayload } from './stepRecord';
+import { fetchWorkflowPlan } from './workflowPlan';
 import { queryClient } from '$lib/domains/shared/query';
 import { queryKeys } from '$lib/domains/shared/query/keys';
 import { createAutomationContext } from '$lib/domains/automation/utils/automationContext';
@@ -32,6 +33,7 @@ import type {
   ActionStepResult,
   UnifiedAction,
   UnifiedWorkflow,
+  WorkflowPlanNode,
 } from './types';
 
 const log = logger.createScoped('ActionsService');
@@ -88,6 +90,74 @@ function topoSortSteps(steps: UnifiedWorkflow['steps'], only?: string[]): string
 
   for (const id of ids) visit(id);
   return result;
+}
+
+/**
+ * A workflow with `foreach` steps, expanded by the backend (`workflow_plan`, the same
+ * expansion a release run uses) into one node per item. The result is a plain
+ * workflow + catalog whose ids are the node ids, so ordering, the step tree and the
+ * run all work on it unchanged. Never falls back to running the step once: without a
+ * project to plan against, or when planning fails (e.g. a missing `items_file`), the
+ * error comes back for the caller to refuse the run.
+ */
+async function expandFanOut(
+  workflow: UnifiedWorkflow,
+  catalog: ActionCatalog,
+  options: { project?: Project; only?: string[] }
+): Promise<{ workflow: UnifiedWorkflow; catalog: ActionCatalog } | { error: string }> {
+  const { project } = options;
+  const projectId = project ? parseInt(project.id, 10) : NaN;
+  if (!project || Number.isNaN(projectId)) {
+    return {
+      error: `Workflow "${workflow.id}" repeats a step over items (foreach), which runs only from a project`,
+    };
+  }
+  let nodes: WorkflowPlanNode[];
+  try {
+    nodes = (await fetchWorkflowPlan(projectId, workflow.id)).steps;
+  } catch (e) {
+    return {
+      error: `Cannot expand workflow "${workflow.id}": ${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
+  const only = options.only;
+  const selected = only?.length ? nodes.filter((n) => only.includes(n.action)) : nodes;
+
+  // The item is also a `${VAR}` value; it must not silently replace a built-in one.
+  const builtIns = Object.keys(profileVariables(profileFromProject(project)));
+  const clash = selected.find((n) => n.item && builtIns.includes(n.item.var))?.item;
+  if (clash) {
+    return {
+      error: `Workflow "${workflow.id}": foreach \`as: ${clash.var}\` collides with the built-in variable ${clash.var}`,
+    };
+  }
+
+  // An external node is a catalog action the file does not define (a default or
+  // custom one): it stays the catalog's entry, so it runs exactly as in a plain workflow.
+  const derived: UnifiedAction[] = selected
+    .filter((n) => !n.external)
+    .map((n) => ({
+      id: n.id,
+      name: n.name,
+      source: 'file',
+      runner: 'local',
+      command: n.command,
+      longRunning: n.longRunning,
+      env: n.env,
+      cwd: n.cwd ?? undefined,
+      item: n.item ?? undefined,
+    }));
+  const ids = new Set(derived.map((a) => a.id));
+  return {
+    workflow: {
+      ...workflow,
+      steps: selected.map((n) => ({ action: n.id, needs: n.dependsOn })),
+    },
+    catalog: {
+      ...catalog,
+      actions: [...catalog.actions.filter((a) => !ids.has(a.id)), ...derived],
+    },
+  };
 }
 
 /** Plan for the step tree: topo-ordered, needs limited to steps that are in the run. */
@@ -247,13 +317,14 @@ class ActionsService {
       };
     }
 
-    const catalog = options.project
+    let catalog = options.project
       ? await this.catalogForProject(options.project)
       : await this.catalogForDirectory(workingDir);
 
     let actionIds: string[];
+    let wf: UnifiedWorkflow | undefined;
     if (typeof target === 'string') {
-      const workflow = catalog.workflows.find((w) => w.id === target);
+      let workflow = catalog.workflows.find((w) => w.id === target);
       if (workflow) {
         if (workflow.runner !== 'local') {
           return {
@@ -264,8 +335,18 @@ class ActionsService {
             warnings: catalog.warnings,
           };
         }
+        let only = options.only;
+        if (workflow.steps.some((s) => s.foreach)) {
+          const expanded = await expandFanOut(workflow, catalog, options);
+          if ('error' in expanded) {
+            return { steps: [], errors: [expanded.error], warnings: catalog.warnings };
+          }
+          ({ workflow, catalog } = expanded);
+          only = undefined;
+        }
+        wf = workflow;
         try {
-          actionIds = topoSortSteps(workflow.steps, options.only);
+          actionIds = topoSortSteps(workflow.steps, only);
         } catch (e) {
           return {
             steps: [],
@@ -282,8 +363,6 @@ class ActionsService {
 
     const errors: string[] = [];
     const steps: ActionPlanPreview['steps'] = [];
-    const wf =
-      typeof target === 'string' ? catalog.workflows.find((w) => w.id === target) : undefined;
     for (const id of actionIds) {
       const action = catalog.actions.find((a) => a.id === id);
       if (!action) {
@@ -302,6 +381,7 @@ class ActionsService {
         dependsOn: (wf?.steps.find((s) => s.action === id)?.needs ?? []).filter((n) =>
           actionIds.includes(n)
         ),
+        ...(action.item && { item: action.item }),
       });
     }
 
@@ -351,24 +431,34 @@ class ActionsService {
       };
     }
 
+    const refuse = (error: string): ActionRunResult => ({
+      success: false,
+      cwd: options.cwd,
+      target: workflow.id,
+      steps: [
+        {
+          name: workflow.name,
+          actionId: workflow.id,
+          status: 'failed',
+          error,
+          runner: 'local',
+        },
+      ],
+    });
+
+    let only = options.only;
+    if (workflow.steps.some((s) => s.foreach)) {
+      const expanded = await expandFanOut(workflow, catalog, options);
+      if ('error' in expanded) return refuse(expanded.error);
+      ({ workflow, catalog } = expanded);
+      only = undefined;
+    }
+
     let actionIds: string[];
     try {
-      actionIds = topoSortSteps(workflow.steps, options.only);
+      actionIds = topoSortSteps(workflow.steps, only);
     } catch (e) {
-      return {
-        success: false,
-        cwd: options.cwd,
-        target: workflow.id,
-        steps: [
-          {
-            name: workflow.name,
-            actionId: workflow.id,
-            status: 'failed',
-            error: e instanceof Error ? e.message : String(e),
-            runner: 'local',
-          },
-        ],
-      };
+      return refuse(e instanceof Error ? e.message : String(e));
     }
 
     const actions = actionIds.map((id) => {
@@ -513,11 +603,15 @@ class ActionsService {
         // so script_executions FK is satisfied (null is allowed for freestyle runs).
         const executionId = await scriptExecutionService.executeScript({
           command: action.command,
-          parameters,
-          workingDirectory: options.cwd,
+          // A fanned-out node's item is both an env var and a `${VAR}` placeholder value.
+          parameters: {
+            ...parameters,
+            ...(action.item && { [action.item.var]: action.item.value }),
+          },
+          workingDirectory: action.cwd ?? options.cwd,
           // Action runs are non-interactive: CI=true keeps package managers and
           // test runners from prompting / dropping into watch mode (QA-129).
-          env: { CI: 'true' },
+          env: { CI: 'true', ...action.env },
           ...(options.run && { ...options.run, stepId: action.id }),
         });
         // Surface the run as "running" the instant the process spawns (QA-130),

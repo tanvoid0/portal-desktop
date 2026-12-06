@@ -34,6 +34,49 @@ export function parsePortalPipelineFile(raw: string, strict = false): PortalPipe
 // references a *custom* DB action is the only false-reject; mergeCatalog still warns.
 const RESERVED_ACTION_IDS = ['install', 'build', 'test', 'dev', 'lint', 'typecheck'];
 
+/**
+ * The shape of a `foreach`, always: a bad shape here would otherwise make
+ * `loadPortalPipelineFile` treat the whole file as missing. What Rust's `parse` also
+ * rejects (no items at all, a repeated item) is checked only when `strict`; otherwise
+ * the run refuses it with the backend's message.
+ */
+function validateForeach(
+  workflow: string,
+  action: string,
+  foreach: unknown,
+  strict: boolean
+): void {
+  const where = `Workflow "${workflow}": foreach on '${action}'`;
+  if (!foreach || typeof foreach !== 'object' || Array.isArray(foreach)) {
+    throw new Error(`${where} must be an object with \`items\` or an \`items_file\``);
+  }
+  const { items, items_file: itemsFile, as: asVar } = foreach as Record<string, unknown>;
+  if (itemsFile != null && typeof itemsFile !== 'string') {
+    throw new Error(`${where}: \`items_file\` must be a path string`);
+  }
+  if (asVar != null && typeof asVar !== 'string') {
+    throw new Error(`${where}: \`as\` must be a variable name`);
+  }
+  // YAML reads `[1, 2]` as numbers; the Rust parser takes them as the text "1", "2".
+  if (
+    items != null &&
+    (!Array.isArray(items) ||
+      items.some((i) => !['string', 'number', 'boolean'].includes(typeof i)))
+  ) {
+    throw new Error(`${where}: \`items\` must be a list of strings`);
+  }
+  if (!strict) return;
+
+  const list: unknown[] = Array.isArray(items) ? items : [];
+  if (list.length === 0 && itemsFile == null) {
+    throw new Error(`${where} needs a non-empty \`items\` or an \`items_file\``);
+  }
+  // Only strings can be compared: `1.0` and `1` are one number here, two items in Rust.
+  const texts = list.filter((i): i is string => typeof i === 'string');
+  const dup = texts.find((t, i) => texts.indexOf(t) !== i);
+  if (dup !== undefined) throw new Error(`${where} repeats item '${dup}'`);
+}
+
 export function validatePortalPipelineFile(data: unknown, strict = false): PortalPipelineFile {
   if (!data || typeof data !== 'object') {
     throw new Error('Pipeline file must be an object');
@@ -73,6 +116,7 @@ export function validatePortalPipelineFile(data: unknown, strict = false): Porta
         if (strict && !known.has(step.action)) {
           throw new Error(`Workflow "${id}" references unknown action "${step.action}"`);
         }
+        if (step.foreach != null) validateForeach(id, step.action, step.foreach, strict);
       }
     }
   }

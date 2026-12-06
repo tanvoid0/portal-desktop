@@ -5,6 +5,7 @@
 
 import type { Project, ProjectMetadata, ProjectStage } from '$lib/domains/projects/types';
 import { ProjectStatus } from '$lib/domains/projects/types';
+import { normalizePackageManagerOverride } from '$lib/domains/projects/utils/packageManager';
 
 type RawProject = Record<string, unknown>;
 
@@ -87,6 +88,9 @@ export function normalizeProject(raw: RawProject): Project {
     stage: (raw.stage ?? null) as ProjectStage | null,
     archived: Boolean(raw.archived),
     push_ok: Boolean(raw.push_ok ?? raw.pushOk),
+    package_manager_override: normalizePackageManagerOverride(
+      raw.package_manager_override ?? raw.packageManagerOverride
+    ),
     created_at: createdAt,
     updated_at: updatedAt,
     metadata,

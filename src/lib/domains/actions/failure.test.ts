@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { classifyFailure, toFailure } from './failure';
-import type { ActionRunResult, ActionStepResult } from './types';
+import {
+  classifyFailure,
+  preflightExcerpt,
+  suggestPackageManagerSwitch,
+  toFailure,
+} from './failure';
+import type { ActionFailure, ActionRunResult, ActionStepResult } from './types';
 
 function result(step: Partial<ActionStepResult>, success = false): ActionRunResult {
   return {
@@ -38,6 +43,17 @@ describe('classifyFailure', () => {
     const c = classifyFailure(out, 1);
     expect(c.kind).toBe('environment');
     expect(c.hint).toMatch(/package manager|pnpm clean/i);
+  });
+
+  it('still matches the policy rejection when pnpm wraps it across lines', () => {
+    const out = 'ERR_PNPM_X  The lockfile contains entries that the\n   active policies\n  reject';
+    expect(classifyFailure(out, 1).kind).toBe('environment');
+  });
+
+  it('names the preflight and where to switch the package manager in the hint', () => {
+    const c = classifyFailure('The lockfile contains entries that the active policies reject', 1);
+    expect(c.hint).toMatch(/preflight/i);
+    expect(c.hint).toMatch(/Actions panel/);
   });
 
   it('leaves an ordinary test failure unknown', () => {
@@ -81,5 +97,100 @@ describe('toFailure', () => {
   it('truncates a huge output tail to ~8KB', () => {
     const f = toFailure(result({ exitCode: 1, output: 'x'.repeat(50_000) }));
     expect(f!.outputTail.length).toBeLessThanOrEqual(8 * 1024);
+  });
+});
+
+const PREFLIGHT_OUTPUT = [
+  '> demo@1.0.0 test D:\\demo',
+  '',
+  ' ERR_PNPM_LOCKFILE_CONFIG_MISMATCH  Cannot proceed with the frozen installation.',
+  'The lockfile contains entries that the active policies reject.',
+  'Run `pnpm clean --lockfile` and then `pnpm install`.',
+  'Some unrelated progress line',
+].join('\n');
+
+function failure(partial: Partial<ActionFailure>): ActionFailure {
+  return {
+    actionId: 'test',
+    runner: 'local',
+    outputTail: '',
+    cwd: 'D:/demo',
+    target: 'test',
+    kind: 'environment',
+    ...partial,
+  };
+}
+
+describe('preflightExcerpt', () => {
+  it('keeps only the lines that explain the preflight failure', () => {
+    const excerpt = preflightExcerpt(failure({ outputTail: PREFLIGHT_OUTPUT }));
+    expect(excerpt).toContain('ERR_PNPM_LOCKFILE_CONFIG_MISMATCH');
+    expect(excerpt).toContain('policies reject');
+    expect(excerpt).toContain('pnpm clean --lockfile');
+    expect(excerpt).not.toContain('unrelated');
+    expect(excerpt).not.toContain('demo@1.0.0');
+  });
+
+  it('matches the non-TTY refusal that asks for CI=true', () => {
+    const out = 'Aborted removal of modules directory.\nset the CI environment variable to "true"';
+    expect(preflightExcerpt(failure({ outputTail: out }))).toContain('CI environment variable');
+  });
+
+  it('falls back to the last 8 non-empty lines when nothing matches', () => {
+    const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);
+    const excerpt = preflightExcerpt(failure({ outputTail: lines.join('\n\n') }));
+    expect(excerpt.split('\n')).toEqual(lines.slice(-8));
+  });
+
+  it('is empty for failures that are not environment failures', () => {
+    expect(preflightExcerpt(failure({ kind: 'unknown', outputTail: PREFLIGHT_OUTPUT }))).toBe('');
+    expect(preflightExcerpt(failure({ kind: 'pipeline', outputTail: PREFLIGHT_OUTPUT }))).toBe('');
+  });
+
+  it('is empty for an empty tail', () => {
+    expect(preflightExcerpt(failure({ outputTail: '' }))).toBe('');
+  });
+});
+
+describe('suggestPackageManagerSwitch', () => {
+  it('offers npm for the pnpm preflight failure', () => {
+    const s = suggestPackageManagerSwitch(failure({ outputTail: PREFLIGHT_OUTPUT }), 'pnpm');
+    expect(s?.to).toBe('npm');
+    expect(s?.reason).toMatch(/pnpm/i);
+  });
+
+  it('offers it from the command alone when the output never names pnpm', () => {
+    const s = suggestPackageManagerSwitch(
+      failure({ command: 'pnpm run test', outputTail: 'policies reject this lockfile' }),
+      'pnpm'
+    );
+    expect(s?.to).toBe('npm');
+  });
+
+  it('offers nothing when the project already runs with npm', () => {
+    expect(
+      suggestPackageManagerSwitch(failure({ outputTail: PREFLIGHT_OUTPUT }), 'npm')
+    ).toBeNull();
+    expect(
+      suggestPackageManagerSwitch(failure({ outputTail: PREFLIGHT_OUTPUT }), ' NPM ')
+    ).toBeNull();
+  });
+
+  it('offers nothing for failures that are not environment failures', () => {
+    expect(
+      suggestPackageManagerSwitch(
+        failure({ kind: 'unknown', outputTail: 'pnpm test failed' }),
+        'pnpm'
+      )
+    ).toBeNull();
+  });
+
+  it('offers nothing when the environment failure is not pnpm', () => {
+    expect(
+      suggestPackageManagerSwitch(
+        failure({ outputTail: 'disk full', command: 'yarn test' }),
+        'yarn'
+      )
+    ).toBeNull();
   });
 });

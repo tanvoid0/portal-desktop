@@ -185,6 +185,86 @@ workflows:
   });
 });
 
+describe('foreach steps (QA-199)', () => {
+  const file = (foreach: string) =>
+    `version: 1\nactions:\n  qa-fan:\n    run: node item.js\nworkflows:\n  fan:\n    steps:\n      - action: install\n      - action: qa-fan\n        needs: [install]\n        foreach: ${foreach}\n`;
+
+  it('survives into the catalog workflow step', () => {
+    const catalog = resolveCatalogFromFileContent(
+      nodeProfile(),
+      file('{ items: [alpha, beta, gamma], as: WHO }')
+    );
+    const steps = catalog.workflows.find((w) => w.id === 'fan')?.steps;
+    expect(steps?.[0].foreach).toBeUndefined();
+    expect(steps?.[1]).toMatchObject({
+      action: 'qa-fan',
+      needs: ['install'],
+      foreach: { items: ['alpha', 'beta', 'gamma'], as: 'WHO' },
+    });
+  });
+
+  it('keeps an items_file list as declared', () => {
+    const catalog = resolveCatalogFromFileContent(nodeProfile(), file('{ items_file: apps.txt }'));
+    expect(catalog.workflows.find((w) => w.id === 'fan')?.steps[1].foreach).toEqual({
+      items_file: 'apps.txt',
+    });
+  });
+
+  const fan = (foreach: string, strict = false) =>
+    parsePortalPipelineFile(file(foreach), strict).workflows?.fan.steps[1].foreach;
+
+  it('loads a file whose list is only bad at run time, so the catalog is never hidden', () => {
+    // The backend refuses these with its own message when the workflow runs.
+    for (const foreach of [
+      '{}',
+      '{ items: [] }',
+      '{ items: [a, a] }',
+      '{ items: [a, ""] }',
+      '{ items: [1.0, 1] }',
+      '{ items_file: "" }',
+      '{ items: [a], as: "" }',
+      '~',
+    ]) {
+      expect(() => fan(foreach), foreach).not.toThrow();
+    }
+    expect(fan('{ items: [a, b] }')).toEqual({ items: ['a', 'b'] });
+    expect(fan('{ items: [1, 2], as: N }')).toEqual({ items: [1, 2], as: 'N' });
+    expect(fan('{ items: [], items_file: l.txt }')).toEqual({ items: [], items_file: 'l.txt' });
+  });
+
+  it('strict (doctor verify) also rejects no items and repeated items, naming workflow and action', () => {
+    for (const [foreach, message] of [
+      ['{}', /"fan": foreach on 'qa-fan' needs a non-empty `items` or an `items_file`/],
+      ['{ items: [] }', /foreach on 'qa-fan' needs a non-empty/],
+      ['{ items: [a, a] }', /foreach on 'qa-fan' repeats item 'a'/],
+    ] as const) {
+      expect(() => fan(foreach, true), foreach).toThrow(message);
+    }
+    // Blank items and a blank path are the backend's call; `1.0` and `1` are one YAML number.
+    expect(() => fan('{ items: [a, ""] }', true)).not.toThrow();
+    expect(() => fan('{ items_file: "" }', true)).not.toThrow();
+    expect(() => fan('{ items: [1.0, 1] }', true)).not.toThrow();
+    expect(fan('{ items: [], items_file: l.txt }', true)).toBeTruthy();
+    expect(fan('~', true)).toBeNull();
+  });
+
+  it('rejects a foreach of the wrong shape in both modes', () => {
+    for (const [foreach, message] of [
+      ['{ items: [[a]] }', /`items` must be a list of strings/],
+      ['{ items: [{ a: 1 }] }', /`items` must be a list of strings/],
+      ['{ items: a }', /`items` must be a list of strings/],
+      ['{ items_file: 3 }', /`items_file` must be a path string/],
+      ['{ items: [a], as: 4 }', /`as` must be a variable name/],
+      ['[a, b]', /foreach on 'qa-fan' must be an object/],
+      ['just-text', /foreach on 'qa-fan' must be an object/],
+    ] as const) {
+      for (const strict of [false, true]) {
+        expect(() => fan(foreach, strict), `${foreach} strict=${strict}`).toThrow(message);
+      }
+    }
+  });
+});
+
 describe('defaults follow package.json scripts (QA-140/154)', () => {
   const ids = (p: ProjectAutomationProfile) => buildDefaultActions(p).map((a) => a.id);
 

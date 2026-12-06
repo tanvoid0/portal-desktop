@@ -64,6 +64,9 @@ pub struct Model {
     pub archived: bool,
     /// Written only by `set_project_push_ok`; discovery never touches it.
     pub push_ok: bool,
+    /// npm | pnpm | yarn | bun. Null = auto (use what detection found). Written only by
+    /// `set_project_package_manager_override`; discovery and re-detect never touch it.
+    pub package_manager_override: Option<String>,
     pub created_at: Option<DateTimeWithTimeZone>,
     pub updated_at: Option<DateTimeWithTimeZone>,
 }

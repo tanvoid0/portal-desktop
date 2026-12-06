@@ -57,6 +57,7 @@ pub mod m20261125_000054_create_project_device_paths_table;
 pub mod m20261125_000055_add_project_push_ok;
 pub mod m20261127_000056_create_thread_log;
 pub mod m20261127_000057_create_agent_session_tombstones;
+pub mod m20261206_000058_add_project_package_manager_override;
 pub mod runner;
 
 // Re-export all migrations for easy access
@@ -117,6 +118,7 @@ pub use m20261125_000054_create_project_device_paths_table::Migration as createP
 pub use m20261125_000055_add_project_push_ok::Migration as addProjectPushOk;
 pub use m20261127_000056_create_thread_log::Migration as createThreadLog;
 pub use m20261127_000057_create_agent_session_tombstones::Migration as createAgentSessionTombstones;
+pub use m20261206_000058_add_project_package_manager_override::Migration as addProjectPackageManagerOverride;
 
 pub struct Migrator;
 
@@ -211,5 +213,6 @@ pub fn get_migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(addProjectPushOk),
         Box::new(createThreadLog),
         Box::new(createAgentSessionTombstones),
+        Box::new(addProjectPackageManagerOverride),
     ]
 }

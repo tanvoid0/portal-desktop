@@ -75,6 +75,7 @@ function fileWorkflowsToUnified(file: PortalPipelineFile): UnifiedWorkflow[] {
     steps: def.steps.map((s) => ({
       action: s.action,
       needs: s.needs,
+      foreach: s.foreach ?? undefined,
     })),
   }));
 }

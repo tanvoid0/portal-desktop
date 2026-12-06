@@ -28,7 +28,8 @@ interface Classification {
  * doctor run, it just shows a hint.
  */
 export function classifyFailure(text: string, exitCode?: number | null): Classification {
-  const t = text.toLowerCase();
+  // Whitespace collapsed so a policy message pnpm wraps across lines still matches.
+  const t = text.toLowerCase().replace(/\s+/g, ' ');
 
   // Environment: the machine or its policy is wrong — not the pipeline, not the
   // app. No agent can fix this from inside the repo (see QA-129).
@@ -39,7 +40,7 @@ export function classifyFailure(text: string, exitCode?: number | null): Classif
   ) {
     return {
       kind: 'environment',
-      hint: "pnpm's lockfile policy rejected this project. Switch the package manager to npm for this project, or run `pnpm clean --lockfile` then `pnpm install`.",
+      hint: "Package-manager preflight failed: pnpm's lockfile policy rejected this project before the command ran. Switch this project's package manager to npm in the Actions panel, or run `pnpm clean --lockfile` then `pnpm install`.",
     };
   }
 
@@ -61,6 +62,55 @@ export function classifyFailure(text: string, exitCode?: number | null): Classif
   // Everything else (test/lint/build failures, stack traces) is probably app
   // code, or unclassifiable — let an agent decide.
   return { kind: 'unknown' };
+}
+
+const PREFLIGHT_LINE =
+  /ERR_PNPM_|lockfile|polic(?:y|ies)|CI environment variable|confirmModulesPurge|pnpm (?:clean|install)/i;
+const PREFLIGHT_MAX_LINES = 10;
+const PREFLIGHT_FALLBACK_LINES = 8;
+
+/**
+ * The few lines of an `environment` failure's output that say why the package
+ * manager refused to run — shown beside the hint so the user sees the real text,
+ * not just our paraphrase. Empty for any other kind of failure.
+ */
+export function preflightExcerpt(failure: Pick<ActionFailure, 'kind' | 'outputTail'>): string {
+  if (failure.kind !== 'environment') return '';
+  const lines = failure.outputTail
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const relevant = [...new Set(lines.filter((l) => PREFLIGHT_LINE.test(l)))];
+  const picked =
+    relevant.length > 0
+      ? relevant.slice(0, PREFLIGHT_MAX_LINES)
+      : lines.slice(-PREFLIGHT_FALLBACK_LINES);
+  return picked.join('\n');
+}
+
+export interface PackageManagerSwitch {
+  to: 'npm';
+  reason: string;
+}
+
+/**
+ * The one-click way out of a package-manager preflight failure: run this
+ * project's Actions with npm. Null when the failure is not the pnpm preflight,
+ * or the project already runs with npm (switching would change nothing).
+ */
+export function suggestPackageManagerSwitch(
+  failure: Pick<ActionFailure, 'kind' | 'outputTail' | 'command'>,
+  currentPm: string
+): PackageManagerSwitch | null {
+  if (failure.kind !== 'environment') return null;
+  if (currentPm.trim().toLowerCase() === 'npm') return null;
+  const pnpm = /pnpm/i.test(failure.outputTail) || /^\s*pnpm\b/i.test(failure.command ?? '');
+  if (!pnpm) return null;
+  return {
+    to: 'npm',
+    reason:
+      "pnpm's lockfile-policy preflight rejected this project before the action ran. Running its Actions with npm skips that check.",
+  };
 }
 
 /** Build a failure event from a run result, or null when the run succeeded. */

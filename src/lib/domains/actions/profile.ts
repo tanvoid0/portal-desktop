@@ -5,6 +5,7 @@
 import type { Project } from '$lib/domains/projects/types';
 import { getProjectFramework, getProjectPackageManager } from '$lib/domains/projects/utils/display';
 import { projectIconRegistry } from '$lib/domains/projects/utils/iconRegistry';
+import { effectivePackageManager } from '$lib/domains/projects/utils/packageManager';
 import type { ProjectAutomationProfile } from './types';
 
 export function resolveFrameworkNames(project: Project): string[] {
@@ -15,7 +16,8 @@ export function resolveFrameworkNames(project: Project): string[] {
   return legacy ? [legacy] : [];
 }
 
-export function resolvePackageManagerName(project: Project): string {
+/** What detection found (lockfile / tech stack), ignoring the user's pin. */
+export function resolveDetectedPackageManagerName(project: Project): string {
   const fromRegistry = projectIconRegistry.resolvePackageManagers(project);
   if (fromRegistry.length > 0) {
     return fromRegistry[0].name.toLowerCase();
@@ -24,6 +26,14 @@ export function resolvePackageManagerName(project: Project): string {
     getProjectPackageManager(project)?.toLowerCase() ??
     (project as Project & { package_manager?: string }).package_manager?.toLowerCase() ??
     'npm'
+  );
+}
+
+/** The manager Actions run with: the project's pin, else the detected one. */
+export function resolvePackageManagerName(project: Project): string {
+  return effectivePackageManager(
+    project.package_manager_override,
+    resolveDetectedPackageManagerName(project)
   );
 }
 

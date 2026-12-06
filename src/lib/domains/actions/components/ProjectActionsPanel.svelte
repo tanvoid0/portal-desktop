@@ -16,10 +16,12 @@
   import DoctorProposalCard from './DoctorProposalCard.svelte';
   import DoctorReportCard from './DoctorReportCard.svelte';
   import LastRunCard from './LastRunCard.svelte';
+  import PackageManagerPicker from './PackageManagerPicker.svelte';
   import RunHistoryCard from './RunHistoryCard.svelte';
   import PipelineRunDetail from '$lib/domains/projects/pipelines/components/PipelineRunDetail.svelte';
   import { dismissReviewPointer } from '../state/doctor.svelte';
   import { ProjectActionsState } from '../state/projectActions.svelte';
+  import { resolveDetectedPackageManagerName, resolvePackageManagerName } from '../profile';
 
   interface Props {
     project: Project;
@@ -29,6 +31,8 @@
   let { project, enabled = true }: Props = $props();
 
   const a = new ProjectActionsState(() => ({ project, enabled }));
+  const detectedPm = $derived(resolveDetectedPackageManagerName(project));
+  const currentPm = $derived(resolvePackageManagerName(project));
 
   const SUBS = ['catalog', 'history', 'generate', 'release', 'github'];
   const initialSub = page.url.searchParams.get('sub');
@@ -66,7 +70,13 @@
         · GitHub & n8n when available
       </p>
     </div>
-    <div class="flex flex-wrap gap-2">
+    <div class="flex flex-wrap items-center gap-2">
+      <PackageManagerPicker
+        pinned={project.package_manager_override}
+        detected={detectedPm}
+        disabled={a.running || a.settingPackageManager || a.doctorBusy || a.genRunning}
+        onChange={a.setPackageManager}
+      />
       <Button
         variant="outline"
         size="sm"
@@ -100,9 +110,12 @@
     <DoctorFailureCard
       {failure}
       run={a.doctorRun}
+      packageManager={currentPm}
       busy={a.doctorBusy || a.genRunning}
+      switching={a.settingPackageManager || a.running}
       onDiagnose={() => void a.diagnoseFailure(failure)}
       onOpenThread={(id) => void a.openThread(id)}
+      onSwitchPackageManager={(pm) => void a.setPackageManager(pm)}
     />
   {/if}
 

@@ -12,6 +12,8 @@ import {
 } from '$lib/domains/actions';
 import { queryClient } from '$lib/domains/shared/query';
 import { queryKeys } from '$lib/domains/shared/query/keys';
+import { logger } from '$lib/domains/shared/services/logger';
+import { setProjectPackageManagerOverride } from '$lib/domains/projects/api/projectApi';
 import { coderSession } from '$lib/domains/coder/state/coderSession.svelte.js';
 import { releaseRisk } from '../releaseGuard';
 import { isActive } from '../runActions';
@@ -28,6 +30,8 @@ import {
 } from './doctor.svelte';
 
 export type SourceFilter = 'all' | ActionSource;
+
+const log = logger.createScoped('ProjectActions');
 
 function normalizePath(path: string): string {
   return path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -49,6 +53,7 @@ export class ProjectActionsState {
   lastResult = $state<ActionRunResult | null>(null);
   runHistory = $state<RunSummary[]>([]);
   historyLoading = $state(false);
+  settingPackageManager = $state(false);
   // The run shown in the detail card; it loads and live-polls itself (QA-130).
   selectedRunId = $state<string | null>(null);
   runTerminal = $state(false);
@@ -188,12 +193,12 @@ export class ProjectActionsState {
     return normalizePath(exec.workingDirectory) === normalizePath(this.project.path);
   };
 
-  loadCatalog = async (opts?: { silent?: boolean }) => {
+  loadCatalog = async (opts?: { silent?: boolean; project?: Project }) => {
     if (!this.props().enabled) return;
     const silent = opts?.silent ?? this.actionsList.length > 0;
     if (!silent) this.loading = true;
     try {
-      const catalog = await actions.catalogForProject(this.project);
+      const catalog = await actions.catalogForProject(opts?.project ?? this.project);
       this.actionsList = catalog.actions;
       this.workflows = catalog.workflows;
       this.warnings = catalog.warnings;
@@ -202,6 +207,42 @@ export class ProjectActionsState {
       toast.error(err instanceof Error ? err.message : 'Failed to load actions catalog');
     } finally {
       this.loading = false;
+    }
+  };
+
+  /**
+   * Pins the package manager this project's Actions run with, or (null) goes
+   * back to the detected one. Resolves false when it could not be saved.
+   */
+  setPackageManager = async (packageManager: string | null): Promise<boolean> => {
+    if (this.settingPackageManager) return false;
+    const project = this.project;
+    this.settingPackageManager = true;
+    try {
+      const saved = await setProjectPackageManagerOverride(Number(project.id), packageManager);
+      if (!saved) throw new Error('Project not found');
+      await queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      // The panel is reused across projects: leave another project's state alone.
+      if (this.project.id !== project.id) return true;
+      // Every command changes with the manager, and the old failure was its preflight.
+      this.lastResult = null;
+      resetDoctorRun(project.id);
+      await this.loadCatalog({ silent: true, project: saved });
+      toast.success(
+        packageManager
+          ? `Actions now run with ${packageManager}`
+          : 'Actions use the detected package manager'
+      );
+      return true;
+    } catch (err) {
+      log.error('Failed to change the package manager', err);
+      toast.error(
+        'Could not change the package manager',
+        err instanceof Error ? err.message : String(err)
+      );
+      return false;
+    } finally {
+      this.settingPackageManager = false;
     }
   };
 

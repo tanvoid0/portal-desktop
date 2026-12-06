@@ -23,11 +23,27 @@ export interface UnifiedAction {
   /** n8n webhook / workflow id */
   webhookId?: string;
   framework?: string;
+  /** Set on a node of a fanned-out workflow (see `WorkflowPlanNode`); not on catalog actions. */
+  env?: Record<string, string>;
+  /** Absolute working directory of such a node. */
+  cwd?: string;
+  /** The `foreach` item this node runs for, injected as env var `var`. */
+  item?: { var: string; value: string };
+}
+
+/** `foreach` on a `.portal/pipeline.yml` workflow step: one node per item. */
+export interface FileForeach {
+  items?: string[];
+  /** Path, relative to the project root, of a file listing the items one per line. */
+  items_file?: string;
+  /** Env var each item is injected into (default `ITEM`). */
+  as?: string;
 }
 
 export interface UnifiedWorkflowStep {
   action: string;
   needs?: string[];
+  foreach?: FileForeach;
 }
 
 export interface UnifiedWorkflow {
@@ -116,6 +132,8 @@ export interface ActionPlanPreview {
     command: string;
     longRunning?: boolean;
     dependsOn: string[];
+    /** The `foreach` item this step runs for. */
+    item?: { var: string; value: string };
   }>;
   errors: string[];
   warnings: string[];
@@ -146,6 +164,7 @@ export interface PortalPipelineFile {
       steps: Array<{
         action: string;
         needs?: string[];
+        foreach?: FileForeach;
       }>;
     }
   >;
@@ -185,6 +204,29 @@ export interface ReleaseDescription {
   release: ReleaseSpec;
   ship: { id: string; steps: { id: string; name: string; dependsOn: string[]; command: string }[] };
   rehearse: { id: string; steps: { id: string; name: string }[] } | null;
+}
+
+/** One runtime node of a `workflow_plan`: a step, or one item of a fanned-out step. */
+export interface WorkflowPlanNode {
+  id: string;
+  name: string;
+  /** The pipeline-file action this node runs. */
+  action: string;
+  dependsOn: string[];
+  command: string;
+  /** Absolute; null when the action sets none. */
+  cwd: string | null;
+  env: Record<string, string>;
+  longRunning: boolean;
+  item: { var: string; value: string } | null;
+  /** The action is not defined in the pipeline file: run the catalog action with this id as-is. */
+  external: boolean;
+}
+
+/** Result of the `workflow_plan` command: the workflow with `foreach` expanded. */
+export interface WorkflowPlan {
+  id: string;
+  steps: WorkflowPlanNode[];
 }
 
 export interface RunSegment {

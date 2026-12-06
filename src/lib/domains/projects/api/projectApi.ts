@@ -62,6 +62,18 @@ export async function setProjectPushOk(id: number, pushOk: boolean): Promise<Pro
   return project ? normalizeProject(project as Record<string, unknown>) : null;
 }
 
+/** Pins the package manager Actions run with; null goes back to the detected one. */
+export async function setProjectPackageManagerOverride(
+  id: number,
+  packageManager: string | null
+): Promise<Project | null> {
+  const project = await invokeClient.post<unknown>('set_project_package_manager_override', {
+    id,
+    packageManager,
+  });
+  return project ? normalizeProject(project as Record<string, unknown>) : null;
+}
+
 /** Flags a project archived or active. */
 export async function setProjectArchived(id: number, archived: boolean): Promise<Project | null> {
   const project = await invokeClient.post<unknown>('set_project_archived', { id, archived });

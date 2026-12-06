@@ -19,6 +19,7 @@
   import { projectService } from '$lib/domains/projects/services/projectService';
   import type { Project } from '$lib/domains/projects/types';
   import { getProjectPackageManager } from '$lib/domains/projects/utils/display';
+  import { effectivePackageManager } from '$lib/domains/projects/utils/packageManager';
   import { toast } from '$lib/utils/toast';
   import { invokeClient } from '$lib/utils/invokeClient';
   import { setBreadcrumbs } from '$lib/domains/shared/stores/breadcrumbStore';
@@ -118,7 +119,10 @@
     const project = projects.find((p) => p.id === projectId);
     if (project?.path) {
       cwd = project.path;
-      const pm = getProjectPackageManager(project);
+      const pm = effectivePackageManager(
+        project.package_manager_override,
+        getProjectPackageManager(project)
+      );
       if (pm) packageManager = pm.toLowerCase();
     }
   }

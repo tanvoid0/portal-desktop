@@ -1,7 +1,7 @@
 ---
 id: QA-199
 title: A pipeline.yml workflow with foreach, run from the Actions catalog, runs once with no item and reports success
-status: open
+status: fixed
 severity: major
 kind: bug
 area: projects/actions
@@ -45,7 +45,56 @@ Likely place (from code): `src/lib/domains/actions/resolver.ts:72` maps workflow
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: `fileWorkflowsToUnified` (`src/lib/domains/actions/resolver.ts`) mapped each workflow
+step to `{ action, needs }` and dropped `foreach`, so the catalog ran the action once with no
+item and reported success. Only the Rust release path (`pipeline_file.rs` `build_steps`) expanded
+it.
+
+One source of truth: the Rust expansion is reused, not copied into TypeScript.
+
+- `build_steps` is now a thin mapper over a new `build_nodes` (`pipeline_file.rs`): the
+  persisted runner rows are byte-identical, so the release preview, `release_validate` and
+  release runs are unchanged (the existing tests pass untouched, plus a test that `build_nodes`
+  and `build_steps` always agree on count, ids, `dependsOn` and env).
+- New read-only RPC `workflow_plan(project_id, workflow_id)` (`ExecutionService::plan_file_workflow`,
+  `pipelines/commands.rs`, registered in `lib.rs`): strict `items_file` resolution (a missing,
+  empty or duplicated list is an error, same as a real run), absolute `cwd`, per-node `env`
+  and `item`. It writes nothing. Steps that use a built-in or custom action (not defined in the
+  file) pass through as `external` nodes, so a workflow mixing `install` with a `foreach` step
+  still works; a `foreach` on an undefined action is refused with a clear message. The
+  `release:` block's env is not applied to catalog runs.
+- `actionsService.ts` `expandFanOut`: for a local workflow with a `foreach` step, preview and
+  run use the plan's nodes (`ids` like `qa-fan:alpha`) instead of the declared steps; each node runs
+  with the item in both `env` and `${VAR}` parameters; `only` selects every node of the named
+  actions; `stopOnError` behaves as before. A `foreach` workflow with no registered project
+  (directory run), an RPC error (e.g. bad `items_file`) or an item variable that would replace a
+  built-in placeholder (`as: PROJECT_PATH`) is refused with a failed result and zero processes
+  started; the failed step's error is toasted by the panel like the circular-dependency error.
+- `pipelineFile.ts`: `foreach` is kept and structurally validated (object, list of scalars,
+  string `items_file`/`as`); emptiness and duplicates are checked only in strict (doctor verify)
+  mode so a bad list never hides the whole file, it is refused at run time with the Rust message.
+  `types.ts`, `resolver.ts`, `workflowPlan.ts` (new RPC wrapper) carry the types.
+
+Files: `src-tauri/portal-core/src/domains/projects/pipelines/services/{pipeline_file,execution_service}.rs`,
+`src-tauri/src/domains/projects/pipelines/commands.rs`, `src-tauri/src/lib.rs`,
+`src/lib/domains/actions/{actionsService,pipelineFile,resolver,types,workflowPlan}.ts`.
+
+Checks: `pnpm check` 0 errors; `pnpm lint` exit 0 (0 errors, prettier + shadcn check pass);
+`vitest run --project server src/lib/domains/{actions,projects,automation}` 26 files / 183 tests
+pass (new: `actionsService.foreach.test.ts`, `workflowPlan.test.ts`, foreach block in
+`resolver.test.ts`); `cargo check --manifest-path src-tauri/Cargo.toml` clean; portal-core
+`cargo test --lib -- pipeline_file foreach_tests` pass (inline and `items_file` fan-out, external
+passthrough, foreach on undefined action, release env gating, strict `items_file` errors,
+no DB rows written by the plan).
+
+Not covered here (needs the live app): run `node .claude/qa/scripts/QA-199.mjs` against a dev
+build; expect `item.js runs (expected 3): 3`, each with `ITEM` set, and the preview listing 3
+steps. Also try an `items_file` that is missing/empty (expect a refusal toast, nothing started)
+and the release page preview for the same file (expect the same count as before).
+
+Other: file actions' `cwd`/`env` on plain (non-foreach) catalog runs are still ignored, filed as
+QA-327. No MCP impact on existing tools; `workflow_plan` is a new read-only RPC the Portal MCP
+does not expose yet.
 
 ## Verification
 
