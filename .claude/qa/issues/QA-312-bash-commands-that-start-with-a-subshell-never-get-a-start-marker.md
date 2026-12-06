@@ -51,6 +51,14 @@ Fix (`src-tauri/portal-core/src/domains/terminal/manager.rs`, `BASH_OSC133_HOOKS
 
 Checks: `cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml domains::terminal`: 72 passed, 0 failed, 17 ignored (real Git Bash 5.2 driven through its generated rcfile and the real parser: subshell, function definition and call, `exit 5`, pipeline, `&&`, comment and empty lines, the forced pre-4.4 path, HISTCONTROL=ignoreboth + HISTTIMEFORMAT, history off, noclobber, BASH_REMATCH, here-doc, Ctrl-D, user DEBUG and EXIT traps, string and array PROMPT_COMMAND, a PS0 replaced later, promptvars off later, set -eu, extdebug). Real ConPTY (`-- --ignored --test-threads=1`): `hooked_tab_tests::git_bash_tab_reports_subshells_function_definitions_and_exit` passes (7 commands reported once each with the right code, the subshell's output inside its block), and `git_bash_tab_tests` (Git Bash tab, QA-309/321 cursor-reply tests) all pass. Reviewed by the `reviewer` agent; its findings (stale name with history off, promptvars off at runtime, user EXIT trap seeing `$?`=0, noclobber, BASH_REMATCH, Ctrl-D, here-doc titles) are fixed and each has a test. Also fixes QA-315. Side effects: a `$(__git_ps1)` firing under extdebug no longer opens a phantom block in PS0 mode (QA-316, not verified live); a bash `exit` block now completes (QA-313 for bash only: the other shells are untouched).
 
+Follow-up after an independent review (later commits on the same branch):
+- PS0 prints its start only while `__portal_osc133_ready` is set, which only `arm` sets. Before, a PROMPT_COMMAND assigned after load (`source ~/.bashrc`) dropped our entries and every later command got a start with no end (a spinner each). Now nothing after it is reported; the line that assigned it still stays open until the shell exits, as before this branch.
+- With stderr (where PS0 is printed) no longer going where stdout does (`2>/dev/null`, a stderr colouring filter), `arm` takes PS0 out and the DEBUG trap opens the blocks again.
+- No unset variable is read under `set -u` when the history scratch file cannot be written.
+- The scratch file `<rcfile>.hist` is created by the app (mode 0600 on unix) and emptied after each read, so a command line does not stay on disk. The mode assertion is unix-only and has not run on this Windows machine.
+- The QA-312 bash test leaves its comment line out below bash 4.4.
+
+
 Needs a live run (tester): see the hand-off note; summary: in a Git Bash tab type `(exit 3)`, `echo qa312-after-1`, `ls | grep x`, `false`, `f() { echo f; }`, `f`, `(echo out; exit 2)`, then `exit 5`: every row of History completes once with the right code, blocks are titled with what was typed, `out` is inside its block.
 
 ## Verification

@@ -1039,9 +1039,10 @@ fn bash_osc133_rcfile(system_bashrc: bool) -> String {
 ///   in a command word is shown as a real ESC by `$BASH_COMMAND`, and a user's DEBUG
 ///   trap that prints it would forge a marker). Older bash, or `shopt -u promptvars`,
 ///   has no PS0 and keeps the DEBUG trap as the start. So does, from the next prompt
-///   on, a shell that switched `promptvars` off, replaced PS0, or no longer sends
-///   stderr, where PS0 is printed, to the same place as stdout (`2>/dev/null`, a
-///   stderr colouring filter): `arm` notices and takes our PS0 out.
+///   on, a shell that switched `promptvars` off, replaced PS0, or in a terminal sends
+///   stderr, where PS0 is printed, to something that is not one (`2>/dev/null`, a
+///   stderr colouring filter): `arm` notices and takes our PS0 out. (Comparing fd 1
+///   and 2 with `-ef` does not work in Git Bash: two handles of one console differ.)
 /// - The DEBUG trap fires for each simple command (every pipeline stage, every
 ///   `&&` operand), so `__portal_osc133_ready` lets only the first one after a
 ///   prompt name the command; a second `C` would rename a block. Everything the
@@ -1164,7 +1165,7 @@ __portal_osc133_precmd() {
 
 __portal_osc133_arm() {
   if [ "$__portal_osc133_ps0" = 1 ]; then
-    if ! shopt -q promptvars || ! [ /dev/fd/1 -ef /dev/fd/2 ]; then
+    if ! shopt -q promptvars || { [ -t 1 ] && ! [ -t 2 ]; }; then
       PS0=${PS0-}
       PS0=${PS0//"$__portal_osc133_ps0text"/}
       __portal_osc133_ps0=0
@@ -2075,25 +2076,6 @@ mod shell_kind_tests {
             "{:?}",
             run.events
         );
-    }
-
-    #[test]
-    fn bash_hooks_start_blocks_from_the_trap_when_stderr_goes_elsewhere() {
-        let Some(bash) = test_bash() else {
-            return;
-        };
-        // PS0 is written to stderr, `C` and `B` to stdout: with stderr redirected the
-        // start never arrived and every command was left with an end alone.
-        let expected = [done("false", 1), done("(exit 3)", 3), done("exit 4", 4)];
-        let from_rc = run_through_bash(&bash, "exec 2>/dev/null\n", "false\n(exit 3)\nexit 4\n");
-        assert_eq!(from_rc.completed(), expected, "{:?}", from_rc.events);
-        assert_eq!(from_rc.started(), 3, "{:?}", from_rc.events);
-
-        let typed = run_through_bash(&bash, "", "exec 2>/dev/null\nfalse\n(exit 3)\nexit 4\n");
-        let mut after_exec = vec![done("exec 2>/dev/null", 0)];
-        after_exec.extend(expected);
-        assert_eq!(typed.completed(), after_exec, "{:?}", typed.events);
-        assert_eq!(typed.started(), 4, "{:?}", typed.events);
     }
 
     #[test]
@@ -3765,6 +3747,35 @@ mod hooked_tab_tests {
         ps_tab_reports_each_command("powershell.exe").await;
     }
 
+    /// Types `lines` into a Git Bash tab, each once the one before is reported (a late
+    /// report must not be mistaken), and checks each got one start, its text and status.
+    async fn reports_each(tab: &HookedTab, lines: &[(&str, i64)]) -> Result<(), String> {
+        tab.wait_for("the first prompt", Duration::from_secs(30), |e| {
+            e.output().contains("133;B;0")
+        })
+        .await?;
+        for (line, _) in lines {
+            let before = tab.events.completed().len();
+            tab.type_line(line).await;
+            tab.wait_for(line, Duration::from_secs(30), |e| {
+                e.completed().len() > before
+            })
+            .await?;
+        }
+        let completed = tab.events.completed();
+        let want: Vec<_> = lines
+            .iter()
+            .map(|(line, code)| (line.to_string(), Some(*code)))
+            .collect();
+        if completed != want {
+            return Err(format!("unexpected reports: {completed:?}"));
+        }
+        if tab.events.started() != lines.len() {
+            return Err(format!("{} starts", tab.events.started()));
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     #[ignore = "spawns Git Bash in a ConPTY"]
     async fn git_bash_tab_reports_subshells_function_definitions_and_exit() {
@@ -3774,40 +3785,21 @@ mod hooked_tab_tests {
         }
         let tab = HookedTab::start("bash.exe").await;
         let outcome = async {
-            tab.wait_for("the first prompt", Duration::from_secs(30), |e| {
-                e.output().contains("133;B;0")
-            })
+            reports_each(
+                &tab,
+                &[
+                    ("(exit 3)", 3),
+                    ("echo qa312-after-1", 0),
+                    ("true | false", 1),
+                    ("f() { echo from-f; }", 0),
+                    ("f", 0),
+                    ("(echo from-subshell; exit 2)", 2),
+                    ("exit 5", 5),
+                ],
+            )
             .await?;
-            // Each line only once the one before is reported: the typed text is what the
-            // History rows are matched on, and a late report must not be mistaken.
-            let lines = [
-                ("(exit 3)", 3),
-                ("echo qa312-after-1", 0),
-                ("true | false", 1),
-                ("f() { echo from-f; }", 0),
-                ("f", 0),
-                ("(echo from-subshell; exit 2)", 2),
-                ("exit 5", 5),
-            ];
-            for (line, _) in lines {
-                let before = tab.events.completed().len();
-                tab.type_line(line).await;
-                tab.wait_for(line, Duration::from_secs(30), |e| {
-                    e.completed().len() > before
-                })
-                .await?;
-            }
-            let completed = tab.events.completed();
-            let want: Vec<_> = lines
-                .iter()
-                .map(|(line, code)| (line.to_string(), Some(*code)))
-                .collect();
-            if completed != want {
-                return Err(format!("unexpected reports: {completed:?}"));
-            }
-            if tab.events.started() != 7 {
-                return Err(format!("expected 7 starts, got {}", tab.events.started()));
-            }
+            // Inside the block only when PS0 opened it, so the stderr check in `arm`
+            // takes a real tab for what it is.
             let sub = tab
                 .events
                 .block_output("(echo from-subshell; exit 2)")
@@ -3822,5 +3814,25 @@ mod hooked_tab_tests {
         .await;
         tab.close().await;
         outcome.expect("every command, `exit` included, is reported once");
+    }
+
+    /// PS0 is printed on stderr, `C` and `B` on stdout: once stderr is sent elsewhere the
+    /// DEBUG trap has to open the blocks again, or each command is left with an end alone.
+    /// Needs a real terminal, since the check is whether fd 2 is one.
+    #[tokio::test]
+    #[ignore = "spawns Git Bash in a ConPTY"]
+    async fn git_bash_tab_keeps_reporting_when_stderr_is_redirected() {
+        if find_git_bash().is_none() {
+            eprintln!("skipped: Git Bash is not installed");
+            return;
+        }
+        let tab = HookedTab::start("bash.exe").await;
+        let outcome = reports_each(
+            &tab,
+            &[("exec 2>/dev/null", 0), ("false", 1), ("(exit 3)", 3)],
+        )
+        .await;
+        tab.close().await;
+        outcome.expect("commands are still reported with stderr gone");
     }
 }
