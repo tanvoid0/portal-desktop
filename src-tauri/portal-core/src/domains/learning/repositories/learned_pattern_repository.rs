@@ -110,6 +110,11 @@ impl LearnedPatternRepository {
         Ok(())
     }
 
+    /// Delete every pattern, protected ones included. Returns how many went.
+    pub async fn delete_all(db: &DatabaseConnection) -> Result<u64, sea_orm::DbErr> {
+        Ok(Entity::delete_many().exec(db).await?.rows_affected)
+    }
+
     /// Find or create pattern by matching pattern_data
     pub async fn find_or_create(
         db: &DatabaseConnection,

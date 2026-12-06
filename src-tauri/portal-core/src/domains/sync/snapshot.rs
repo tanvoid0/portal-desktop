@@ -9,13 +9,14 @@ use std::path::{Path, PathBuf};
 
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use sea_orm_migration::MigratorTrait;
 
 use super::paths;
 use crate::domains::credentials::services::encryption_service::{
     EncryptionService, PBKDF2_ITERATIONS,
 };
+use crate::domains::learning::services::learning_settings::{GLOBAL, SYNC_LEARNED_PATTERNS};
 use crate::{log_info, log_warn};
 
 pub const MAGIC: &[u8; 6] = b"PSNAP1";
@@ -48,6 +49,37 @@ pub const VOLATILE_TABLES: &[&str] = &[
     "learning_events",          // learning telemetry
 ];
 
+/// Emptied as well unless the user switched "Include learned patterns in the Online sync
+/// backup" on (Settings > Learning, default off): it holds Terminal command text.
+const LEARNED_TABLE: &str = "learned_patterns";
+
+/// The switch as saved in the DB being copied. Anything but a readable `true` leaves the
+/// learned patterns out.
+fn include_learned_patterns(copy: &Connection) -> bool {
+    let saved = copy
+        .query_row(
+            "SELECT preference_value FROM user_preferences
+             WHERE preference_type = ?1 AND context = ?2",
+            [SYNC_LEARNED_PATTERNS, GLOBAL],
+            |r| r.get::<_, String>(0),
+        )
+        .optional();
+    match saved {
+        Ok(value) => value
+            .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
+            .and_then(|v| v.get("enabled")?.as_bool())
+            .unwrap_or(false),
+        Err(e) => {
+            log_warn!(
+                "Sync",
+                "could not read the learned-patterns switch, leaving them out: {}",
+                e
+            );
+            false
+        }
+    }
+}
+
 pub fn db_path(data_dir: &Path) -> PathBuf {
     data_dir.join(DB_FILE)
 }
@@ -65,7 +97,7 @@ fn err<E: std::fmt::Display>(ctx: &'static str) -> impl FnOnce(E) -> String {
 }
 
 /// VACUUM INTO a temp copy of the live DB, record this device's project paths in the copy,
-/// empty the volatile tables, re-VACUUM, gzip.
+/// empty the volatile tables (and learned patterns unless switched on), re-VACUUM, gzip.
 pub fn build_gzipped_copy(live: &Path, device_id: &str) -> Result<Vec<u8>, String> {
     let tmp = live.with_extension(format!("sync-{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| {
@@ -78,7 +110,8 @@ pub fn build_gzipped_copy(live: &Path, device_id: &str) -> Result<Vec<u8>, Strin
         }
         let copy = Connection::open(&tmp).map_err(err("open snapshot copy"))?;
         paths::record_device_paths(&copy, device_id).map_err(err("record project paths"))?;
-        for t in VOLATILE_TABLES {
+        let learned = (!include_learned_patterns(&copy)).then_some(&LEARNED_TABLE);
+        for t in VOLATILE_TABLES.iter().chain(learned) {
             let exists: bool = copy
                 .query_row(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
@@ -391,6 +424,119 @@ mod tests {
         assert!(std::fs::read_dir(dir.path())
             .unwrap()
             .all(|e| !e.unwrap().file_name().to_string_lossy().contains("sync-")));
+    }
+
+    // Learned patterns in the backup: real schema, since the switch is a preference row.
+
+    use crate::database::DatabaseManager;
+    use crate::domains::learning::services::{LearningService, LearningSettings, MemoryManager};
+
+    const SECRET: &str = "deploy --token hunter2-do-not-upload";
+
+    /// A live DB where Portal learned one Terminal command (pattern and activity entry).
+    async fn learned_db() -> (DatabaseManager, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = DatabaseManager::new(dir.path().to_path_buf()).await.unwrap();
+        let db = mgr.get_connection();
+        let svc = LearningService::with_default();
+        let data = serde_json::json!({ "command": SECRET });
+        svc.learn_pattern(db, "command".into(), data.clone(), None)
+            .await
+            .unwrap();
+        svc.record_event(db, "command_executed".into(), data, None, None)
+            .await
+            .unwrap();
+        (mgr, dir)
+    }
+
+    /// The SQLite file inside a gzipped snapshot copy, written to `out`.
+    fn unpack(gz: &[u8], out: &Path) -> Vec<u8> {
+        let mut raw = Vec::new();
+        GzDecoder::new(gz).read_to_end(&mut raw).unwrap();
+        std::fs::write(out, &raw).unwrap();
+        raw
+    }
+
+    fn rows(db: &Path, table: &str) -> i64 {
+        Connection::open(db)
+            .unwrap()
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// Whether the secret text is anywhere in the file, rows or free pages.
+    fn leaks(raw: &[u8]) -> bool {
+        raw.windows(SECRET.len()).any(|w| w == SECRET.as_bytes())
+    }
+
+    #[tokio::test]
+    async fn learned_patterns_stay_home_unless_switched_on() {
+        let (mgr, dir) = learned_db().await;
+        let db = mgr.get_connection();
+        let live = db_path(dir.path());
+        let out = dir.path().join("out.db");
+
+        // Default: off. Not in the rows and not left in the file's bytes.
+        let raw = unpack(&build_gzipped_copy(&live, "dev").unwrap(), &out);
+        assert_eq!(rows(&out, "learned_patterns"), 0);
+        assert!(!leaks(&raw));
+        assert_eq!(rows(&live, "learned_patterns"), 1, "the live DB keeps them");
+
+        LearningSettings::set_sync_includes_patterns(db, true)
+            .await
+            .unwrap();
+        unpack(&build_gzipped_copy(&live, "dev").unwrap(), &out);
+        assert_eq!(rows(&out, "learned_patterns"), 1);
+        assert_eq!(rows(&out, "learning_events"), 0, "activity never goes");
+
+        LearningSettings::set_sync_includes_patterns(db, false)
+            .await
+            .unwrap();
+        let raw = unpack(&build_gzipped_copy(&live, "dev").unwrap(), &out);
+        assert_eq!(rows(&out, "learned_patterns"), 0);
+        assert!(!leaks(&raw));
+    }
+
+    #[tokio::test]
+    async fn a_forgotten_item_is_not_in_the_next_backup() {
+        let (mgr, dir) = learned_db().await;
+        let db = mgr.get_connection();
+        let live = db_path(dir.path());
+        let out = dir.path().join("out.db");
+        LearningSettings::set_sync_includes_patterns(db, true)
+            .await
+            .unwrap();
+        assert!(leaks(&unpack(&build_gzipped_copy(&live, "dev").unwrap(), &out)));
+
+        let id: i32 = Connection::open(&live)
+            .unwrap()
+            .query_row("SELECT id FROM learned_patterns", [], |r| r.get(0))
+            .unwrap();
+        MemoryManager::new().forget_pattern(db, id).await.unwrap();
+
+        let raw = unpack(&build_gzipped_copy(&live, "dev").unwrap(), &out);
+        assert_eq!(rows(&out, "learned_patterns"), 0);
+        assert!(!leaks(&raw));
+    }
+
+    /// A backup made before the switch existed carries patterns and no switch row.
+    #[tokio::test]
+    async fn restoring_an_older_backup_with_patterns_still_brings_them_back() {
+        let (_mgr, dir) = learned_db().await;
+        let copy = dir.path().join("old.db");
+        Connection::open(db_path(dir.path()))
+            .unwrap()
+            .execute("VACUUM INTO ?1", [copy.to_string_lossy().as_ref()])
+            .unwrap();
+        let blob = seal(&gzip(&std::fs::read(&copy).unwrap()).unwrap(), "pw").unwrap();
+
+        let other = tempfile::tempdir().unwrap();
+        let meta = RestoreMeta {
+            base_version: 1,
+            last_synced_at: None,
+        };
+        stage_restore(other.path(), &blob, "pw", "dev-2", &meta).unwrap();
+        assert_eq!(rows(&pending_path(other.path()), "learned_patterns"), 1);
     }
 
     #[test]

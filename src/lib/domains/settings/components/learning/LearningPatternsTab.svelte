@@ -1,12 +1,14 @@
-<!-- What Portal has learned, as readable rows with search, a kind filter and a keep toggle. -->
+<!-- What Portal has learned, as readable rows with search, a kind filter, a protect switch and Forget this. -->
 <script lang="ts">
   import { Card } from '$lib/components/ui/card';
   import { Input } from '$lib/components/ui/input';
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
+  import { Switch } from '$lib/components/ui/switch';
+  import { Label } from '$lib/components/ui/label';
   import Select from '$lib/components/ui/select.svelte';
   import type { LearnedPattern } from '$lib/domains/learning';
-  import Star from '~icons/fa6-solid/star';
+  import Trash from '~icons/fa6-solid/trash';
   import TrendingUp from '~icons/fa6-solid/arrow-trend-up';
   import Clock from '~icons/fa6-solid/clock';
   import CheckCircle2 from '~icons/fa6-solid/circle-check';
@@ -26,9 +28,10 @@
   interface Props {
     patterns: LearnedPattern[];
     onToggleImportant: (id: number, isImportant: boolean) => void;
+    onForget: (id: number) => void;
   }
 
-  const { patterns, onToggleImportant }: Props = $props();
+  const { patterns, onToggleImportant, onForget }: Props = $props();
 
   let kind = $state('all');
   let searchQuery = $state('');
@@ -93,64 +96,66 @@
   <div class="max-h-[600px] space-y-2 overflow-y-auto">
     {#each filteredRows as { pattern, view, group } (pattern.id)}
       <Card class="p-4">
-        <div class="flex items-start justify-between gap-4">
-          <div class="min-w-0 flex-1 space-y-2">
-            <div class="flex flex-wrap items-center gap-2">
-              <Badge variant="outline">{kindLabel(group)}</Badge>
-              {#if pattern.is_important}
-                <Badge variant="default" class="bg-yellow-500">
-                  <Star class="mr-1 h-3 w-3" />
-                  Protected from cleanup
-                </Badge>
-              {/if}
-            </div>
-            <p class="text-sm font-medium break-words">{view.summary}</p>
-            <p class="text-xs text-muted-foreground">
-              {#if view.appliesTo}{view.appliesTo} &middot;
-              {/if}
-              {#if view.usedFor}
-                Used for: {view.usedFor}
-              {:else}
-                Recorded only: not used for suggestions yet
-              {/if}
-            </p>
-            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              <div class="flex items-center gap-1">
-                <TrendingUp class="h-3 w-3" />
-                {timesSeen(pattern.frequency)}
-              </div>
-              <!-- Confidence is the kept-vs-changed share of suggestions. A row nothing reads
-                   back is never suggested, so it stays at the 100% default: not worth showing. -->
-              {#if view.usedFor}
-                <div class="flex items-center gap-1">
-                  {#if confidenceLevel(pattern.success_rate) === 'low'}
-                    <XCircle class="h-3 w-3 text-red-500" />
-                  {:else}
-                    <CheckCircle2 class="h-3 w-3 text-green-500" />
-                  {/if}
-                  {confidenceLabel(pattern.success_rate)}
-                </div>
-              {/if}
-              {#if pattern.last_used}
-                <div class="flex items-center gap-1">
-                  <Clock class="h-3 w-3" />
-                  Last used {formatDate(pattern.last_used)}
-                </div>
-              {/if}
-            </div>
-            <RawData data={pattern.pattern_data} />
+        <div class="min-w-0 space-y-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">{kindLabel(group)}</Badge>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onclick={() => onToggleImportant(pattern.id, !pattern.is_important)}
-            title={pattern.is_important ? 'Allow cleanup to remove this' : 'Protect from cleanup'}
-            aria-label={pattern.is_important
-              ? 'Allow cleanup to remove this'
-              : 'Protect from cleanup'}
-          >
-            <Star class="h-4 w-4" fill={pattern.is_important ? 'currentColor' : 'none'} />
-          </Button>
+          <p class="text-sm font-medium break-words">{view.summary}</p>
+          <p class="text-xs text-muted-foreground">
+            {#if view.appliesTo}{view.appliesTo} &middot;
+            {/if}
+            {#if view.usedFor}
+              Used for: {view.usedFor}
+            {:else}
+              Recorded only: not used for suggestions yet
+            {/if}
+          </p>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <div class="flex items-center gap-1">
+              <TrendingUp class="h-3 w-3" />
+              {timesSeen(pattern.frequency)}
+            </div>
+            <!-- Confidence is the kept-vs-changed share of suggestions. A row nothing reads
+                   back is never suggested, so it stays at the 100% default: not worth showing. -->
+            {#if view.usedFor}
+              <div class="flex items-center gap-1">
+                {#if confidenceLevel(pattern.success_rate) === 'low'}
+                  <XCircle class="h-3 w-3 text-red-500" />
+                {:else}
+                  <CheckCircle2 class="h-3 w-3 text-green-500" />
+                {/if}
+                {confidenceLabel(pattern.success_rate)}
+              </div>
+            {/if}
+            {#if pattern.last_used}
+              <div class="flex items-center gap-1">
+                <Clock class="h-3 w-3" />
+                Last used {formatDate(pattern.last_used)}
+              </div>
+            {/if}
+          </div>
+          <RawData data={pattern.pattern_data} />
+          <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+            <div class="flex items-center gap-2">
+              <Switch
+                id="protect-{pattern.id}"
+                bind:checked={
+                  () => pattern.is_important === true, (on) => onToggleImportant(pattern.id, on)
+                }
+              />
+              <Label for="protect-{pattern.id}" class="text-xs">Protect from cleanup</Label>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              class="text-destructive hover:text-destructive"
+              onclick={() => onForget(pattern.id)}
+              aria-label="Forget this: {view.summary}"
+            >
+              <Trash class="mr-2 h-3 w-3" />
+              Forget this
+            </Button>
+          </div>
         </div>
       </Card>
     {/each}

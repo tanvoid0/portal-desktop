@@ -13,9 +13,11 @@ import type {
   RecordLearningEventRequest,
   LearnPatternRequest,
   LearnPreferenceRequest,
+  ForgetSummary,
 } from '$lib/domains/learning/types';
 import { logger } from '$lib/domains/shared/services/logger';
 import { cache } from '$lib/domains/shared/services/cache';
+import { forgetAllLearning, forgetLearnedPattern } from '../api/learningDataApi';
 import { memoryService } from './memoryService';
 
 const log = logger.createScoped('LearningService');
@@ -279,6 +281,31 @@ class LearningService {
       });
     } catch (error) {
       log.error('Failed to mark pattern as important', error);
+      throw error;
+    }
+  }
+
+  /** Delete one learned item (and the activity entries holding the same data). */
+  async forgetPattern(patternId: number): Promise<void> {
+    try {
+      await forgetLearnedPattern(patternId);
+      log.info('Forgot a learned item', { pattern_id: patternId });
+      this.invalidateSuggestions();
+    } catch (error) {
+      log.error('Failed to forget a learned item', error);
+      throw error;
+    }
+  }
+
+  /** Delete everything Portal learned. The user's learning settings stay. */
+  async forgetEverything(): Promise<ForgetSummary> {
+    try {
+      const summary = await forgetAllLearning();
+      log.info('Forgot everything learned', summary);
+      this.invalidateSuggestions();
+      return summary;
+    } catch (error) {
+      log.error('Failed to forget what was learned', error);
       throw error;
     }
   }

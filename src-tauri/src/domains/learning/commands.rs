@@ -328,6 +328,47 @@ pub async fn get_cleanup_preview(
     }))
 }
 
+/// Delete one learned item ("Forget this").
+#[portal_rpc_macro::rpc]
+pub async fn forget_learned_pattern(
+    pattern_id: i32,
+    db_manager: tauri::State<'_, Arc<DatabaseManager>>,
+) -> Result<(), String> {
+    let db = db_manager.get_connection();
+    MemoryManager::new().forget_pattern(&db, pattern_id).await
+}
+
+/// Delete everything Portal learned; the user's learning settings stay.
+#[portal_rpc_macro::rpc]
+pub async fn forget_all_learning(
+    db_manager: tauri::State<'_, Arc<DatabaseManager>>,
+) -> Result<Value, String> {
+    let db = db_manager.get_connection();
+    let stats = MemoryManager::new().forget_everything(&db).await?;
+    Ok(json!({
+        "events_deleted": stats.events_deleted,
+        "patterns_deleted": stats.patterns_deleted,
+        "preferences_deleted": stats.preferences_deleted,
+    }))
+}
+
+#[portal_rpc_macro::rpc]
+pub async fn get_sync_learned_patterns(
+    db_manager: tauri::State<'_, Arc<DatabaseManager>>,
+) -> Result<bool, String> {
+    let db = db_manager.get_connection();
+    LearningSettings::sync_includes_patterns(&db).await
+}
+
+#[portal_rpc_macro::rpc]
+pub async fn set_sync_learned_patterns(
+    enabled: bool,
+    db_manager: tauri::State<'_, Arc<DatabaseManager>>,
+) -> Result<(), String> {
+    let db = db_manager.get_connection();
+    LearningSettings::set_sync_includes_patterns(&db, enabled).await
+}
+
 #[portal_rpc_macro::rpc]
 pub async fn mark_pattern_important(
     pattern_id: i32,

@@ -918,6 +918,10 @@ pub fn run() {
             domains::learning::commands::get_all_patterns,
             domains::learning::commands::get_recent_events,
             domains::learning::commands::get_all_preferences,
+            domains::learning::commands::forget_learned_pattern,
+            domains::learning::commands::forget_all_learning,
+            domains::learning::commands::get_sync_learned_patterns,
+            domains::learning::commands::set_sync_learned_patterns,
             // Autonomy commands
             domains::autonomy::commands::evaluate_autonomous_action,
             domains::autonomy::commands::record_autonomous_action_outcome,

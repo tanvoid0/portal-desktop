@@ -1,6 +1,7 @@
 use crate::domains::learning::repositories::{
     LearnedPatternRepository, LearningEventRepository, UserPreferenceRepository,
 };
+use crate::domains::learning::services::learning_settings::SETTING_PREFERENCES;
 use sea_orm::DatabaseConnection;
 
 // Import logger macros
@@ -115,15 +116,68 @@ impl MemoryManager {
         }
 
         // Clean up low-quality patterns
-        if let Err(e) = self.cleanup_low_quality_patterns(db).await {
-            log_warn!("Learning", "Failed to clean low-quality patterns: {}", e);
+        match self.cleanup_low_quality_patterns(db).await {
+            Ok(count) => stats.patterns_deleted = count,
+            Err(e) => log_warn!("Learning", "Failed to clean low-quality patterns: {}", e),
         }
 
         // Consolidate similar patterns
-        if let Err(e) = self.consolidate_patterns(db).await {
-            log_warn!("Learning", "Failed to consolidate patterns: {}", e);
+        match self.consolidate_patterns(db).await {
+            Ok(count) => stats.patterns_consolidated = count,
+            Err(e) => log_warn!("Learning", "Failed to consolidate patterns: {}", e),
         }
 
+        Ok(stats)
+    }
+
+    /// Forget one learned item, because the user asked: protected or not. Activity entries
+    /// holding exactly the same data (a Terminal command, say) go with it, or the text the
+    /// user wanted gone would still be stored. An id that no longer exists is not an error.
+    pub async fn forget_pattern(
+        &self,
+        db: &DatabaseConnection,
+        pattern_id: i32,
+    ) -> Result<(), String> {
+        let pattern = LearnedPatternRepository::get_by_id(db, pattern_id)
+            .await
+            .map_err(|e| format!("Failed to read the learned item: {}", e))?;
+        let Some(pattern) = pattern else {
+            return Ok(());
+        };
+        // Events first: if this fails the item is still listed, so it can be retried.
+        LearningEventRepository::delete_with_data(db, &pattern.pattern_data)
+            .await
+            .map_err(|e| format!("Failed to delete its activity entries: {}", e))?;
+        LearnedPatternRepository::delete(db, pattern_id)
+            .await
+            .map_err(|e| format!("Failed to delete the learned item: {}", e))
+    }
+
+    /// Forget everything Portal learned: patterns, activity and learned preferences. The
+    /// user's own settings stay. Future sync backups are copies of this database, so what
+    /// is deleted here is not in them.
+    pub async fn forget_everything(&self, db: &DatabaseConnection) -> Result<ForgetStats, String> {
+        let stats = ForgetStats {
+            events_deleted: LearningEventRepository::delete_all(db)
+                .await
+                .map_err(|e| format!("Failed to delete the activity history: {}", e))?,
+            patterns_deleted: LearnedPatternRepository::delete_all(db)
+                .await
+                .map_err(|e| format!("Failed to delete learned items: {}", e))?,
+            preferences_deleted: UserPreferenceRepository::delete_all_except(
+                db,
+                SETTING_PREFERENCES,
+            )
+            .await
+            .map_err(|e| format!("Failed to delete learned preferences: {}", e))?,
+        };
+        log_info!(
+            "Learning",
+            "Forgot everything: {} patterns, {} events, {} preferences",
+            stats.patterns_deleted,
+            stats.events_deleted,
+            stats.preferences_deleted
+        );
         Ok(stats)
     }
 
@@ -169,7 +223,7 @@ impl MemoryManager {
 
     /// Clean up patterns with low success rate or low frequency
     /// Never deletes patterns marked as important
-    async fn cleanup_low_quality_patterns(&self, db: &DatabaseConnection) -> Result<(), String> {
+    async fn cleanup_low_quality_patterns(&self, db: &DatabaseConnection) -> Result<u64, String> {
         // Get all patterns
         let patterns = LearnedPatternRepository::get_all(db)
             .await
@@ -200,11 +254,11 @@ impl MemoryManager {
             log_info!("Learning", "Cleaned {} low-quality patterns", deleted);
         }
 
-        Ok(())
+        Ok(deleted)
     }
 
     /// Consolidate similar patterns (merge duplicates)
-    async fn consolidate_patterns(&self, db: &DatabaseConnection) -> Result<(), String> {
+    async fn consolidate_patterns(&self, db: &DatabaseConnection) -> Result<u64, String> {
         // Group patterns by type and context
         let patterns = LearnedPatternRepository::get_all(db)
             .await
@@ -313,7 +367,7 @@ impl MemoryManager {
             );
         }
 
-        Ok(())
+        Ok(consolidated)
     }
 
     /// Get memory usage statistics
@@ -340,6 +394,14 @@ impl MemoryManager {
             max_patterns_per_type: self.max_patterns_per_type,
         })
     }
+}
+
+/// How much "Forget everything" removed.
+#[derive(Default, Debug)]
+pub struct ForgetStats {
+    pub events_deleted: u64,
+    pub patterns_deleted: u64,
+    pub preferences_deleted: u64,
 }
 
 #[derive(Default, Debug)]
@@ -370,5 +432,112 @@ pub struct MemoryStats {
 impl Default for MemoryManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::DatabaseManager;
+    use crate::domains::learning::services::{LearningService, LearningSettings};
+    use serde_json::json;
+
+    async fn temp_db() -> (DatabaseManager, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(dir.path().to_path_buf()).await.unwrap();
+        (db, dir)
+    }
+
+    /// What the collector writes for one Terminal command.
+    async fn ran(db: &DatabaseConnection, command: &str) -> i32 {
+        let svc = LearningService::with_default();
+        let data = json!({ "command": command });
+        let id = svc
+            .learn_pattern(db, "command".into(), data.clone(), None)
+            .await
+            .unwrap();
+        svc.record_event(db, "command_executed".into(), data, None, None)
+            .await
+            .unwrap();
+        id
+    }
+
+    async fn left(db: &DatabaseConnection) -> (Vec<String>, Vec<String>) {
+        let patterns = LearnedPatternRepository::get_all(db).await.unwrap();
+        let events = LearningEventRepository::get_all(db).await.unwrap();
+        (
+            patterns.into_iter().map(|p| p.pattern_data).collect(),
+            events.into_iter().map(|e| e.event_data).collect(),
+        )
+    }
+
+    #[tokio::test]
+    async fn forgetting_one_item_removes_it_and_its_activity_only() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        let secret = ran(db, "secret").await;
+        ran(db, "ls").await;
+        // Protected from cleanup is not protected from the user.
+        LearnedPatternRepository::mark_important(db, secret, true)
+            .await
+            .unwrap();
+        // Forgetting works while learning is off.
+        LearningSettings::set_enabled(db, false).await.unwrap();
+
+        MemoryManager::new().forget_pattern(db, secret).await.unwrap();
+
+        let kept = vec![r#"{"command":"ls"}"#.to_string()];
+        assert_eq!(left(db).await, (kept.clone(), kept));
+        // Already gone is not an error.
+        MemoryManager::new().forget_pattern(db, secret).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn forgetting_everything_keeps_the_users_settings() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        ran(db, "secret").await;
+        ran(db, "ls").await;
+        LearningService::with_default()
+            .learn_preference(db, "sdk_version".into(), None, json!({"v": 1}), None)
+            .await
+            .unwrap();
+        LearningSettings::set_enabled(db, false).await.unwrap();
+        LearningSettings::set_sync_includes_patterns(db, true)
+            .await
+            .unwrap();
+
+        let stats = MemoryManager::new().forget_everything(db).await.unwrap();
+
+        assert_eq!(
+            (
+                stats.patterns_deleted,
+                stats.events_deleted,
+                stats.preferences_deleted
+            ),
+            (2, 2, 1)
+        );
+        assert_eq!(left(db).await, (vec![], vec![]));
+        assert!(!LearningSettings::is_enabled(db).await.unwrap());
+        assert!(LearningSettings::sync_includes_patterns(db).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn cleanup_reports_the_learned_items_it_removed() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        let id = ran(db, "rejected").await;
+        ran(db, "kept").await;
+        // Kept once in ten uses: under the bar the preview and the cleanup share.
+        let row = LearnedPatternRepository::get_by_id(db, id).await.unwrap().unwrap();
+        let mut weak: crate::entities::learned_pattern::ActiveModel = row.into();
+        weak.success_rate = sea_orm::Set(0.1);
+        sea_orm::ActiveModelTrait::update(weak, db).await.unwrap();
+
+        let manager = MemoryManager::new();
+        let preview = manager.get_cleanup_preview(db).await.unwrap();
+        assert_eq!(preview.patterns_to_delete, 1);
+        assert_eq!(manager.cleanup(db).await.unwrap().patterns_deleted, 1);
+        assert_eq!(left(db).await.0, vec![r#"{"command":"kept"}"#.to_string()]);
     }
 }

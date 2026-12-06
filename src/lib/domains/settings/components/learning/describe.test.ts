@@ -5,6 +5,7 @@ import {
   confidenceLevel,
   describeEvent,
   describePattern,
+  forgottenText,
   kindLabel,
   parseContext,
   patternGroup,
@@ -253,6 +254,20 @@ describe('describeEvent', () => {
   it('describes a Terminal command', () => {
     expect(describeEvent(event({ event_data: { command: 'ls' } })).summary).toBe(
       'Ran “ls” in the Terminal'
+    );
+  });
+});
+
+describe('forgottenText', () => {
+  it('says what was removed, with singulars', () => {
+    expect(forgottenText({ patterns: 12, events: 1, preferences: 0 })).toBe(
+      'Forgot 12 learned items, 1 activity entry'
+    );
+  });
+
+  it('does not claim a removal when there was nothing', () => {
+    expect(forgottenText({ patterns: 0, events: 0, preferences: 0 })).toBe(
+      'There was nothing to forget'
     );
   });
 });

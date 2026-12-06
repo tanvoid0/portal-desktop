@@ -1,6 +1,6 @@
 <!-- Learning dashboard: what Portal learned, the activity it noted, and stored preferences. -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import { Separator } from '$lib/components/ui/separator';
   import { Button } from '$lib/components/ui/button';
   import { Tabs, TabsList, TabsTrigger, TabsContent } from '$lib/components/ui/tabs';
@@ -13,6 +13,7 @@
   import { logger } from '$lib/domains/shared/services/logger';
   import { toast } from '$lib/utils/toast';
   import { warnAndUse } from '$lib/utils/failureToasts';
+  import { getErrorMessage } from '$lib/utils/errorMessage';
   import Activity from '~icons/fa6-solid/wave-square';
   import Eye from '~icons/fa6-solid/eye';
   import Sparkles from '~icons/fa6-solid/wand-magic-sparkles';
@@ -25,9 +26,18 @@
 
   const log = logger.createScoped('LearningDashboard');
 
-  // The on/off switch and level on this page are stored as preferences too; they are
-  // the user's own settings, not something Portal learned.
-  const SETTING_PREFERENCES = new Set(['ml_enabled', 'ml_intensity']);
+  interface Props {
+    /** Bumped by the page when it changed the data (Clean Up, Forget everything). */
+    refreshToken?: number;
+    /** Something was removed here, so the page's counts are out of date. */
+    onChanged?: () => void;
+  }
+
+  const { refreshToken = 0, onChanged = () => {} }: Props = $props();
+
+  // The switches and level on this page are stored as preferences too; they are the
+  // user's own settings, not something Portal learned. Mirrors SETTING_PREFERENCES in Rust.
+  const SETTING_PREFERENCES = new Set(['ml_enabled', 'ml_intensity', 'sync_learned_patterns']);
 
   let patterns = $state<LearnedPattern[]>([]);
   let events = $state<LearningEvent[]>([]);
@@ -35,7 +45,10 @@
   let isLoadingDashboard = $state(false);
   let activeTab = $state<'patterns' | 'events' | 'preferences'>('patterns');
 
-  onMount(loadDashboardData);
+  $effect(() => {
+    void refreshToken;
+    untrack(() => void loadDashboardData());
+  });
 
   async function loadDashboardData() {
     isLoadingDashboard = true;
@@ -70,11 +83,32 @@
       patterns = await learningService
         .getAllPatterns(100)
         .catch(warnAndUse('Could not reload learned patterns', patterns));
-      toast.success(`Pattern marked as ${isImportant ? 'important' : 'not important'}`);
+      toast.success(isImportant ? 'Protected from cleanup' : 'Cleanup may remove this again');
+      onChanged();
     } catch (error) {
       log.error('Failed to toggle pattern importance', error);
-      toast.error('Failed to update pattern');
+      toast.error('Could not change the protection', getErrorMessage(error, String(error)));
     }
+  }
+
+  async function forgetPattern(patternId: number) {
+    try {
+      await learningService.forgetPattern(patternId);
+    } catch (error) {
+      toast.error('Could not forget this item', getErrorMessage(error, String(error)));
+      return;
+    }
+    toast.success('Forgotten');
+    patterns = patterns.filter((p) => p.id !== patternId);
+    // Reload without the loading placeholder, so the list keeps its place: it is capped, so
+    // another item may move in, and the activity entries holding the same data went too.
+    [patterns, events] = await Promise.all([
+      learningService
+        .getAllPatterns(100)
+        .catch(warnAndUse('Could not reload learned patterns', patterns)),
+      learningService.getRecentEvents(50).catch(warnAndUse('Could not reload activity', events)),
+    ]);
+    onChanged();
   }
 </script>
 
@@ -126,7 +160,11 @@
         patterns.length
       )}
       {#if !isLoadingDashboard && patterns.length > 0}
-        <LearningPatternsTab {patterns} onToggleImportant={togglePatternImportant} />
+        <LearningPatternsTab
+          {patterns}
+          onToggleImportant={togglePatternImportant}
+          onForget={forgetPattern}
+        />
       {/if}
     </TabsContent>
 

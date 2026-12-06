@@ -17,10 +17,18 @@
     isRefreshing: boolean;
     onCleanup: () => void;
     onRefresh: () => void;
+    onForgetAll: () => void;
   }
 
-  let { memoryStats, cleanupPreview, isLoading, isRefreshing, onCleanup, onRefresh }: Props =
-    $props();
+  const {
+    memoryStats,
+    cleanupPreview,
+    isLoading,
+    isRefreshing,
+    onCleanup,
+    onRefresh,
+    onForgetAll,
+  }: Props = $props();
 </script>
 
 <SettingsSection
@@ -90,4 +98,17 @@
       {/if}
     </div>
   {/if}
+
+  <!-- Outside the stats block: erasing must stay possible when the counts do not load. -->
+  <Separator />
+  <div class="flex flex-wrap items-center justify-between gap-3 text-sm">
+    <span class="min-w-0 flex-1 text-muted-foreground">
+      Delete everything Portal learned and the activity history, including protected items. Your
+      settings stay.
+    </span>
+    <Button variant="destructive" size="sm" onclick={onForgetAll} disabled={isRefreshing}>
+      <Trash2 class="mr-2 h-4 w-4" />
+      Forget everything
+    </Button>
+  </div>
 </SettingsSection>

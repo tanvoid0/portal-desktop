@@ -8,7 +8,7 @@
  * Terminal commands are recorded but nothing reads them, and nothing records workflows or
  * code patterns yet.
  */
-import type { LearnedPattern, LearningEvent } from '$lib/domains/learning';
+import type { ForgetSummary, LearnedPattern, LearningEvent } from '$lib/domains/learning';
 
 export interface ParsedContext {
   framework: string | null;
@@ -309,6 +309,18 @@ export function confidenceLabel(successRate: number): string {
   const level = confidenceLevel(successRate);
   const name = level.charAt(0).toUpperCase() + level.slice(1);
   return `${name} confidence (${Math.round(successRate * 100)}%)`;
+}
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** What "Forget everything" says it removed. */
+export function forgottenText({ patterns, events, preferences }: ForgetSummary): string {
+  const parts = [
+    patterns && plural(patterns, 'learned item', 'learned items'),
+    events && plural(events, 'activity entry', 'activity entries'),
+    preferences && plural(preferences, 'learned preference', 'learned preferences'),
+  ].filter(Boolean);
+  return parts.length > 0 ? `Forgot ${parts.join(', ')}` : 'There was nothing to forget';
 }
 
 export function timesSeen(frequency: number): string {

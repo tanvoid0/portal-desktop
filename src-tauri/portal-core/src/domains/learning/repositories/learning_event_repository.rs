@@ -91,6 +91,23 @@ impl LearningEventRepository {
         Ok(())
     }
 
+    /// Delete every event. Returns how many went.
+    pub async fn delete_all(db: &DatabaseConnection) -> Result<u64, sea_orm::DbErr> {
+        Ok(Entity::delete_many().exec(db).await?.rows_affected)
+    }
+
+    /// Delete the events whose stored data is exactly `event_data`.
+    pub async fn delete_with_data(
+        db: &DatabaseConnection,
+        event_data: &str,
+    ) -> Result<u64, sea_orm::DbErr> {
+        let result = Entity::delete_many()
+            .filter(learning_event::Column::EventData.eq(event_data))
+            .exec(db)
+            .await?;
+        Ok(result.rows_affected)
+    }
+
     /// Delete old events (cleanup)
     pub async fn delete_older_than(
         db: &DatabaseConnection,

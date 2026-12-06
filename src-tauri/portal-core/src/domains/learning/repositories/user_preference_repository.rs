@@ -104,6 +104,18 @@ impl UserPreferenceRepository {
         Ok(())
     }
 
+    /// Delete every preference except the types in `keep`. Returns how many went.
+    pub async fn delete_all_except(
+        db: &DatabaseConnection,
+        keep: &[&str],
+    ) -> Result<u64, sea_orm::DbErr> {
+        let result = Entity::delete_many()
+            .filter(user_preference::Column::PreferenceType.is_not_in(keep.iter().copied()))
+            .exec(db)
+            .await?;
+        Ok(result.rows_affected)
+    }
+
     /// Find or create preference by type and context
     pub async fn find_or_create(
         db: &DatabaseConnection,
