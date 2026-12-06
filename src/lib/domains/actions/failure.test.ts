@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildDefaultActions, npmDefaultCommand } from './defaults';
 import {
   classifyFailure,
   failedActionSource,
@@ -7,7 +8,12 @@ import {
   suggestPackageManagerSwitch,
   toFailure,
 } from './failure';
-import type { ActionFailure, ActionRunResult, ActionStepResult } from './types';
+import type {
+  ActionFailure,
+  ActionRunResult,
+  ActionStepResult,
+  ProjectAutomationProfile,
+} from './types';
 
 function result(step: Partial<ActionStepResult>, success = false): ActionRunResult {
   return {
@@ -158,7 +164,7 @@ describe('suggestPackageManagerSwitch', () => {
   const preflight = failure({ outputTail: PREFLIGHT_OUTPUT, command: 'pnpm test' });
 
   it('offers npm for the pnpm preflight failure of a default action', () => {
-    const s = suggestPackageManagerSwitch(preflight, 'pnpm', 'local');
+    const s = suggestPackageManagerSwitch(preflight, 'pnpm', 'local', 'npm run test');
     expect(s?.to).toBe('npm');
     expect(s?.reason).toMatch(/pnpm/i);
   });
@@ -167,7 +173,8 @@ describe('suggestPackageManagerSwitch', () => {
     const s = suggestPackageManagerSwitch(
       failure({ command: 'pnpm run test', outputTail: 'policies reject this lockfile' }),
       'pnpm',
-      'local'
+      'local',
+      'npm run test'
     );
     expect(s?.to).toBe('npm');
   });
@@ -187,16 +194,21 @@ describe('suggestPackageManagerSwitch', () => {
   });
 
   it('offers nothing when the source of the action is unknown', () => {
-    expect(suggestPackageManagerSwitch(preflight, 'pnpm', undefined)).toBeNull();
+    expect(suggestPackageManagerSwitch(preflight, 'pnpm', undefined, 'npm run test')).toBeNull();
   });
 
   it('offers nothing when the project already runs with npm', () => {
-    expect(suggestPackageManagerSwitch(preflight, 'npm', 'local')).toBeNull();
-    expect(suggestPackageManagerSwitch(preflight, ' NPM ', 'local')).toBeNull();
+    expect(suggestPackageManagerSwitch(preflight, 'npm', 'local', 'npm run test')).toBeNull();
+    expect(suggestPackageManagerSwitch(preflight, ' NPM ', 'local', 'npm run test')).toBeNull();
   });
 
   it('offers nothing on a project the pin does not apply to', () => {
-    expect(suggestPackageManagerSwitch(preflight, 'cargo', 'local')).toBeNull();
+    expect(suggestPackageManagerSwitch(preflight, 'cargo', 'local', 'npm run test')).toBeNull();
+  });
+
+  it('offers nothing for a default it cannot rebuild, and keeps the classified hint', () => {
+    expect(suggestPackageManagerSwitch(preflight, 'pnpm', 'local')).toBeNull();
+    expect(hardCodedCommandHint(preflight, 'local')).toBeNull();
   });
 
   it('offers nothing for failures that are not environment failures', () => {
@@ -236,8 +248,8 @@ describe('hardCodedCommandHint', () => {
     );
   });
 
-  it('keeps the classified hint for a default or unknown action', () => {
-    expect(hardCodedCommandHint(preflight, 'local')).toBeNull();
+  it('keeps the classified hint for a default npm would change, or an unknown action', () => {
+    expect(hardCodedCommandHint(preflight, 'local', 'npm run test')).toBeNull();
     expect(hardCodedCommandHint(preflight, undefined)).toBeNull();
   });
 
@@ -251,19 +263,62 @@ describe('hardCodedCommandHint', () => {
     expect(hardCodedCommandHint(failure({ kind: 'unknown' }), 'file')).toBeNull();
   });
 
-  it('treats a default taken literally from the project command as hard-coded', () => {
-    const literal = failure({
-      outputTail: PREFLIGHT_OUTPUT,
-      command: 'pnpm --filter web build',
-    });
-    expect(suggestPackageManagerSwitch(literal, 'pnpm', 'local')).toBeNull();
-    expect(hardCodedCommandHint(literal, 'local')).toMatch(
-      /hard-coded in the project's own build\/start\/test command/
-    );
-  });
-
   it('leaves the output excerpt as it was', () => {
     expect(preflightExcerpt(preflight)).toContain('ERR_PNPM_LOCKFILE_CONFIG_MISMATCH');
+  });
+});
+
+describe('Switch to npm follows what npm would change in a default action', () => {
+  function pnpm(over: Partial<ProjectAutomationProfile>): ProjectAutomationProfile {
+    return { name: 'demo', path: 'D:/demo', packageManager: 'pnpm', frameworks: [], ...over };
+  }
+
+  /** The card's two answers for the failure of this profile's default action. */
+  function answers(profile: ProjectAutomationProfile, id: string) {
+    const command = buildDefaultActions(profile).find((a) => a.id === id)!.command!;
+    const failed = failure({ actionId: id, command, outputTail: PREFLIGHT_OUTPUT });
+    const npm = npmDefaultCommand(profile, id);
+    return {
+      command,
+      offered: suggestPackageManagerSwitch(failed, 'pnpm', 'local', npm) !== null,
+      hint: hardCodedCommandHint(failed, 'local', npm),
+    };
+  }
+
+  const HARD_CODED = /hard-coded in the project's own build\/start\/test command/;
+
+  it('offers it for the default test command', () => {
+    expect(answers(pnpm({ scripts: { test: 'vitest' } }), 'test')).toEqual({
+      command: 'pnpm test',
+      offered: true,
+      hint: null,
+    });
+  });
+
+  it('offers it for `pnpm start` built from a package.json start script', () => {
+    expect(answers(pnpm({ scripts: { start: 'node server.js' } }), 'dev')).toEqual({
+      command: 'pnpm start',
+      offered: true,
+      hint: null,
+    });
+  });
+
+  it('does not for a project command taken literally, and says it is hard-coded', () => {
+    for (const [profile, id, command] of [
+      [pnpm({ startCommand: 'pnpm run storybook' }), 'dev', 'pnpm run storybook'],
+      [pnpm({ startCommand: 'pnpm start' }), 'dev', 'pnpm start'],
+      [pnpm({ buildCommand: 'pnpm --filter web build' }), 'build', 'pnpm --filter web build'],
+    ] as const) {
+      const got = answers(profile, id);
+      expect(got.command, command).toBe(command);
+      expect(got.offered, command).toBe(false);
+      expect(got.hint, command).toMatch(HARD_CODED);
+    }
+  });
+
+  it('rebuilds nothing as npm for a project the pin does not apply to', () => {
+    const cargo = pnpm({ packageManager: 'cargo', frameworks: ['Rust'] });
+    expect(npmDefaultCommand(cargo, 'build')).toBe('cargo build');
   });
 });
 

@@ -115,6 +115,7 @@
       run={a.doctorRun}
       packageManager={currentPm}
       actionSource={a.shownFailureSource}
+      npmCommand={a.shownFailureNpmCommand}
       busy={a.doctorBusy || a.genRunning}
       switching={a.settingPackageManager || a.running}
       onDiagnose={() => void a.diagnoseFailure(failure)}

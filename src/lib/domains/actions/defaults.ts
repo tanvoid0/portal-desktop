@@ -4,6 +4,7 @@
  */
 
 import { normalizePackageScriptCommand } from '$lib/domains/projects/pipelines/services/frameworkStarterService';
+import { effectivePackageManager } from '$lib/domains/projects/utils/packageManager';
 import type { ProjectAutomationProfile, UnifiedAction, UnifiedWorkflow } from './types';
 
 function formatPmScript(pm: string, script: 'build' | 'dev' | 'test' | 'install' | 'lint'): string {
@@ -220,6 +221,20 @@ export function buildDefaultActions(profile: ProjectAutomationProfile): UnifiedA
 
   // `${PROJECT_PATH}` etc. stay in: the backend fills them, quoted for the shell.
   return actions;
+}
+
+/**
+ * What default action `actionId` would run if npm were pinned; undefined when the
+ * profile builds no such action.
+ */
+export function npmDefaultCommand(
+  profile: ProjectAutomationProfile,
+  actionId: string
+): string | undefined {
+  // The pin is ignored outside the JS managers, so a cargo project stays as it is.
+  const packageManager = effectivePackageManager('npm', profile.packageManager);
+  return buildDefaultActions({ ...profile, packageManager }).find((a) => a.id === actionId)
+    ?.command;
 }
 
 /** Default local workflows composed from default actions */

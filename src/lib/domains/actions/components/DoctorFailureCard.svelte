@@ -19,6 +19,8 @@
     packageManager: string;
     /** Where the failed action is defined; unknown means no switch is offered. */
     actionSource?: ActionSource;
+    /** The failed default action as npm would build it. */
+    npmCommand?: string;
     /** Doctor or generator is already working, so Diagnose is blocked. */
     busy: boolean;
     /** Changing the project's package manager is in flight. */
@@ -33,6 +35,7 @@
     run,
     packageManager,
     actionSource,
+    npmCommand,
     busy,
     switching = false,
     onDiagnose,
@@ -41,7 +44,9 @@
   }: Props = $props();
 
   const excerpt = $derived(preflightExcerpt(f));
-  const switchTo = $derived(suggestPackageManagerSwitch(f, packageManager, actionSource));
+  const switchTo = $derived(
+    suggestPackageManagerSwitch(f, packageManager, actionSource, npmCommand)
+  );
 
   const statusLabel = $derived(
     run.status === 'diagnosing'

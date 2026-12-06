@@ -108,18 +108,21 @@ function isPnpmPreflight(failure: PreflightFailure): boolean {
   return /pnpm/i.test(failure.outputTail) || /^\s*pnpm\b/i.test(failure.command ?? '');
 }
 
-/** The shapes the profile defaults build (`defaults.ts`), which follow the pin. */
-const PROFILE_BUILT = /^\s*pnpm\s+(run|exec|install|build|dev|test|lint|start)(\s|$)/;
-
 /**
- * Whether pinning another package manager changes the command that ran: true for
- * the profile's own defaults (`local`) and for anything that reads
- * `${PACKAGE_MANAGER}`. Everything else runs as written, including a default
- * taken literally from the project's command (`pnpm --filter web build`).
+ * Whether pinning npm changes the command that ran; undefined when that cannot be
+ * told. A default (`local`) action is asked directly: `npmCommand` is the same action
+ * built with npm (`npmDefaultCommand`). It matches what ran when the project's command
+ * was taken literally (`pnpm --filter web build`). File and custom commands run as
+ * written unless they read `${PACKAGE_MANAGER}`.
  */
-function followsPin(source: ActionSource, command: string | undefined): boolean {
+function followsPin(
+  source: ActionSource,
+  command: string | undefined,
+  npmCommand: string | undefined
+): boolean | undefined {
   if (command?.includes('${PACKAGE_MANAGER}')) return true;
-  return source === 'local' && (!command || PROFILE_BUILT.test(command));
+  if (source !== 'local') return false;
+  return command && npmCommand ? command !== npmCommand : undefined;
 }
 
 /**
@@ -147,10 +150,11 @@ export function failedActionSource(
 export function suggestPackageManagerSwitch(
   failure: PreflightFailure,
   currentPm: string,
-  source: ActionSource | undefined
+  source: ActionSource | undefined,
+  npmCommand?: string
 ): PackageManagerSwitch | null {
   if (!isPnpmPreflight(failure)) return null;
-  if (!source || !followsPin(source, failure.command)) return null;
+  if (!source || !followsPin(source, failure.command, npmCommand)) return null;
   // npm: nothing to change. Not a JS manager: the pin is ignored there.
   if (!isJsPackageManager(currentPm) || currentPm.trim().toLowerCase() === 'npm') return null;
   return {
@@ -162,14 +166,17 @@ export function suggestPackageManagerSwitch(
 
 /**
  * Replaces the "switch to npm" hint when switching cannot help because the command
- * is written out in the pipeline file or a custom action. Null otherwise.
+ * is written out in the pipeline file, a custom action or the project's own command.
+ * Null otherwise.
  */
 export function hardCodedCommandHint(
   failure: PreflightFailure,
-  source: ActionSource | undefined
+  source: ActionSource | undefined,
+  npmCommand?: string
 ): string | null {
   if (source !== 'file' && source !== 'custom' && source !== 'local') return null;
-  if (!isPnpmPreflight(failure) || followsPin(source, failure.command)) return null;
+  if (!isPnpmPreflight(failure)) return null;
+  if (followsPin(source, failure.command, npmCommand) !== false) return null;
   const where = {
     file: '`.portal/pipeline.yml`',
     custom: 'the custom action',

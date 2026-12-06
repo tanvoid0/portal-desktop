@@ -15,13 +15,14 @@ import { queryKeys } from '$lib/domains/shared/query/keys';
 import { logger } from '$lib/domains/shared/services/logger';
 import { setProjectPackageManagerOverride } from '$lib/domains/projects/api/projectApi';
 import { coderSession } from '$lib/domains/coder/state/coderSession.svelte.js';
+import { npmDefaultCommand } from '../defaults';
 import { failedActionSource, hardCodedCommandHint } from '../failure';
 import { releaseRisk } from '../releaseGuard';
 import { isActive } from '../runActions';
 import { isInsideProject } from '../projectScope';
 import { pickRunSelection } from '../stepGraph';
 import { getRecentRuns, getRunningRuns, onRunUpdates } from '../runsService';
-import type { RunSummary } from '../types';
+import type { ProjectAutomationProfile, RunSummary } from '../types';
 import {
   diagnose,
   generatePipeline,
@@ -46,6 +47,8 @@ export class ProjectActionsState {
   workflows = $state<UnifiedWorkflow[]>([]);
   warnings = $state<string[]>([]);
   filePath = $state<string | undefined>();
+  // The catalog's profile: what the default actions were built from.
+  private profile = $state.raw<ProjectAutomationProfile | undefined>();
   sourceFilter = $state<SourceFilter>('all');
   selected = $state<Set<string>>(new Set());
   lastResult = $state<ActionRunResult | null>(null);
@@ -79,11 +82,21 @@ export class ProjectActionsState {
   shownFailureSource = $derived(
     this.rawFailure && failedActionSource(this.actionsList, this.rawFailure.actionId)
   );
+  // The failed default action as npm would build it: decides the switch and the hint.
+  shownFailureNpmCommand = $derived(
+    this.rawFailure && this.profile
+      ? npmDefaultCommand(this.profile, this.rawFailure.actionId)
+      : undefined
+  );
   // The hint is corrected here so the card and the doctor's message agree.
   shownFailure = $derived.by(() => {
     const failure = this.rawFailure;
     if (!failure) return failure;
-    const hint = hardCodedCommandHint(failure, this.shownFailureSource);
+    const hint = hardCodedCommandHint(
+      failure,
+      this.shownFailureSource,
+      this.shownFailureNpmCommand
+    );
     return hint ? { ...failure, hint } : failure;
   });
   genRun = $derived(getGenerateRun(this.project.id));
@@ -211,6 +224,7 @@ export class ProjectActionsState {
       this.workflows = catalog.workflows;
       this.warnings = catalog.warnings;
       this.filePath = catalog.filePath;
+      this.profile = catalog.profile;
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load actions catalog');
     } finally {
