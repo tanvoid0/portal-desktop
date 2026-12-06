@@ -50,6 +50,7 @@ const KIND_LABELS: Record<string, string> = {
   config: 'Project setup',
   framework: 'Frameworks',
   language: 'Languages',
+  package_manager: 'Package managers',
   command: 'Terminal commands',
   workflow: 'Workflows',
   code: 'Code',
@@ -57,6 +58,21 @@ const KIND_LABELS: Record<string, string> = {
 
 export function kindLabel(kind: string): string {
   return KIND_LABELS[kind] ?? titleize(kind);
+}
+
+/**
+ * The filter group (and row tag) of a pattern, from what it describes rather than only the
+ * stored kind. Languages and package managers added in Settings are filed as `config`, so
+ * going by the kind alone listed them under "Project setup" and split Languages in two.
+ */
+export function patternGroup(pattern: LearnedPattern): string {
+  const kind: string = pattern.pattern_type;
+  const data = pattern.pattern_data ?? {};
+  // A project-setup row names the field it is about; one added in Settings has a category.
+  if (kind !== 'config' || str(data.field) || !str(data.category)) return kind;
+  if (str(data.package_manager)) return 'package_manager';
+  if (str(data.language)) return 'language';
+  return kind;
 }
 
 /** Split a learned context (`fw_next.js_pm_pnpm`, `pm_npm`, `category_web`, `global`). */

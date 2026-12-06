@@ -18,6 +18,7 @@
     confidenceLevel,
     describePattern,
     kindLabel,
+    patternGroup,
     timesSeen,
   } from './describe';
   import RawData from './RawData.svelte';
@@ -32,22 +33,25 @@
   let kind = $state('all');
   let searchQuery = $state('');
 
+  const rows = $derived(
+    patterns.map((pattern) => ({
+      pattern,
+      group: patternGroup(pattern),
+      view: describePattern(pattern),
+    }))
+  );
+
   // Only offer kinds that exist, so a filter never leads to an empty list by design.
   const kindOptions = $derived([
     { value: 'all', label: 'All kinds' },
-    ...[...new Set(patterns.map((p) => p.pattern_type))].map((t) => ({
-      value: t,
-      label: kindLabel(t),
-    })),
+    ...[...new Set(rows.map((r) => r.group))].map((t) => ({ value: t, label: kindLabel(t) })),
   ]);
-
-  const rows = $derived(patterns.map((pattern) => ({ pattern, view: describePattern(pattern) })));
 
   const filteredRows = $derived.by(() => {
     let filtered = rows;
 
     if (kind !== 'all') {
-      filtered = filtered.filter((r) => r.pattern.pattern_type === kind);
+      filtered = filtered.filter((r) => r.group === kind);
     }
 
     const query = searchQuery.trim().toLowerCase();
@@ -87,12 +91,12 @@
   </div>
 
   <div class="max-h-[600px] space-y-2 overflow-y-auto">
-    {#each filteredRows as { pattern, view } (pattern.id)}
+    {#each filteredRows as { pattern, view, group } (pattern.id)}
       <Card class="p-4">
         <div class="flex items-start justify-between gap-4">
           <div class="min-w-0 flex-1 space-y-2">
             <div class="flex flex-wrap items-center gap-2">
-              <Badge variant="outline">{kindLabel(pattern.pattern_type)}</Badge>
+              <Badge variant="outline">{kindLabel(group)}</Badge>
               {#if pattern.is_important}
                 <Badge variant="default" class="bg-yellow-500">
                   <Star class="mr-1 h-3 w-3" />

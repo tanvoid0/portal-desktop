@@ -7,6 +7,7 @@ import {
   describePattern,
   kindLabel,
   parseContext,
+  patternGroup,
   timesSeen,
 } from './describe';
 
@@ -187,6 +188,43 @@ describe('kindLabel', () => {
 
   it('title-cases a kind it has no name for instead of printing it raw', () => {
     expect(kindLabel('sdk_version')).toBe('Sdk version');
+  });
+});
+
+describe('patternGroup', () => {
+  const settings = (data: Record<string, unknown>) =>
+    patternGroup(pattern({ pattern_data: data, context: 'category_web' }));
+
+  it('files a language added today with the older language rows', () => {
+    const added = settings({ language: 'Rust', category: 'Systems' });
+    const legacy = patternGroup(
+      pattern({ pattern_type: 'language' as LearnedPattern['pattern_type'] })
+    );
+    expect(added).toBe('language');
+    expect(legacy).toBe(added);
+    expect(kindLabel(added)).toBe('Languages');
+  });
+
+  it('files a package manager added in Settings under Package managers', () => {
+    const group = settings({ package_manager: 'pnpm', category: 'JavaScript' });
+    expect(group).toBe('package_manager');
+    expect(kindLabel(group)).toBe('Package managers');
+  });
+
+  it('keeps what a saved project taught under Project setup', () => {
+    expect(settings({ field: 'package_manager', value: 'pnpm', package_manager: 'pnpm' })).toBe(
+      'config'
+    );
+    expect(settings({ field: 'start_command', value: 'pnpm dev' })).toBe('config');
+    // A legacy whole-setup entry carries a package manager but no settings category.
+    expect(
+      patternGroup(pattern({ pattern_data: { framework: 'next', package_manager: 'npm' } }))
+    ).toBe('config');
+  });
+
+  it('leaves every other kind as it is stored', () => {
+    expect(patternGroup(pattern({ pattern_type: 'framework' }))).toBe('framework');
+    expect(patternGroup(pattern({ pattern_type: 'command' }))).toBe('command');
   });
 });
 
