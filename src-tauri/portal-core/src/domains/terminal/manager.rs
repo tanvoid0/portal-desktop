@@ -1967,13 +1967,20 @@ mod shell_kind_tests {
         let Some(bash) = test_bash() else {
             return;
         };
-        let run = run_through_bash(&bash, "", QA312_LINES);
+        // Without PS0 a comment line is reported as a command (see the test below).
+        let has_ps0 = bash_version(&bash) >= (4, 4);
+        let lines = if has_ps0 {
+            QA312_LINES.to_string()
+        } else {
+            QA312_LINES.replace("# a comment\n", "")
+        };
+        let run = run_through_bash(&bash, "", &lines);
         // QA-312: a subshell and a function definition used to get no start, so the
         // next rows shifted; `exit` ended the shell with its block open. A comment
         // line and an empty line run nothing and open no block.
         assert_eq!(run.completed(), qa312_expected(), "{:?}", run.events);
         assert_eq!(run.started(), 7, "{:?}", run.events);
-        if bash_version(&bash) >= (4, 4) {
+        if has_ps0 {
             // PS0 opens the block before the command runs, so a subshell's own output is
             // in it (the precmd alone would only name the command once it was over).
             assert_eq!(
