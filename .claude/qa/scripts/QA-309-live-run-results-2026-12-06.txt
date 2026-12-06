@@ -1,0 +1,261 @@
+QA-309 live run 2026-12-06, dev instance 2 (CDP 9223, daemon 18422) on the debug exe built from the worktree. Raw output of QA-309-live-restored-rate.mjs (ipc urls trimmed).
+CONTROL = frontend of main f18143a8 (no fix); FIX = frontend of fix/qa-309-dead-restored-tabs (98ff4c5a). Same exe, same instance data, vite swapped between runs.
+
+=== ctl-gb-delayed : CONTROL, Git Bash, delayed listen requested, but the invoke wrapper could not be installed (window.__TAURI_INTERNALS__.invoke is non-writable): NO delay applied = a plain control run (8 loads)
+[before-control-delayed1500] tab {"id":"2d2227a0-fc9c-48d0-8326-bb5c5d729dc6","title":"Terminal 2","shell":"bash.exe"} delay=1500ms loads=8
+load 1: ok | new processes for tab: 1 | pid 3108 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:58072] | {"events":[],"delay":1500,"wrapped":false}
+load 2: ok | new processes for tab: 1 | pid 17812 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:24436] | {"events":[],"delay":1500,"wrapped":false}
+load 3: ok | new processes for tab: 1 | pid 17008 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:21592] | {"events":[],"delay":1500,"wrapped":false}
+load 4: ok | new processes for tab: 1 | pid 56660 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:35656] | {"events":[],"delay":1500,"wrapped":false}
+load 5: ok | new processes for tab: 1 | pid 40540 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:38124] | {"events":[],"delay":1500,"wrapped":false}
+  (cleanup before load 6: 22 leftover shell processes below exe 53420)
+load 6: ok | new processes for tab: 1 | pid 34948 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:58328] | {"events":[],"delay":1500,"wrapped":false}
+load 7: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 49980 bash.exe: 1 threads, 25 handles, 0 child(ren) | {"events":[],"delay":1500,"wrapped":false}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-stalled-terminal2-load7.png
+load 8: ok | new processes for tab: 1 | pid 54796 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:15924] | {"events":[],"delay":1500,"wrapped":false}
+[before-control-delayed1500] "Terminal 2": 1 of 8 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+
+=== ctl-gb-delayed2 : CONTROL, Git Bash, second try: the init script threw (__DELAY__ not defined): NO delay applied = a plain control run (8 loads)
+[before-control-delayed1500-fetch] tab {"id":"2d2227a0-fc9c-48d0-8326-bb5c5d729dc6","title":"Terminal 2","shell":"bash.exe"} delay=1500ms loads=8
+load 1: ok | new processes for tab: 1 | pid 44452 bash.exe: 3 threads, 90 handles, 1 child(ren) [bash.exe:55984] | null
+load 2: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 35960 bash.exe: 1 threads, 25 handles, 0 child(ren) | null
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-fetch-stalled-terminal2-load2.png
+load 3: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 58668 bash.exe: 1 threads, 25 handles, 0 child(ren) | null
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-fetch-stalled-terminal2-load3.png
+load 4: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 14700 bash.exe: 1 threads, 25 handles, 0 child(ren) | null
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-fetch-stalled-terminal2-load4.png
+load 5: ok | new processes for tab: 1 | pid 10900 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:20304] | null
+  (cleanup before load 6: 15 leftover shell processes below exe 53420)
+load 6: ok | new processes for tab: 1 | pid 29204 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:27060] | null
+load 7: ok | new processes for tab: 1 | pid 37432 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:41128] | null
+load 8: ok | new processes for tab: 1 | pid 37900 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:57616] | null
+[before-control-delayed1500-fetch] "Terminal 2": 3 of 8 page loads STALLED (commands never completed)
+mode: tauri
+console errors:
+- __DELAY__ is not defined
+- __DELAY__ is not defined
+- __DELAY__ is not defined
+- __DELAY__ is not defined
+- __DELAY__ is not defined
+- __DELAY__ is not defined
+- __DELAY__ is not defined
+- __DELAY__ is not defined
+
+=== ctl-gb-delayed3 : CONTROL, Git Bash, listen delayed 1500 ms through fetch (delay verified by the events)
+[before-control-delayed1500-gitbash] tab {"id":"2d2227a0-fc9c-48d0-8326-bb5c5d729dc6","title":"Terminal 2","shell":"bash.exe"} delay=1500ms loads=8
+load 1: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 8388 bash.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":811,"what":"create:called"},{"t":880,"what":"create:returned"},{"t":882,"what":"listen:requested"},{"t":2388,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-gitbash-stalled-terminal2-load1.png
+load 2: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 2076 bash.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":948,"what":"create:called"},{"t":1020,"what":"create:returned"},{"t":1047,"what":"listen:requested"},{"t":2557,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-gitbash-stalled-terminal2-load2.png
+load 3: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 39036 bash.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":993,"what":"create:called"},{"t":1066,"what":"create:returned"},{"t":1101,"what":"listen:requested"},{"t":2615,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-gitbash-stalled-terminal2-load3.png
+load 4: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 53428 bash.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":922,"what":"create:called"},{"t":979,"what":"create:returned"},{"t":982,"what":"listen:requested"},{"t":2493,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-gitbash-stalled-terminal2-load4.png
+load 5: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 8984 bash.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":1045,"what":"create:called"},{"t":1111,"what":"create:returned"},{"t":1113,"what":"listen:requested"},{"t":2624,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-gitbash-stalled-terminal2-load5.png
+  (cleanup before load 6: 13 leftover shell processes below exe 53420)
+load 6: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 19956 bash.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":1045,"what":"create:called"},{"t":1099,"what":"create:returned"},{"t":1105,"what":"listen:requested"},{"t":2611,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-gitbash-stalled-terminal2-load6.png
+load 7: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 39820 bash.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":1060,"what":"create:called"},{"t":1121,"what":"create:returned"},{"t":1152,"what":"listen:requested"},{"t":2667,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-gitbash-stalled-terminal2-load7.png
+load 8: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 20820 bash.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":953,"what":"create:called"},{"t":1003,"what":"create:returned"},{"t":1041,"what":"listen:requested"},{"t":2546,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-gitbash-stalled-terminal2-load8.png
+[before-control-delayed1500-gitbash] "Terminal 2": 8 of 8 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+
+=== ctl-ps-delayed : CONTROL, PowerShell, listen delayed 1500 ms
+[before-control-delayed1500-powershell] tab {"id":"7a7f6feb-6888-453c-a1f3-a9c0e23ff9a3","title":"Terminal 1","shell":"powershell.exe"} delay=1500ms loads=8
+load 1: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 32084 powershell.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":717,"what":"create:called"},{"t":838,"what":"create:returned"},{"t":839,"what":"listen:requested"},{"t":2349,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-powershell-stalled-terminal1-load1.png
+load 2: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 33212 powershell.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":1065,"what":"create:called"},{"t":1154,"what":"create:returned"},{"t":1165,"what":"listen:requested"},{"t":2671,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-powershell-stalled-terminal1-load2.png
+load 3: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 43824 powershell.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":937,"what":"create:called"},{"t":1005,"what":"create:returned"},{"t":1013,"what":"listen:requested"},{"t":2530,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-powershell-stalled-terminal1-load3.png
+load 4: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 60768 powershell.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":1188,"what":"create:called"},{"t":1275,"what":"create:returned"},{"t":1288,"what":"listen:requested"},{"t":2797,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-powershell-stalled-terminal1-load4.png
+load 5: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 58404 powershell.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":1262,"what":"create:called"},{"t":1366,"what":"create:returned"},{"t":1380,"what":"listen:requested"},{"t":2901,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-powershell-stalled-terminal1-load5.png
+  (cleanup before load 6: 11 leftover shell processes below exe 53420)
+load 6: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 3296 powershell.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":1095,"what":"create:called"},{"t":1180,"what":"create:returned"},{"t":1187,"what":"listen:requested"},{"t":2698,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-powershell-stalled-terminal1-load6.png
+load 7: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 28092 powershell.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":1187,"what":"create:called"},{"t":1281,"what":"create:returned"},{"t":1287,"what":"listen:requested"},{"t":2794,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-powershell-stalled-terminal1-load7.png
+load 8: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 3928 powershell.exe: 1 threads, 25 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":1231,"what":"create:called"},{"t":1330,"what":"create:returned"},{"t":1340,"what":"listen:requested"},{"t":2859,"what":"listen:registered"}]}
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-delayed1500-powershell-stalled-terminal1-load8.png
+[before-control-delayed1500-powershell] "Terminal 1": 8 of 8 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+
+=== ctl-ps-plain : CONTROL, PowerShell, plain
+[before-control-plain] tab {"id":"7a7f6feb-6888-453c-a1f3-a9c0e23ff9a3","title":"Terminal 1","shell":"powershell.exe"} delay=0ms loads=15
+load 1: ok | new processes for tab: 1 | pid 49172 powershell.exe: 26 threads, 738 handles, 0 child(ren)
+load 2: ok | new processes for tab: 1 | pid 33300 powershell.exe: 26 threads, 737 handles, 0 child(ren)
+load 3: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 30560 powershell.exe: 1 threads, 25 handles, 0 child(ren)
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-plain-stalled-terminal1-load3.png
+load 4: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 39720 powershell.exe: 1 threads, 25 handles, 0 child(ren)
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-plain-stalled-terminal1-load4.png
+load 5: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 7884 powershell.exe: 1 threads, 25 handles, 0 child(ren)
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-plain-stalled-terminal1-load5.png
+  (cleanup before load 6: 9 leftover shell processes below exe 53420)
+load 6: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 51860 powershell.exe: 1 threads, 25 handles, 0 child(ren)
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-plain-stalled-terminal1-load6.png
+load 7: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 37372 powershell.exe: 1 threads, 25 handles, 0 child(ren)
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-plain-stalled-terminal1-load7.png
+load 8: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 39644 powershell.exe: 1 threads, 25 handles, 0 child(ren)
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-plain-stalled-terminal1-load8.png
+load 9: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 35280 powershell.exe: 1 threads, 25 handles, 0 child(ren)
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-plain-stalled-terminal1-load9.png
+load 10: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 18376 powershell.exe: 1 threads, 25 handles, 0 child(ren)
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-plain-stalled-terminal1-load10.png
+  (cleanup before load 11: 5 leftover shell processes below exe 53420)
+load 11: ok | new processes for tab: 1 | pid 59976 powershell.exe: 28 threads, 743 handles, 0 child(ren)
+load 12: ok | new processes for tab: 1 | pid 30408 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 13: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 43788 powershell.exe: 1 threads, 25 handles, 0 child(ren)
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-plain-stalled-terminal1-load13.png
+load 14: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 60428 powershell.exe: 1 threads, 25 handles, 0 child(ren)
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-plain-stalled-terminal1-load14.png
+load 15: STALLED rows=2 exit=null,null | new processes for tab: 1 | pid 38976 powershell.exe: 1 threads, 25 handles, 0 child(ren)
+  shot D:\projects\portal-desktop-qa-309\.claude\qa\shots\QA-309-before-control-plain-stalled-terminal1-load15.png
+[before-control-plain] "Terminal 1": 11 of 15 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+
+=== fix-gb-delayed : FIX, Git Bash, listen delayed 1500 ms
+[after-fix-delayed1500-gitbash] tab {"id":"2d2227a0-fc9c-48d0-8326-bb5c5d729dc6","title":"Terminal 2","shell":"bash.exe"} delay=1500ms loads=8
+load 1: ok | new processes for tab: 1 | pid 38612 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:13340] | {"wrapped":true,"events":[{"t":860,"what":"listen:requested"},{"t":2366,"what":"listen:registered"},{"t":2367,"what":"create:called"},{"t":2401,"what":"create:returned"}]}
+load 2: ok | new processes for tab: 1 | pid 44892 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:25728] | {"wrapped":true,"events":[{"t":1130,"what":"listen:requested"},{"t":2644,"what":"listen:registered"},{"t":2645,"what":"create:called"},{"t":2692,"what":"create:returned"}]}
+load 3: ok | new processes for tab: 1 | pid 18604 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:13388] | {"wrapped":true,"events":[{"t":936,"what":"listen:requested"},{"t":2443,"what":"listen:registered"},{"t":2444,"what":"create:called"},{"t":2476,"what":"create:returned"}]}
+load 4: ok | new processes for tab: 1 | pid 13968 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:12616] | {"wrapped":true,"events":[{"t":870,"what":"listen:requested"},{"t":2382,"what":"listen:registered"},{"t":2383,"what":"create:called"},{"t":2421,"what":"create:returned"}]}
+load 5: ok | new processes for tab: 1 | pid 10636 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:44772] | {"wrapped":true,"events":[{"t":871,"what":"listen:requested"},{"t":2380,"what":"listen:registered"},{"t":2381,"what":"create:called"},{"t":2412,"what":"create:returned"}]}
+  (cleanup before load 6: 14 leftover shell processes below exe 22480)
+load 6: ok | new processes for tab: 1 | pid 54628 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:60196] | {"wrapped":true,"events":[{"t":1038,"what":"listen:requested"},{"t":2549,"what":"listen:registered"},{"t":2550,"what":"create:called"},{"t":2585,"what":"create:returned"}]}
+load 7: ok | new processes for tab: 1 | pid 28060 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:20176] | {"wrapped":true,"events":[{"t":998,"what":"listen:requested"},{"t":2508,"what":"listen:registered"},{"t":2509,"what":"create:called"},{"t":2545,"what":"create:returned"}]}
+load 8: ok | new processes for tab: 1 | pid 37844 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:38128] | {"wrapped":true,"events":[{"t":1065,"what":"listen:requested"},{"t":2584,"what":"listen:registered"},{"t":2585,"what":"create:called"},{"t":2623,"what":"create:returned"}]}
+[after-fix-delayed1500-gitbash] "Terminal 2": 0 of 8 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+
+=== fix-ps-delayed : FIX, PowerShell, listen delayed 1500 ms
+[after-fix-delayed1500-powershell] tab {"id":"7a7f6feb-6888-453c-a1f3-a9c0e23ff9a3","title":"Terminal 1","shell":"powershell.exe"} delay=1500ms loads=8
+load 1: ok | new processes for tab: 1 | pid 50152 powershell.exe: 28 threads, 741 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":932,"what":"listen:requested"},{"t":2441,"what":"listen:registered"},{"t":2441,"what":"create:called"},{"t":2487,"what":"create:returned"}]}
+load 2: ok | new processes for tab: 1 | pid 34484 powershell.exe: 26 threads, 737 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":940,"what":"listen:requested"},{"t":2456,"what":"listen:registered"},{"t":2457,"what":"create:called"},{"t":2507,"what":"create:returned"}]}
+load 3: ok | new processes for tab: 1 | pid 2288 powershell.exe: 27 threads, 738 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":995,"what":"listen:requested"},{"t":2501,"what":"listen:registered"},{"t":2502,"what":"create:called"},{"t":2545,"what":"create:returned"}]}
+load 4: ok | new processes for tab: 1 | pid 8840 powershell.exe: 27 threads, 738 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":948,"what":"listen:requested"},{"t":2453,"what":"listen:registered"},{"t":2453,"what":"create:called"},{"t":2495,"what":"create:returned"}]}
+load 5: ok | new processes for tab: 1 | pid 44376 powershell.exe: 27 threads, 738 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":904,"what":"listen:requested"},{"t":2411,"what":"listen:registered"},{"t":2412,"what":"create:called"},{"t":2462,"what":"create:returned"}]}
+  (cleanup before load 6: 14 leftover shell processes below exe 22480)
+load 6: ok | new processes for tab: 1 | pid 30064 powershell.exe: 28 threads, 743 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":1068,"what":"listen:requested"},{"t":2587,"what":"listen:registered"},{"t":2588,"what":"create:called"},{"t":2651,"what":"create:returned"}]}
+load 7: ok | new processes for tab: 1 | pid 18440 powershell.exe: 29 threads, 748 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":830,"what":"listen:requested"},{"t":2334,"what":"listen:registered"},{"t":2335,"what":"create:called"},{"t":2366,"what":"create:returned"}]}
+load 8: ok | new processes for tab: 1 | pid 60412 powershell.exe: 27 threads, 738 handles, 0 child(ren) | {"wrapped":true,"events":[{"t":833,"what":"listen:requested"},{"t":2342,"what":"listen:registered"},{"t":2343,"what":"create:called"},{"t":2382,"what":"create:returned"}]}
+[after-fix-delayed1500-powershell] "Terminal 1": 0 of 8 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+
+=== fix-gb-plain : FIX, Git Bash, plain
+[after-fix-plain-gitbash] tab {"id":"2d2227a0-fc9c-48d0-8326-bb5c5d729dc6","title":"Terminal 2","shell":"bash.exe"} delay=0ms loads=30
+load 1: ok | new processes for tab: 1 | pid 32948 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:11152]
+load 2: ok | new processes for tab: 1 | pid 39808 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:29308]
+load 3: ok | new processes for tab: 1 | pid 52564 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:10460]
+load 4: ok | new processes for tab: 1 | pid 47856 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:8108]
+load 5: ok | new processes for tab: 1 | pid 59024 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:41828]
+  (cleanup before load 6: 16 leftover shell processes below exe 22480)
+load 6: ok | new processes for tab: 1 | pid 58336 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:38832]
+load 7: ok | new processes for tab: 1 | pid 34836 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:50864]
+load 8: ok | new processes for tab: 1 | pid 16860 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:34484]
+load 9: ok | new processes for tab: 1 | pid 55868 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:54572]
+load 10: ok | new processes for tab: 1 | pid 39096 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:46580]
+  (cleanup before load 11: 10 leftover shell processes below exe 22480)
+load 11: ok | new processes for tab: 1 | pid 41412 bash.exe: 3 threads, 90 handles, 1 child(ren) [bash.exe:9104]
+load 12: ok | new processes for tab: 1 | pid 32184 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:33592]
+load 13: ok | new processes for tab: 1 | pid 26716 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:29508]
+load 14: ok | new processes for tab: 1 | pid 44308 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:28508]
+load 15: ok | new processes for tab: 1 | pid 22608 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:5380]
+  (cleanup before load 16: 10 leftover shell processes below exe 22480)
+load 16: ok | new processes for tab: 1 | pid 38144 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:36592]
+load 17: ok | new processes for tab: 1 | pid 49084 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:39336]
+load 18: ok | new processes for tab: 1 | pid 61264 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:48596]
+load 19: ok | new processes for tab: 1 | pid 42872 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:37932]
+load 20: ok | new processes for tab: 1 | pid 36152 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:29424]
+  (cleanup before load 21: 10 leftover shell processes below exe 22480)
+load 21: ok | new processes for tab: 1 | pid 16272 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:53144]
+load 22: ok | new processes for tab: 1 | pid 46564 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:35020]
+load 23: ok | new processes for tab: 1 | pid 47028 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:33184]
+load 24: ok | new processes for tab: 1 | pid 26432 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:3916]
+load 25: ok | new processes for tab: 1 | pid 36728 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:58644]
+  (cleanup before load 26: 10 leftover shell processes below exe 22480)
+load 26: ok | new processes for tab: 1 | pid 4116 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:12616]
+load 27: ok | new processes for tab: 1 | pid 56612 bash.exe: 3 threads, 90 handles, 1 child(ren) [bash.exe:31936]
+load 28: ok | new processes for tab: 1 | pid 58264 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:41372]
+load 29: ok | new processes for tab: 1 | pid 43164 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:60816]
+load 30: ok | new processes for tab: 1 | pid 35108 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:51532]
+[after-fix-plain-gitbash] "Terminal 2": 0 of 30 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+
+=== fix-ps-plain : FIX, PowerShell, plain
+[after-fix-plain-powershell] tab {"id":"7a7f6feb-6888-453c-a1f3-a9c0e23ff9a3","title":"Terminal 1","shell":"powershell.exe"} delay=0ms loads=30
+load 1: ok | new processes for tab: 1 | pid 42208 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 2: ok | new processes for tab: 1 | pid 28144 powershell.exe: 28 threads, 743 handles, 0 child(ren)
+load 3: ok | new processes for tab: 1 | pid 18244 powershell.exe: 29 threads, 748 handles, 0 child(ren)
+load 4: ok | new processes for tab: 1 | pid 58496 powershell.exe: 27 threads, 739 handles, 0 child(ren)
+load 5: ok | new processes for tab: 1 | pid 12780 powershell.exe: 29 threads, 748 handles, 0 child(ren)
+  (cleanup before load 6: 18 leftover shell processes below exe 22480)
+load 6: ok | new processes for tab: 1 | pid 16288 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 7: ok | new processes for tab: 1 | pid 33212 powershell.exe: 31 threads, 759 handles, 0 child(ren)
+load 8: ok | new processes for tab: 1 | pid 14580 powershell.exe: 27 threads, 736 handles, 0 child(ren)
+load 9: ok | new processes for tab: 1 | pid 36300 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 10: ok | new processes for tab: 1 | pid 61344 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+  (cleanup before load 11: 5 leftover shell processes below exe 22480)
+load 11: ok | new processes for tab: 1 | pid 17376 powershell.exe: 28 threads, 743 handles, 0 child(ren)
+load 12: ok | new processes for tab: 1 | pid 57752 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 13: ok | new processes for tab: 1 | pid 58580 powershell.exe: 28 threads, 743 handles, 0 child(ren)
+load 14: ok | new processes for tab: 1 | pid 25736 powershell.exe: 27 threads, 739 handles, 0 child(ren)
+load 15: ok | new processes for tab: 1 | pid 40872 powershell.exe: 28 threads, 743 handles, 0 child(ren)
+  (cleanup before load 16: 5 leftover shell processes below exe 22480)
+load 16: ok | new processes for tab: 1 | pid 12476 powershell.exe: 26 threads, 737 handles, 0 child(ren)
+load 17: ok | new processes for tab: 1 | pid 9104 powershell.exe: 38 threads, 793 handles, 0 child(ren)
+load 18: ok | new processes for tab: 1 | pid 55320 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 19: ok | new processes for tab: 1 | pid 43524 powershell.exe: 28 threads, 743 handles, 0 child(ren)
+load 20: ok | new processes for tab: 1 | pid 43120 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+  (cleanup before load 21: 5 leftover shell processes below exe 22480)
+load 21: ok | new processes for tab: 1 | pid 20008 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 22: ok | new processes for tab: 1 | pid 55352 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 23: ok | new processes for tab: 1 | pid 5328 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 24: ok | new processes for tab: 1 | pid 34780 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 25: ok | new processes for tab: 1 | pid 35988 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+  (cleanup before load 26: 5 leftover shell processes below exe 22480)
+load 26: ok | new processes for tab: 1 | pid 23144 powershell.exe: 28 threads, 743 handles, 0 child(ren)
+load 27: ok | new processes for tab: 1 | pid 36236 powershell.exe: 28 threads, 741 handles, 0 child(ren)
+load 28: ok | new processes for tab: 1 | pid 47096 powershell.exe: 28 threads, 743 handles, 0 child(ren)
+load 29: ok | new processes for tab: 1 | pid 54956 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+load 30: ok | new processes for tab: 1 | pid 38220 powershell.exe: 27 threads, 738 handles, 0 child(ren)
+[after-fix-plain-powershell] "Terminal 1": 0 of 30 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+
+=== CONTROL, Git Bash, plain (15 loads)
+[before-control-plain] tab {"id":"2d2227a0-fc9c-48d0-8326-bb5c5d729dc6","title":"Terminal 2","shell":"bash.exe"} delay=0ms loads=15
+load 1: ok | new processes for tab: 1 | pid 20860 bash.exe: 3 threads, 90 handles, 1 child(ren) [bash.exe:43064]
+load 2: ok | new processes for tab: 1 | pid 36180 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:27512]
+load 3: ok | new processes for tab: 1 | pid 52232 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:16748]
+load 4: ok | new processes for tab: 1 | pid 58028 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:45424]
+load 5: ok | new processes for tab: 1 | pid 24716 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:11384]
+  (cleanup before load 6: 17 leftover shell processes below exe 53420)
+load 6: ok | new processes for tab: 1 | pid 58000 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:43108]
+load 7: ok | new processes for tab: 1 | pid 28136 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:21424]
+load 8: ok | new processes for tab: 1 | pid 61284 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:32460]
+load 9: ok | new processes for tab: 1 | pid 47116 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:39528]
+load 10: ok | new processes for tab: 1 | pid 56644 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:4672]
+  (cleanup before load 11: 10 leftover shell processes below exe 53420)
+load 11: ok | new processes for tab: 1 | pid 27148 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:5336]
+load 12: ok | new processes for tab: 1 | pid 45516 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:5816]
+load 13: ok | new processes for tab: 1 | pid 29816 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:36672]
+load 14: ok | new processes for tab: 1 | pid 25660 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:37796]
+load 15: ok | new processes for tab: 1 | pid 4464 bash.exe: 4 threads, 90 handles, 1 child(ren) [bash.exe:53524]
+[before-control-plain] "Terminal 2": 0 of 15 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+
+[exited with code 0]

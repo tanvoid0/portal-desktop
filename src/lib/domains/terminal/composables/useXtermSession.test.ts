@@ -1,0 +1,189 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TerminalOutput } from '../types';
+
+const mocks = vi.hoisted(() => ({
+  createTerminalProcess: vi.fn(),
+  subscribeProcessOutput: vi.fn(),
+  sendProcessInput: vi.fn(),
+  resizeTerminalProcess: vi.fn(),
+  killTerminalProcess: vi.fn(),
+  getProcessExitCode: vi.fn(),
+  registerProcessTab: vi.fn(),
+  appendToRunningBlock: vi.fn(),
+  /** The data handler xterm was given, the way the app registers it. */
+  onData: { current: null as null | ((data: string) => void) },
+}));
+
+/** xterm: parses a cursor-position query out of what it is written and answers like the real one. */
+vi.mock('@xterm/xterm', () => ({
+  Terminal: class {
+    cols = 120;
+    rows = 30;
+    element = { isConnected: true };
+    buffer = { active: { length: 0, getLine: () => null, cursorX: 0, cursorY: 0 } };
+    loadAddon() {}
+    open() {}
+    focus() {}
+    clear() {}
+    dispose() {}
+    onKey() {}
+    onData(handler: (data: string) => void) {
+      mocks.onData.current = handler;
+    }
+    write(data: string) {
+      if (data.includes('\x1b[6n')) mocks.onData.current?.('\x1b[1;1R');
+    }
+  },
+}));
+vi.mock('@xterm/addon-fit', () => ({
+  FitAddon: class {
+    fit() {}
+  },
+}));
+vi.mock('$lib/utils/tauri', () => ({ isTauriEnvironment: () => true }));
+vi.mock('$lib/domains/shared', () => ({
+  logger: { createScoped: () => ({ debug() {}, info() {}, warn() {}, error() {} }) },
+}));
+vi.mock('../theme', () => ({ resolveXtermTheme: () => ({}) }));
+vi.mock('../stores/sessionStore', () => ({
+  sessionStore: { saveSession: vi.fn(), loadSession: vi.fn() },
+}));
+vi.mock('../stores/commandBlockStore', () => ({
+  commandBlockStore: {
+    registerProcessTab: mocks.registerProcessTab,
+    appendToRunningBlock: mocks.appendToRunningBlock,
+  },
+}));
+vi.mock('./useTerminalProcess', () => ({
+  createTerminalProcess: mocks.createTerminalProcess,
+  subscribeProcessOutput: mocks.subscribeProcessOutput,
+  sendProcessInput: mocks.sendProcessInput,
+  resizeTerminalProcess: mocks.resizeTerminalProcess,
+  killTerminalProcess: mocks.killTerminalProcess,
+  getProcessExitCode: mocks.getProcessExitCode,
+}));
+
+import { XtermSession } from './useXtermSession';
+
+const settings = {
+  defaultShell: 'bash',
+  workingDirectory: '',
+  fontSize: 14,
+  fontFamily: 'mono',
+  cursorStyle: 'block',
+  scrollbackLines: 1000,
+} as never;
+
+const cursorQuery: TerminalOutput = {
+  process_id: 'p1',
+  output_type: 'stdout',
+  content: '\x1b[6n',
+  timestamp: 't',
+};
+
+beforeEach(() => {
+  for (const mock of Object.values(mocks)) {
+    if ('mockReset' in mock) mock.mockReset();
+  }
+  mocks.onData.current = null;
+  mocks.createTerminalProcess.mockResolvedValue({ id: 'p1' });
+  mocks.sendProcessInput.mockResolvedValue(undefined);
+  mocks.resizeTerminalProcess.mockResolvedValue(undefined);
+  vi.stubGlobal('window', { addEventListener() {}, removeEventListener() {} });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+});
+
+/**
+ * QA-309. On Windows a tab's shell does not start until the terminal answers ConPTY's
+ * cursor query, and the answer is sent from xterm's `onData`, which forwards only while
+ * the session is connected. Output held since the spawn is handed to the handler while
+ * subscribing, so the session must already be connected by then.
+ */
+describe('an interactive session starting a shell', () => {
+  it('answers the cursor query that is waiting for it when the subscription is made', async () => {
+    mocks.subscribeProcessOutput.mockImplementation(async (_id, handler) => {
+      // The bus replays what was held since the spawn before it hands back.
+      handler(cursorQuery);
+      return () => {};
+    });
+    const session = new XtermSession({ tabId: 't1', settings, mode: 'interactive' });
+
+    await session.mount({} as HTMLElement);
+
+    expect(mocks.sendProcessInput).toHaveBeenCalledWith('p1', '\x1b[1;1R', 't1');
+  });
+
+  it('answers a query that arrives right after the subscription as well', async () => {
+    let live: (o: TerminalOutput) => void = () => {};
+    mocks.subscribeProcessOutput.mockImplementation(async (_id, handler) => {
+      live = handler;
+      return () => {};
+    });
+    const session = new XtermSession({ tabId: 't1', settings, mode: 'interactive' });
+    await session.mount({} as HTMLElement);
+
+    live(cursorQuery);
+
+    expect(mocks.sendProcessInput).toHaveBeenCalledWith('p1', '\x1b[1;1R', 't1');
+  });
+
+  it('is connected and mapped to its tab before the subscription is made', async () => {
+    let connectedAtSubscribe: boolean | undefined;
+    let mappedAtSubscribe = false;
+    mocks.registerProcessTab.mockImplementation(() => {
+      mappedAtSubscribe = true;
+    });
+    const session = new XtermSession({ tabId: 't1', settings, mode: 'interactive' });
+    mocks.subscribeProcessOutput.mockImplementation(async () => {
+      connectedAtSubscribe = session.isConnected;
+      return () => {};
+    });
+
+    await session.mount({} as HTMLElement);
+
+    expect(connectedAtSubscribe).toBe(true);
+    expect(mappedAtSubscribe).toBe(true);
+    expect(mocks.registerProcessTab).toHaveBeenCalledWith('p1', 't1');
+  });
+
+  it('stays unconnected, and sends nothing, when the shell could not be started', async () => {
+    mocks.createTerminalProcess.mockResolvedValue(null);
+    const session = new XtermSession({ tabId: 't1', settings, mode: 'interactive' });
+
+    await session.mount({} as HTMLElement);
+    mocks.onData.current?.('\x1b[1;1R');
+
+    expect(session.isConnected).toBe(false);
+    expect(mocks.subscribeProcessOutput).not.toHaveBeenCalled();
+    expect(mocks.sendProcessInput).not.toHaveBeenCalled();
+  });
+});
+
+describe('a oneshot session', () => {
+  it('is connected before it subscribes and hands held output to the terminal', async () => {
+    let connectedAtSubscribe: boolean | undefined;
+    const session = new XtermSession({
+      tabId: 't1',
+      settings,
+      mode: 'oneshot',
+      oneshotCommand: 'echo hi',
+    });
+    mocks.subscribeProcessOutput.mockImplementation(async (_id, handler) => {
+      connectedAtSubscribe = session.isConnected;
+      handler(cursorQuery);
+      return () => {};
+    });
+
+    await session.mount({} as HTMLElement);
+
+    expect(connectedAtSubscribe).toBe(true);
+    expect(mocks.sendProcessInput).toHaveBeenCalledWith('p1', '\x1b[1;1R', 't1');
+  });
+});

@@ -1887,4 +1887,152 @@ mod git_bash_tab_tests {
         assert!(!rc_left, "the rcfile outlived the tab");
         outcome.expect("hooks report every command");
     }
+
+    // ---- QA-309: a tab whose terminal never answers the cursor query is dead ----
+
+    /// What the OS reports for `pid`: (threads, handles, child processes).
+    /// `None` once the process is gone.
+    fn probe(pid: u32) -> Option<(u32, u32, u32)> {
+        let script = format!(
+            "$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; \
+             if (-not $p) {{ 'gone'; exit }}; \
+             $kids = @(Get-CimInstance Win32_Process -Filter 'ParentProcessId={pid}').Count; \
+             \"$($p.Threads.Count) $($p.HandleCount) $kids\""
+        );
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-Command", &script])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let mut numbers = text.split_whitespace().map(|n| n.parse::<u32>());
+        Some((
+            numbers.next()?.ok()?,
+            numbers.next()?.ok()?,
+            numbers.next()?.ok()?,
+        ))
+    }
+
+    /// Starts `shell` in a ConPTY the way a tab does, then plays a terminal that
+    /// answers the cursor query only after `hold`. Shows that (1) ConPTY keeps the
+    /// shell from running anything until the answer arrives, with the process
+    /// signature QA-309 saw on dead tabs (1 thread, few handles, no child), and
+    /// (2) a late answer still starts the shell, so what kills a tab is an answer
+    /// that is lost, not one that is late.
+    async fn shell_waits_for_the_cursor_reply(
+        shell: &str,
+        hold: std::time::Duration,
+    ) -> Result<(), String> {
+        let manager = TerminalManager {
+            processes: Arc::new(Mutex::new(HashMap::new())),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            command_interceptors: Arc::new(Mutex::new(Vec::new())),
+            output_parsers: Arc::new(Mutex::new(Vec::new())),
+        };
+        let events = Arc::new(Recorded::default());
+        let process = manager
+            .create_process(
+                CreateProcessRequest {
+                    tab_id: "qa-309".to_string(),
+                    shell: shell.to_string(),
+                    working_directory: std::env::temp_dir().to_string_lossy().to_string(),
+                    environment: HashMap::new(),
+                    cols: 120,
+                    rows: 30,
+                    command: None,
+                },
+                events.clone(),
+            )
+            .await?;
+
+        // Everything after the spawn that can fail is in here, so the kill below always runs.
+        let outcome = async {
+            // `create_process` hands back the record as it was before the spawn; the pid is in the map.
+            let pid = manager
+                .get_process(process.id.clone())
+                .await?
+                .and_then(|p| p.pid)
+                .ok_or_else(|| "the shell has no pid".to_string())?;
+
+            // How soon after `create_process` returns the query is already out: the
+            // window a listener registered later than the spawn would miss.
+            let returned = std::time::Instant::now();
+            while !events.output().contains("\x1b[6n") {
+                if returned.elapsed() > std::time::Duration::from_secs(10) {
+                    return Err("timed out waiting for the cursor query".to_string());
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+            eprintln!(
+                "{shell}: cursor query emitted {:?} after create_process returned",
+                returned.elapsed()
+            );
+
+            // Nobody answers.
+            tokio::time::sleep(hold).await;
+            let held = probe(pid);
+            let seen = events.output();
+            eprintln!("{shell}: after {hold:?} unanswered: {held:?} (threads, handles, children); output {seen:?}");
+            if seen.contains("133;") {
+                return Err(format!("the shell ran before the cursor reply: {seen:?}"));
+            }
+            // What `fit()` does right after the subscription, while ConPTY still waits.
+            manager.resize_terminal(process.id.clone(), 100, 30).await?;
+
+            let answered = std::time::Instant::now();
+            manager
+                .send_input(process.id.clone(), "\x1b[1;1R".to_string())
+                .await?;
+            wait_until("the first prompt after the late reply", &events, |e| {
+                e.output().contains("133;B;0")
+            })
+            .await?;
+            let healthy = probe(pid);
+            eprintln!(
+                "{shell}: first prompt {:?} after the late reply; now {healthy:?}",
+                answered.elapsed(),
+            );
+
+            // The dead-tab signature, judged against the same shell once it runs (QA saw 1
+            // thread and 25 handles on a dead tab, a started one far more of both), not
+            // against numbers that differ per Windows and shell version.
+            let (Some(held), Some(healthy)) = (held, healthy) else {
+                return Err(format!(
+                    "could not read the process: unanswered {held:?}, started {healthy:?}"
+                ));
+            };
+            let (threads, handles, children) = held;
+            let idle = children == 0 && threads < healthy.0 && handles * 2 < healthy.1;
+            if !idle {
+                return Err(format!(
+                    "unanswered {held:?}, started {healthy:?}: not the dead-tab signature"
+                ));
+            }
+            Ok(())
+        }
+        .await;
+
+        // Always: close the tab, pass or fail.
+        let _ = manager.kill_process(process.id.clone()).await;
+        outcome
+    }
+
+    #[tokio::test]
+    #[ignore = "spawns Git Bash in a ConPTY and waits for it"]
+    async fn git_bash_waits_for_the_cursor_reply_and_starts_when_it_comes_late() {
+        if find_git_bash().is_none() {
+            eprintln!("skipped: Git Bash is not installed");
+            return;
+        }
+        shell_waits_for_the_cursor_reply("bash.exe", std::time::Duration::from_secs(3))
+            .await
+            .expect("a late cursor reply starts Git Bash");
+    }
+
+    #[tokio::test]
+    #[ignore = "spawns PowerShell in a ConPTY and waits for it"]
+    async fn powershell_waits_for_the_cursor_reply_and_starts_when_it_comes_late() {
+        shell_waits_for_the_cursor_reply("powershell.exe", std::time::Duration::from_secs(3))
+            .await
+            .expect("a late cursor reply starts PowerShell");
+    }
 }
