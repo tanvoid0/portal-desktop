@@ -12,12 +12,20 @@ import {
 } from '$lib/domains/actions';
 import { queryClient } from '$lib/domains/shared/query';
 import { queryKeys } from '$lib/domains/shared/query/keys';
+import { logger } from '$lib/domains/shared/services/logger';
+import {
+  fetchAllProjects,
+  setProjectPackageManagerOverride,
+} from '$lib/domains/projects/api/projectApi';
 import { coderSession } from '$lib/domains/coder/state/coderSession.svelte.js';
+import { npmDefaultCommand } from '../defaults';
+import { failedActionSource, hardCodedCommandHint } from '../failure';
 import { releaseRisk } from '../releaseGuard';
 import { isActive } from '../runActions';
+import { isProjectRun } from '../projectScope';
 import { pickRunSelection } from '../stepGraph';
 import { getRecentRuns, getRunningRuns, onRunUpdates } from '../runsService';
-import type { RunSummary } from '../types';
+import type { ProjectAutomationProfile, RunSummary } from '../types';
 import {
   diagnose,
   generatePipeline,
@@ -29,9 +37,7 @@ import {
 
 export type SourceFilter = 'all' | ActionSource;
 
-function normalizePath(path: string): string {
-  return path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-}
+const log = logger.createScoped('ProjectActions');
 
 /**
  * Catalog / run / history state of ProjectActionsPanel. Construct during
@@ -44,11 +50,14 @@ export class ProjectActionsState {
   workflows = $state<UnifiedWorkflow[]>([]);
   warnings = $state<string[]>([]);
   filePath = $state<string | undefined>();
+  // The catalog's profile: what the default actions were built from.
+  private profile = $state.raw<ProjectAutomationProfile | undefined>();
   sourceFilter = $state<SourceFilter>('all');
   selected = $state<Set<string>>(new Set());
   lastResult = $state<ActionRunResult | null>(null);
   runHistory = $state<RunSummary[]>([]);
   historyLoading = $state(false);
+  settingPackageManager = $state(false);
   // The run shown in the detail card; it loads and live-polls itself (QA-130).
   selectedRunId = $state<string | null>(null);
   runTerminal = $state(false);
@@ -56,6 +65,8 @@ export class ProjectActionsState {
   requirement = $state('');
 
   private seenProjectId: string | number | undefined;
+  // Every registered project's folder: a run in a nested one is that project's alone.
+  private registeredPaths: string[] = [];
   // The user clicked a tree node during the run: stop auto-following steps.
   pinnedRun = false;
   // A release confirm is open: ignore further Run clicks.
@@ -72,7 +83,27 @@ export class ProjectActionsState {
   );
   // Doctor state outlives this component (QA-156): back from Coder mid-run, the
   // card still shows the failure being worked on.
-  shownFailure = $derived(this.lastResult?.failure ?? this.doctorRun.failure);
+  private rawFailure = $derived(this.lastResult?.failure ?? this.doctorRun.failure);
+  shownFailureSource = $derived(
+    this.rawFailure && failedActionSource(this.actionsList, this.rawFailure.actionId)
+  );
+  // The failed default action as npm would build it: decides the switch and the hint.
+  shownFailureNpmCommand = $derived(
+    this.rawFailure && this.profile
+      ? npmDefaultCommand(this.profile, this.rawFailure.actionId)
+      : undefined
+  );
+  // The hint is corrected here so the card and the doctor's message agree.
+  shownFailure = $derived.by(() => {
+    const failure = this.rawFailure;
+    if (!failure) return failure;
+    const hint = hardCodedCommandHint(
+      failure,
+      this.shownFailureSource,
+      this.shownFailureNpmCommand
+    );
+    return hint ? { ...failure, hint } : failure;
+  });
   genRun = $derived(getGenerateRun(this.project.id));
   genRunning = $derived(
     this.genRun.status === 'generating' ||
@@ -184,20 +215,34 @@ export class ProjectActionsState {
 
   isProjectExecution = (exec: RunSummary): boolean => {
     if (exec.projectId) return String(exec.projectId) === String(this.project.id);
-    if (!exec.workingDirectory) return false;
-    return normalizePath(exec.workingDirectory) === normalizePath(this.project.path);
+    // A fanned-out foreach node runs from <project>/<cwd>, so "inside" counts too.
+    return isProjectRun(exec.workingDirectory, this.project.path, this.registeredPaths);
   };
 
-  loadCatalog = async (opts?: { silent?: boolean }) => {
+  /** From the projects query cache (refetched when stale); on failure the last list stands. */
+  private loadRegisteredPaths = async () => {
+    try {
+      const projects = await queryClient.fetchQuery({
+        queryKey: queryKeys.projects.all,
+        queryFn: fetchAllProjects,
+      });
+      this.registeredPaths = projects.map((p) => p.path);
+    } catch (err) {
+      log.warn('Could not list projects to scope the run history', { error: String(err) });
+    }
+  };
+
+  loadCatalog = async (opts?: { silent?: boolean; project?: Project }) => {
     if (!this.props().enabled) return;
     const silent = opts?.silent ?? this.actionsList.length > 0;
     if (!silent) this.loading = true;
     try {
-      const catalog = await actions.catalogForProject(this.project);
+      const catalog = await actions.catalogForProject(opts?.project ?? this.project);
       this.actionsList = catalog.actions;
       this.workflows = catalog.workflows;
       this.warnings = catalog.warnings;
       this.filePath = catalog.filePath;
+      this.profile = catalog.profile;
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load actions catalog');
     } finally {
@@ -205,10 +250,46 @@ export class ProjectActionsState {
     }
   };
 
+  /**
+   * Pins the package manager this project's Actions run with, or (null) goes
+   * back to the detected one. Resolves false when it could not be saved.
+   */
+  setPackageManager = async (packageManager: string | null): Promise<boolean> => {
+    if (this.settingPackageManager) return false;
+    const project = this.project;
+    this.settingPackageManager = true;
+    try {
+      const saved = await setProjectPackageManagerOverride(Number(project.id), packageManager);
+      if (!saved) throw new Error('Project not found');
+      await queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      // The panel is reused across projects: leave another project's state alone.
+      if (this.project.id !== project.id) return true;
+      // Every command changes with the manager, and the old failure was its preflight.
+      this.lastResult = null;
+      resetDoctorRun(project.id);
+      await this.loadCatalog({ silent: true, project: saved });
+      toast.success(
+        packageManager
+          ? `Actions now run with ${packageManager}`
+          : 'Actions use the detected package manager'
+      );
+      return true;
+    } catch (err) {
+      log.error('Failed to change the package manager', err);
+      toast.error(
+        'Could not change the package manager',
+        err instanceof Error ? err.message : String(err)
+      );
+      return false;
+    } finally {
+      this.settingPackageManager = false;
+    }
+  };
+
   loadHistory = async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) this.historyLoading = true;
     try {
-      const recent = await getRecentRuns(50);
+      const [recent] = await Promise.all([getRecentRuns(50), this.loadRegisteredPaths()]);
       this.runHistory = recent.filter(this.isProjectExecution);
     } catch {
       // history is best-effort

@@ -50,6 +50,8 @@ export interface Project extends BaseEntity {
   archived: boolean;
   /** Cleared for Sync all's push step. */
   push_ok: boolean;
+  /** Package manager Actions run with (npm | pnpm | yarn | bun); null = auto-detected. */
+  package_manager_override?: string | null;
   created_at?: Date;
   updated_at?: Date;
   metadata: ProjectMetadata;

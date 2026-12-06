@@ -7,6 +7,7 @@ import { logger } from '$lib/domains/shared';
 import type { Project } from '$lib/domains/projects/types';
 import { getProjectFramework, getProjectPackageManager } from '$lib/domains/projects/utils/display';
 import { projectIconRegistry } from '$lib/domains/projects/utils/iconRegistry';
+import { effectivePackageManager } from '$lib/domains/projects/utils/packageManager';
 import { pipelineService } from './pipelineService';
 import type { CreatePipelineRequest, ExecutionContext, Pipeline, PipelineStep } from '../types';
 
@@ -210,11 +211,12 @@ export function resolveFrameworkNames(project: Project): string[] {
   return legacy ? [legacy] : [];
 }
 
-/** Resolve package manager from IDs (icon registry) or legacy metadata */
+/** The project's pinned package manager, else the one detected (icon registry IDs or legacy metadata) */
 export function resolvePackageManagerName(project: Project): string | undefined {
   const fromRegistry = projectIconRegistry.resolvePackageManagers(project);
-  if (fromRegistry.length > 0) return fromRegistry[0].name;
-  return getProjectPackageManager(project);
+  const detected =
+    fromRegistry.length > 0 ? fromRegistry[0].name : getProjectPackageManager(project);
+  return effectivePackageManager(project.package_manager_override, detected);
 }
 
 /** Normalize package-manager script commands, respecting pnpm/yarn shorthand. */

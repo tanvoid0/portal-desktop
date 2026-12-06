@@ -39,6 +39,20 @@ const chain = (...ids: string[]) =>
 const asks = (c: ReturnType<typeof catalog>, ids: string[]) =>
   ids.filter((id) => releaseRisk(c, id) !== null);
 
+describe('releaseRisk with a ship workflow that could not load', () => {
+  it('still asks before running one of its publishing actions', () => {
+    const c = catalog(
+      `  ship:
+    steps:
+      - { action: check, foreach: { items: "a,b" } }
+      - { action: sign, needs: [check] }`
+    );
+
+    expect(c.workflows.find((w) => w.id === 'ship')).toBeUndefined();
+    expect(asks(c, ['check', 'sign'])).toEqual(['sign']);
+  });
+});
+
 describe('releaseRisk', () => {
   const full = catalog(`
   ship:

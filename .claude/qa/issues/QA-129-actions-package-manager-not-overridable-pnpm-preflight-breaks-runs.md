@@ -1,7 +1,7 @@
 ---
 id: QA-129
 title: "Projects > Actions: the package manager is auto-chosen (pnpm) with no per-project override, and every action dies at pnpm's pre-install preflight (lockfile-policy rejection; non-TTY also needs CI=true) before the real command runs"
-status: open
+status: fixed
 severity: major
 kind: bug
 area: projects/actions
@@ -54,33 +54,95 @@ with no in-app escape hatch. The failure is also opaque (see QA-130 — no run o
 - Ground-truth runs in `D:\projects\trials\expo-todo`: `pnpm run test|build|lint` → lockfile
   policy rejection (exit 1); `CI=true` did not help (policy, not just the TTY prompt).
 
-## Fix (partial)
+## Fix
 
-The **dead-on-arrival deadlock is fixed**; the per-project PM picker is deferred.
+Two rounds. Round 1 removed the hang (non-interactive runs + failure classification); round 2
+(below) adds the per-project override and the in-app escape hatch the issue asked for.
 
-- **Non-interactive runs.** Action runs now pass `CI=true` to the spawned process
-  (`actionsService` → `execute_script` `env` passthrough), and the Rust runner sets
-  `stdin(Stdio::null())` so pnpm/npm can never block on an unanswerable prompt — a failing
-  preflight now exits fast and records a real failure row instead of hanging silently.
-  (`src/lib/domains/actions/actionsService.ts`,
-  `src/lib/domains/scripts/services/scriptExecutionService.ts`,
-  `src-tauri/src/domains/scripts/commands.rs`,
-  `src-tauri/portal-core/src/domains/scripts/services/script_execution_service.rs`)
-- **Surfaced, not silent.** The lockfile-policy rejection is classified `environment` by the
-  Stage-1 failure classifier and shown with a hint to switch the package manager to npm
-  (`src/lib/domains/actions/failure.ts`).
+Root cause of what remained: the package manager was only ever *detected* (`package_manager_ids`
+from lockfiles, first id wins) and the only way to change it, the tech-stack picker on the edit
+page, is overwritten by Re-detect and the GitHub-link refresh (`store_stack(.., overwrite=true)`
+has no "user chose this" guard). So Actions had no override that stuck, and the failure card
+showed a hint but not the preflight text or any way to act on it.
 
-### Deferred
+Round 1 (earlier): action runs pass `CI=true` and the Rust runner uses `stdin(Stdio::null())`
+(no prompt deadlock); `failure.ts` classifies the pnpm lockfile-policy rejection as
+`environment`. `CI=true` does not clear that policy, the real escape is switching the manager.
 
-- **Per-project PM override UI.** `/projects/edit/[id]` already carries `package_manager_ids`
-  through its update form, so the override belongs in that tech-stack editor, not a second
-  control in the Actions panel. Open question first (flagged by the architecture pass): does
-  the QA-131 metadata resync overwrite a user-set `package_manager_ids`? If so, resync must
-  skip a user-chosen value or the override won't stick. Tracked as a follow-up.
+Round 2:
 
-`CI=true` evidence caveat holds: it does **not** clear pnpm's lockfile-policy rejection (that's
-a policy, not a TTY prompt) — the real escape hatch is switching to npm, which the hint now
-points at.
+- **Persisted override that detection never touches.** New nullable column
+  `projects.package_manager_override` (migration `m20261206_000058`, `has_column`-guarded), written
+  only by the new RPC `set_project_package_manager_override` (`npm|pnpm|yarn|bun`, blank clears;
+  capability `terminal.exec` because it decides which binary a project's scripts run under).
+  `store_stack`, `refresh_project_metadata`, the GitHub refresh and `update_project` do not write it
+  (a Rust test pins a manager, runs `store_stack(.., true)` and `update_project`, and checks the
+  pin survives while the detected ids change). The detected manager still shows as the tech stack.
+- **Detection respects it.** `effectivePackageManager` (`projects/utils/packageManager.ts`) is used by
+  `resolvePackageManagerName` (so `profileFromProject`, the catalog, doctor, n8n adapter get npm
+  commands), `frameworkStarterService` and `QuickRunPage`. Rust `resolve_package_manager` also
+  honors the pin (project pipeline runs and retry used to rewrite `npm ...` back to the lockfile
+  manager); catalog action runs are not rewritten by the Rust runner.
+- **In-app escape hatch.** "Runs with" select in the Actions panel header (Auto (detected: pnpm) /
+  npm / pnpm / yarn / bun; wraps on narrow windows, labelled, disabled while a run, diagnose or a
+  save is in flight) and a one-click **Switch to npm** on the failure card, both through
+  `projectActions.setPackageManager` (saves, invalidates the project queries, reloads the catalog,
+  clears the stale failure, toasts, and on error logs + toasts and resets the select).
+- **Failure shown with its text.** The failure card keeps the hint (now says it is a
+  package-manager preflight failure and where to switch) and adds a collapsed "Show output" with
+  `preflightExcerpt` (the `ERR_PNPM_`/lockfile/policy lines, else the last lines). Classification
+  tolerates pnpm wrapping the message across lines.
+
+Files: `src-tauri/portal-core/src/{migrations/m20261206_000058_*.rs,migrations/mod.rs,entities/project.rs}`,
+`src-tauri/portal-core/src/domains/projects/{entities/project.rs,repositories/project_repository.rs,services/project_service.rs,pipelines/services/execution_service.rs}`,
+`src-tauri/src/{domains/projects/commands.rs,lib.rs}`,
+`src/lib/domains/projects/{types/index.ts,utils/normalizeProject.ts,utils/packageManager.ts,api/projectApi.ts,generated/ProjectResponse.ts,pipelines/services/frameworkStarterService.ts}`,
+`src/lib/domains/actions/{profile.ts,failure.ts,state/projectActions.svelte.ts,components/{DoctorFailureCard,ProjectActionsPanel,PackageManagerPicker}.svelte}`,
+`src/lib/domains/automation/components/QuickRunPage.svelte`.
+
+Checks: `pnpm check` 0 errors; `pnpm lint` exit 0 (0 errors); vitest
+`src/lib/domains/{actions,projects,automation}` 26 files / 183 tests pass (new:
+`packageManager.test.ts`, `normalizeProject.test.ts`, `profile.test.ts`, extended
+`failure.test.ts`); `cargo check --manifest-path src-tauri/Cargo.toml` clean; portal-core
+`cargo test --lib -- override pinned_package_manager` pass (validation, clear, rejection,
+survives re-detect and update, pin beats lockfile in the runner).
+
+Review follow-up (independent review of c63046c8):
+
+- **Switch to npm only when it can help:** offered for a default action only when building that
+  same action with npm gives a different command (`npmDefaultCommand`), and for commands that read
+  `${PACKAGE_MANAGER}`. For a hard-coded command (`.portal/pipeline.yml`, a custom action, or a
+  literal project command such as `pnpm --filter web build`, or a start command of
+  `pnpm run storybook`) the card says to edit it there.
+- **Pin applies to JS projects only:** the "Runs with" select shows only when the detected manager is
+  npm, pnpm, yarn or bun (or a pin exists, so it can be cleared), and a pin no longer replaces a
+  cargo project's default actions. An undetected manager still takes the pin. Known limits: a
+  project whose first detected manager is cargo (possible for Tauri) cannot be pinned, and the Rust
+  pipeline runner still applies a stored pin whatever the ecosystem.
+- `pnpm gen:types` run once: no-op, the hand-edited `ProjectResponse.ts` matches the generator.
+
+Follow-up gates: `pnpm check` 0 errors; vitest `src/lib/domains/{actions,projects}` 24 files / 206
+tests pass; portal-core `cargo test` (31 tests) and `cargo check` clean; prettier and eslint on the
+touched files with 0 errors (full `pnpm lint` not rerun).
+
+Last review round (re-review of c88fadb3): the switch was still offered for commands the pin does
+not change, because a regex guessed from the command's shape. The regex is gone (see above); a
+default that can no longer be rebuilt gets neither the button nor the hard-coded hint. Files:
+`actions/{defaults.ts,failure.ts,state/projectActions.svelte.ts,components/{DoctorFailureCard,ProjectActionsPanel}.svelte}`.
+
+Last-round gates: `pnpm check` 0 errors; vitest `src/lib/domains/{actions,projects}` 25 files / 220
+tests pass; portal-core `cargo test --lib -- pipeline_file foreach_tests override
+pinned_package_manager release_setup` 38 passed; `cargo check` clean; prettier and eslint on the
+touched files with 0 errors (full `pnpm lint` not run).
+
+Needs a live run (tester): on a pnpm project that hits the lockfile policy (Expo Todo), run Test:
+expect a fast failure card with the hint, "Show output" with the ERR_PNPM lines and a "Switch to
+npm" button; click it, rerun and see `npm run test`. Pick Auto to clear. Click Re-detect on the
+project page and confirm the "Runs with" choice is still npm. Check the select on a narrow window.
+
+Other: the plain-action `cwd`/`env` gap found on the way is QA-327. MCP: no existing RPC changed;
+`set_project_package_manager_override` is new and `ProjectResponse` gained
+`package_manager_override`, neither is in the Portal MCP yet (`portal.js` not edited).
 
 ## Verification
 

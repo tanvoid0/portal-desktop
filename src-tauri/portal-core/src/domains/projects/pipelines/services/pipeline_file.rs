@@ -15,6 +15,27 @@ const CANDIDATES: [&str; 3] = [
     ".portal/pipeline.json",
 ];
 
+/// Names `foreach.as` may not take, spelled exactly so (`shell` is an ordinary name):
+/// Portal's placeholders and POSIX-style env.
+#[rustfmt::skip]
+const RESERVED_ITEM_VARS: &[&str] = &[
+    "PROJECT_PATH", "CWD", "WORKING_DIR", "PROJECT_NAME", "PACKAGE_MANAGER", "PROJECT_ID",
+    "BUILD_COMMAND", "START_COMMAND", "TEST_COMMAND", "FRAMEWORK",
+    "HOME", "SHELL", "NODE_OPTIONS",
+];
+
+/// Taken in any case, because Windows env is: `path` is `PATH` there. System vars a
+/// process depends on, and the run controls (`release_dry_run` would override a rehearsal).
+#[rustfmt::skip]
+const RESERVED_WINDOWS_VARS: &[&str] = &[
+    "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "WINDIR", "USERPROFILE", "TEMP", "TMP",
+    "CI", "RELEASE_DRY_RUN", "BUMP",
+];
+
+/// Most items one `foreach` step may fan out to in a catalog run, where each node
+/// stores the whole plan. A release stores its steps once and has no limit.
+pub const MAX_FANOUT_ITEMS: usize = 100;
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct PipelineFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -78,7 +99,8 @@ pub struct ForEach {
     /// pipeline.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items_file: Option<String>,
-    /// Env var each item is injected into (default `ITEM`).
+    /// Env var each item is injected into (default `ITEM`). `build_nodes` rejects a
+    /// malformed or reserved name, for the workflow it is building only.
     #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
     pub as_var: Option<String>,
 }
@@ -178,6 +200,80 @@ pub fn parse(raw: &str) -> Result<PipelineFile, String> {
     Ok(file)
 }
 
+/// A `foreach` step's `as` must name a free environment variable. Checked per
+/// workflow, never by `parse`: one workflow's bad name must not stop the others.
+fn check_item_var(step: &FileStep) -> Result<(), String> {
+    let Some(var) = step.foreach.as_ref().and_then(|fe| fe.as_var.as_deref()) else {
+        return Ok(());
+    };
+    let well_formed = var.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let why = if !well_formed {
+        "is not a valid environment variable name"
+    } else if RESERVED_ITEM_VARS.contains(&var)
+        || RESERVED_WINDOWS_VARS
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(var))
+    {
+        "is reserved; pick another variable name"
+    } else {
+        return Ok(());
+    };
+    Err(format!("foreach on '{}': `as: {var}` {why}", step.action))
+}
+
+/// Why one workflow of a file that loads would still be refused.
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkflowProblem {
+    pub workflow: String,
+    pub message: String,
+}
+
+/// What the file alone says would refuse a catalog run, at most one per workflow,
+/// so the catalog does not list it as runnable.
+pub fn workflow_problems(file: &PipelineFile) -> Vec<WorkflowProblem> {
+    let inline_only = HashMap::new();
+    file.workflows
+        .iter()
+        .filter_map(|(id, wf)| {
+            let message = wf
+                .steps
+                .iter()
+                .find_map(|s| check_item_var(s).err())
+                .or_else(|| check_catalog_fanout(file, id, &inline_only).err())?;
+            Some(WorkflowProblem {
+                workflow: id.clone(),
+                message,
+            })
+        })
+        .collect()
+}
+
+/// The catalog's `MAX_FANOUT_ITEMS`, over inline `items` and the lists in `resolved`.
+/// Not part of `build_nodes`: a release run is not capped.
+pub fn check_catalog_fanout(
+    file: &PipelineFile,
+    workflow_id: &str,
+    resolved: &HashMap<String, Vec<String>>,
+) -> Result<(), String> {
+    let steps = file.workflows.get(workflow_id).map(|w| &w.steps);
+    for step in steps.into_iter().flatten() {
+        let Some(fe) = &step.foreach else { continue };
+        let count = if fe.items.is_empty() {
+            resolved.get(&step.action).map_or(0, Vec::len)
+        } else {
+            fe.items.len()
+        };
+        if count > MAX_FANOUT_ITEMS {
+            return Err(format!(
+                "foreach on '{}' has {count} items; the limit is {MAX_FANOUT_ITEMS} per step — split the list or run it in batches",
+                step.action
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Items become node ids, so each must be unique.
 pub fn first_duplicate(items: &[String]) -> Option<&String> {
     let mut seen = std::collections::HashSet::new();
@@ -206,6 +302,35 @@ pub fn load(project_path: &str) -> Result<Option<PipelineFile>, String> {
     Ok(None)
 }
 
+/// The item a fanned-out node runs for, injected as the env var `var`.
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanItem {
+    pub var: String,
+    pub value: String,
+}
+
+/// One runtime node of a workflow: a step, or one item of a fanned-out step.
+/// `build_steps` turns these into the runner's rows; `plan_file_workflow` hands
+/// them to the Actions catalog, so both always expand a workflow the same way.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanNode {
+    pub id: String,
+    pub name: String,
+    /// The pipeline-file action this node runs.
+    pub action: String,
+    pub item: Option<PlanItem>,
+    pub depends_on: Vec<String>,
+    pub command: String,
+    pub cwd: Option<String>,
+    pub env: HashMap<String, String>,
+    pub long_running: bool,
+    /// The step's action is not defined in this file (a default or custom catalog
+    /// action): a passthrough node with no command, resolved by the caller.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub external: bool,
+}
+
 /// A workflow as the runner's `steps_json` shape: `{id, name, dependsOn, config}`.
 ///
 /// `resolved` supplies the item lists for `foreach` steps whose items come from an
@@ -216,24 +341,82 @@ pub fn build_steps(
     workflow_id: &str,
     resolved: &HashMap<String, Vec<String>>,
 ) -> Result<Vec<Value>, String> {
+    Ok(build_nodes(file, workflow_id, resolved, false, true)?
+        .into_iter()
+        .map(|n| {
+            json!({
+                "id": n.id,
+                "name": n.name,
+                "dependsOn": n.depends_on,
+                "config": {
+                    "command": n.command,
+                    "cwd": n.cwd,
+                    "env": n.env,
+                    "longRunning": n.long_running,
+                },
+            })
+        })
+        .collect())
+}
+
+/// A workflow's runtime nodes, `foreach` steps fanned out; see `build_steps`.
+///
+/// `external`: a step whose action this file does not define (a default or custom
+/// catalog action) becomes a passthrough node instead of an error; a `foreach` step
+/// still must use a file action. `release_env`: merge the `release:` block's env
+/// into each node (a release run does; a catalog run is not a release).
+pub fn build_nodes(
+    file: &PipelineFile,
+    workflow_id: &str,
+    resolved: &HashMap<String, Vec<String>>,
+    external: bool,
+    release_env: bool,
+) -> Result<Vec<PlanNode>, String> {
     let wf = file
         .workflows
         .get(workflow_id)
         .ok_or_else(|| format!("No workflow '{workflow_id}'"))?;
-    let release_env = file.release.as_ref().map(|r| &r.env);
+    let release_env = file
+        .release
+        .as_ref()
+        .filter(|_| release_env)
+        .map(|r| &r.env);
 
-    // Pass 1: emit the (possibly fanned-out) rows, recording for each source
+    // Pass 1: emit the (possibly fanned-out) nodes, recording for each source
     // action the node ids it produced, so `needs` can be rewritten in pass 2.
-    let mut rows: Vec<Value> = Vec::with_capacity(wf.steps.len());
+    let mut nodes: Vec<PlanNode> = Vec::with_capacity(wf.steps.len());
     let mut produced: HashMap<&str, Vec<String>> = HashMap::new();
 
     for step in &wf.steps {
-        let action = file.actions.get(&step.action).ok_or_else(|| {
-            format!(
-                "Workflow '{workflow_id}' uses undefined action '{}'",
-                step.action
-            )
-        })?;
+        check_item_var(step)?;
+        let Some(action) = file.actions.get(&step.action) else {
+            if !external {
+                return Err(format!(
+                    "Workflow '{workflow_id}' uses undefined action '{}'",
+                    step.action
+                ));
+            }
+            if step.foreach.is_some() {
+                return Err(format!(
+                    "foreach step '{}' must use an action defined in the pipeline file",
+                    step.action
+                ));
+            }
+            nodes.push(PlanNode {
+                id: step.action.clone(),
+                name: step.action.clone(),
+                action: step.action.clone(),
+                item: None,
+                depends_on: step.needs.clone(), // rewritten in pass 2
+                command: String::new(),
+                cwd: None,
+                env: HashMap::new(),
+                long_running: false,
+                external: true,
+            });
+            produced.insert(step.action.as_str(), vec![step.action.clone()]);
+            continue;
+        };
         let name = action.name.clone().unwrap_or_else(|| step.action.clone());
         let base_env = || {
             let mut env: HashMap<String, String> = release_env
@@ -244,18 +427,19 @@ pub fn build_steps(
             env.extend(action.env.iter().map(|(k, v)| (k.clone(), v.clone())));
             env
         };
-        let row = |id: &str, name: &str, env: HashMap<String, String>| {
-            json!({
-                "id": id,
-                "name": name,
-                "dependsOn": step.needs,          // rewritten in pass 2
-                "config": {
-                    "command": action.run,
-                    "cwd": action.cwd,
-                    "env": env,
-                    "longRunning": action.long_running,
-                },
-            })
+        let node = |id: &str, name: &str, item: Option<PlanItem>, env: HashMap<String, String>| {
+            PlanNode {
+                id: id.to_string(),
+                name: name.to_string(),
+                action: step.action.clone(),
+                item,
+                depends_on: step.needs.clone(), // rewritten in pass 2
+                command: action.run.clone(),
+                cwd: action.cwd.clone(),
+                env,
+                long_running: action.long_running,
+                external: false,
+            }
         };
 
         // A foreach step fans out when its items are known: inline `items`, or an
@@ -276,13 +460,17 @@ pub fn build_steps(
                     let id = format!("{}:{}", step.action, item);
                     let mut env = base_env();
                     env.insert(var.to_string(), item.clone());
-                    rows.push(row(&id, &format!("{name} · {item}"), env));
+                    let plan_item = PlanItem {
+                        var: var.to_string(),
+                        value: item.clone(),
+                    };
+                    nodes.push(node(&id, &format!("{name} · {item}"), Some(plan_item), env));
                     ids.push(id);
                 }
                 produced.insert(step.action.as_str(), ids);
             }
             _ => {
-                rows.push(row(&step.action, &name, base_env()));
+                nodes.push(node(&step.action, &name, None, base_env()));
                 produced.insert(step.action.as_str(), vec![step.action.clone()]);
             }
         }
@@ -290,20 +478,18 @@ pub fn build_steps(
 
     // Pass 2: a dependency on a fanned-out action becomes a dependency on all of
     // its node ids; a dependency on a normal action maps to itself.
-    for row in &mut rows {
-        let deps = row["dependsOn"].as_array().cloned().unwrap_or_default();
+    for node in &mut nodes {
         let mut out: Vec<String> = Vec::new();
-        for dep in deps {
-            let Some(d) = dep.as_str() else { continue };
-            match produced.get(d) {
+        for dep in std::mem::take(&mut node.depends_on) {
+            match produced.get(dep.as_str()) {
                 Some(ids) => out.extend(ids.iter().cloned()),
-                None => out.push(d.to_string()),
+                None => out.push(dep),
             }
         }
-        row["dependsOn"] = json!(out);
+        node.depends_on = out;
     }
 
-    Ok(rows)
+    Ok(nodes)
 }
 
 #[cfg(test)]
@@ -392,6 +578,34 @@ workflows:
         }
     }
 
+    /// `pipelineFile.ts` warns that these block the whole file, so they must; and it
+    /// must not warn about the ones that load.
+    #[test]
+    fn only_a_foreach_rust_cannot_read_fails_the_whole_file() {
+        let with =
+            |foreach: &str| parse(&FANOUT.replace("{ items_file: apps.txt, as: APP }", foreach));
+        for foreach in [
+            "just-text",
+            "[a, b]",
+            "{ items: a }",
+            "{ items: [[a]] }",
+            "{ items: [{ a: 1 }] }",
+            "{ items: [a], as: [APP] }",
+            "{ items_file: [l.txt] }",
+        ] {
+            assert!(with(foreach).is_err(), "{foreach}");
+        }
+        // A scalar is read as its text.
+        for foreach in [
+            "{ items: [a], as: 4 }",
+            "{ items_file: 3 }",
+            "{ items: [a, ~] }",
+            "{ items: [1, true] }",
+        ] {
+            assert!(with(foreach).is_ok(), "{foreach}");
+        }
+    }
+
     const FANOUT: &str = r#"
 actions:
   plan: { run: echo plan }
@@ -435,5 +649,295 @@ workflows:
         let ids: Vec<&str> = steps.iter().map(|s| s["id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["plan", "build", "stage"]);
         assert_eq!(steps[2]["dependsOn"], json!(["build"]));
+    }
+
+    const INLINE: &str = r#"
+actions:
+  plan: { run: echo plan, cwd: tools }
+  fan: { name: Fan, run: node item.js, env: { SHARED: "1" }, longRunning: true }
+  stage: { run: echo stage }
+workflows:
+  ship:
+    steps:
+      - { action: plan }
+      - { action: fan, needs: [plan], foreach: { items: [alpha, beta, gamma], as: WHO } }
+      - { action: stage, needs: [fan] }
+"#;
+
+    #[test]
+    fn build_nodes_fans_out_inline_items_with_the_item_and_rewritten_needs() {
+        let file = parse(INLINE).unwrap();
+        let nodes = build_nodes(&file, "ship", &no_items(), false, true).unwrap();
+
+        let ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["plan", "fan:alpha", "fan:beta", "fan:gamma", "stage"]
+        );
+
+        let beta = &nodes[2];
+        assert_eq!(beta.action, "fan");
+        assert_eq!(beta.name, "Fan · beta");
+        assert_eq!(beta.command, "node item.js");
+        assert!(beta.long_running);
+        assert_eq!(beta.depends_on, vec!["plan"]);
+        assert_eq!(beta.env["SHARED"], "1");
+        let item = beta.item.as_ref().unwrap();
+        assert_eq!((item.var.as_str(), item.value.as_str()), ("WHO", "beta"));
+        assert_eq!(beta.env["WHO"], "beta");
+
+        assert_eq!(
+            nodes[4].depends_on,
+            vec!["fan:alpha", "fan:beta", "fan:gamma"]
+        );
+    }
+
+    #[test]
+    fn a_step_without_foreach_is_one_node_with_no_item() {
+        let file = parse(INLINE).unwrap();
+        let nodes = build_nodes(&file, "ship", &no_items(), false, true).unwrap();
+        let plan = &nodes[0];
+        assert_eq!((plan.id.as_str(), plan.action.as_str()), ("plan", "plan"));
+        assert!(plan.item.is_none());
+        assert_eq!(plan.cwd.as_deref(), Some("tools"));
+        assert!(plan.depends_on.is_empty());
+        assert!(!plan.env.contains_key("WHO"));
+    }
+
+    #[test]
+    fn foreach_item_var_defaults_to_item() {
+        let yml = INLINE.replace(", as: WHO", "");
+        let nodes = build_nodes(&parse(&yml).unwrap(), "ship", &no_items(), false, true).unwrap();
+        let item = nodes[1].item.as_ref().unwrap();
+        assert_eq!((item.var.as_str(), item.value.as_str()), ("ITEM", "alpha"));
+        assert_eq!(nodes[1].env["ITEM"], "alpha");
+    }
+
+    #[test]
+    fn foreach_as_accepts_ordinary_variable_names() {
+        // Portal's own and the POSIX names are reserved as spelled, not in other cases.
+        #[rustfmt::skip]
+        let names = ["APP", "_x1", "ITEM", "shell", "home", "node_options", "cwd", "Framework"];
+        for var in names {
+            let yml = INLINE.replace("as: WHO", &format!("as: {var}"));
+            let file = parse(&yml).unwrap();
+            let nodes = build_nodes(&file, "ship", &no_items(), false, true).unwrap();
+            assert_eq!(nodes[1].env[var], "alpha");
+        }
+    }
+
+    #[test]
+    fn foreach_as_rejects_reserved_and_malformed_names() {
+        const RESERVED: &str = "is reserved; pick another variable name";
+        const INVALID: &str = "is not a valid environment variable name";
+        let exact = RESERVED_ITEM_VARS.iter().map(|v| (*v, *v, RESERVED));
+        let windows = ["PATH", "path", "Path", "pathext", "ComSpec", "systemroot"]
+            .into_iter()
+            .chain(["WinDir", "userprofile", "Temp", "tmp"])
+            .chain(["CI", "ci", "BUMP", "bump", "RELEASE_DRY_RUN", "release_dry_run"])
+            .map(|v| (v, v, RESERVED));
+        let invalid = [("a=b", "a=b"), ("1X", "1X"), ("a b", "a b"), ("''", "")]
+            .into_iter()
+            .map(|(written, var)| (written, var, INVALID));
+        for (written, var, why) in exact.chain(windows).chain(invalid) {
+            let yml = FANOUT.replace("as: APP", &format!("as: {written}"));
+            // The file still loads; building that workflow is what is refused,
+            // whether or not its list is known.
+            let file = parse(&yml).unwrap();
+            let expected = format!("foreach on 'build': `as: {var}` {why}");
+            assert_eq!(
+                build_nodes(&file, "ship", &no_items(), true, false).unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                build_steps(&file, "ship", &no_items()).unwrap_err(),
+                expected
+            );
+        }
+    }
+
+    const ONE_BAD: &str = r#"
+release: { ship: ship }
+actions:
+  go: { run: echo go }
+workflows:
+  ship: { steps: [ { action: go, foreach: { items: [a, b], as: APP } } ] }
+  other: { steps: [ { action: go, foreach: { items: [a], as: PATH } } ] }
+"#;
+
+    #[test]
+    fn a_bad_as_name_blocks_only_its_own_workflow() {
+        let file = parse(ONE_BAD).unwrap();
+        assert_eq!(build_steps(&file, "ship", &no_items()).unwrap().len(), 2);
+        assert_eq!(
+            build_steps(&file, "other", &no_items()).unwrap_err(),
+            "foreach on 'go': `as: PATH` is reserved; pick another variable name"
+        );
+    }
+
+    /// Released before the check existed, so it must keep releasing.
+    #[test]
+    fn a_release_that_uses_as_shell_still_builds() {
+        let file = parse(&ONE_BAD.replace("as: APP", "as: shell")).unwrap();
+        let steps = build_steps(&file, "ship", &no_items()).unwrap();
+        assert_eq!(steps[1]["config"]["env"]["shell"], "b");
+    }
+
+    #[test]
+    fn workflow_problems_lists_only_the_bad_workflow() {
+        let problems = workflow_problems(&parse(ONE_BAD).unwrap());
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].workflow, "other");
+        assert_eq!(
+            problems[0].message,
+            "foreach on 'go': `as: PATH` is reserved; pick another variable name"
+        );
+        assert!(workflow_problems(&parse(INLINE).unwrap()).is_empty());
+    }
+
+    fn numbered(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("i{i}")).collect()
+    }
+
+    /// `INLINE` with `n` inline items.
+    fn inline_of(n: usize) -> PipelineFile {
+        parse(&INLINE.replace("alpha, beta, gamma", &numbered(n).join(", "))).unwrap()
+    }
+
+    #[test]
+    fn a_release_is_not_capped() {
+        // a resolved `items_file` list, then an inline one: plan + the fan-out + stage
+        let resolved = HashMap::from([("build".to_string(), numbered(150))]);
+        let file = parse(FANOUT).unwrap();
+        assert_eq!(build_steps(&file, "ship", &resolved).unwrap().len(), 152);
+        let inline = build_steps(&inline_of(150), "ship", &no_items()).unwrap();
+        assert_eq!(inline.len(), 152);
+    }
+
+    #[test]
+    fn catalog_fan_out_is_capped_per_step() {
+        let over = |action: &str| {
+            format!("foreach on '{action}' has 101 items; the limit is 100 per step — split the list or run it in batches")
+        };
+
+        let file = parse(FANOUT).unwrap();
+        let from_file = |n| {
+            let resolved = HashMap::from([("build".to_string(), numbered(n))]);
+            check_catalog_fanout(&file, "ship", &resolved)
+        };
+        assert!(from_file(MAX_FANOUT_ITEMS).is_ok());
+        assert_eq!(from_file(MAX_FANOUT_ITEMS + 1).unwrap_err(), over("build"));
+
+        let inline = |n| check_catalog_fanout(&inline_of(n), "ship", &no_items());
+        assert!(inline(MAX_FANOUT_ITEMS).is_ok());
+        assert_eq!(inline(MAX_FANOUT_ITEMS + 1).unwrap_err(), over("fan"));
+
+        // The catalog is told about an inline list before it offers the workflow.
+        assert!(workflow_problems(&inline_of(MAX_FANOUT_ITEMS)).is_empty());
+        let problems = workflow_problems(&inline_of(MAX_FANOUT_ITEMS + 1));
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].workflow, "ship");
+        assert_eq!(problems[0].message, over("fan"));
+    }
+
+    /// The release preview and the catalog run read the same expansion, so they
+    /// can never disagree on how many steps a workflow has.
+    #[test]
+    fn build_nodes_and_build_steps_agree_on_every_workflow() {
+        let mut resolved = HashMap::new();
+        resolved.insert("build".to_string(), vec!["gym".to_string(), "task".to_string()]);
+        for (yml, resolved) in [
+            (INLINE, no_items()),
+            (FANOUT, no_items()),
+            (FANOUT, resolved),
+            (YML, no_items()),
+        ] {
+            let file = parse(yml).unwrap();
+            for id in file.workflows.keys() {
+                let nodes = build_nodes(&file, id, &resolved, false, true).unwrap();
+                let steps = build_steps(&file, id, &resolved).unwrap();
+                assert_eq!(nodes.len(), steps.len(), "{id}");
+                for (n, s) in nodes.iter().zip(&steps) {
+                    assert_eq!(s["id"], n.id.as_str());
+                    assert_eq!(s["dependsOn"], json!(n.depends_on));
+                    assert_eq!(s["config"]["env"], json!(n.env));
+                }
+            }
+        }
+    }
+
+    const MIXED: &str = r#"
+release: { ship: ship, env: { REL: "1" } }
+actions:
+  fan: { name: Fan, run: node item.js, cwd: sub, env: { OWN: "1" } }
+workflows:
+  ship:
+    steps:
+      - { action: install }
+      - { action: fan, needs: [install], foreach: { items: [a, b] } }
+      - { action: build, needs: [fan] }
+  bad:
+    steps:
+      - { action: ghost, foreach: { items: [a] } }
+"#;
+
+    #[test]
+    fn external_actions_pass_through_and_the_rest_fans_out() {
+        let file = parse(MIXED).unwrap();
+        let nodes = build_nodes(&file, "ship", &no_items(), true, false).unwrap();
+
+        let ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, vec!["install", "fan:a", "fan:b", "build"]);
+
+        let install = &nodes[0];
+        assert!(install.external);
+        assert_eq!(install.action, "install");
+        assert!(install.command.is_empty() && install.cwd.is_none() && install.env.is_empty());
+        assert!(install.item.is_none() && install.depends_on.is_empty());
+
+        assert!(!nodes[1].external);
+        assert_eq!(nodes[1].depends_on, vec!["install"]);
+        assert_eq!(nodes[1].cwd.as_deref(), Some("sub"));
+        assert!(nodes[3].external);
+        assert_eq!(nodes[3].depends_on, vec!["fan:a", "fan:b"]);
+
+        // `external` is only on the wire when set.
+        let wire = serde_json::to_value(&nodes).unwrap();
+        assert_eq!(wire[0]["external"], true);
+        assert!(wire[1].get("external").is_none());
+    }
+
+    #[test]
+    fn foreach_on_an_undefined_action_is_an_error() {
+        let file = parse(MIXED).unwrap();
+        assert_eq!(
+            build_nodes(&file, "bad", &no_items(), true, false).unwrap_err(),
+            "foreach step 'ghost' must use an action defined in the pipeline file"
+        );
+    }
+
+    #[test]
+    fn release_paths_still_reject_an_undefined_action() {
+        let file = parse(MIXED).unwrap();
+        for err in [
+            build_steps(&file, "ship", &no_items()).unwrap_err(),
+            build_nodes(&file, "ship", &no_items(), false, true).unwrap_err(),
+        ] {
+            assert_eq!(err, "Workflow 'ship' uses undefined action 'install'");
+        }
+    }
+
+    #[test]
+    fn release_env_reaches_nodes_only_when_asked() {
+        let file = parse(MIXED).unwrap();
+        let with = build_nodes(&file, "ship", &no_items(), true, true).unwrap();
+        assert_eq!(with[1].env["REL"], "1");
+        assert_eq!(with[1].env["OWN"], "1");
+
+        // A catalog run is not a release: the action's own env stays, the block's goes.
+        let without = build_nodes(&file, "ship", &no_items(), true, false).unwrap();
+        assert!(!without[1].env.contains_key("REL"));
+        assert_eq!(without[1].env["OWN"], "1");
+        assert_eq!(without[1].env["ITEM"], "a");
     }
 }

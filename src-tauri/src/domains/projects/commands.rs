@@ -218,6 +218,22 @@ pub async fn set_project_push_ok(
     service.set_project_push_ok(id, push_ok).await
 }
 
+/// Pins the package manager Actions run with (`npm | pnpm | yarn | bun`), or
+/// clears it (`None` or blank = auto). Detection never writes this. It decides
+/// which binary a project's scripts run under, so it needs `terminal.exec` like
+/// the project's run commands do.
+#[portal_rpc_macro::rpc(cap = "terminal.exec")]
+pub async fn set_project_package_manager_override(
+    id: i32,
+    package_manager: Option<String>,
+    db_manager: tauri::State<'_, Arc<DatabaseManager>>,
+) -> Result<Option<crate::domains::projects::entities::ProjectResponse>, String> {
+    let service = ProjectService::new(&db_manager);
+    service
+        .set_project_package_manager_override(id, package_manager)
+        .await
+}
+
 #[portal_rpc_macro::rpc(cap = "projects")]
 pub async fn open_project(
     id: i32,

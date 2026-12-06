@@ -79,6 +79,7 @@
 
   {#if warnings.length > 0}
     <Collapsible.Root
+      open
       class="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-sm"
     >
       <Collapsible.Trigger
@@ -86,7 +87,7 @@
       >
         <ChevronRight class="h-3 w-3 transition-transform group-data-[state=open]/warn:rotate-90" />
         {warnings.length}
-        {warnings.length === 1 ? 'source unavailable' : 'sources unavailable'}
+        {warnings.length === 1 ? 'catalog warning' : 'catalog warnings'}
       </Collapsible.Trigger>
       <Collapsible.Content class="space-y-1 py-1.5">
         {#each warnings as warning (warning)}

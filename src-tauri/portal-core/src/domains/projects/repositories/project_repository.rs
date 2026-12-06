@@ -387,6 +387,32 @@ impl ProjectRepository {
         Ok(Some(self.to_response(result).await?))
     }
 
+    /// Pins or clears (`None` = auto) the package manager Actions run with. Its own
+    /// column, so detection rewriting `package_manager_ids` cannot lose it.
+    pub async fn set_package_manager_override(
+        &self,
+        id: i32,
+        package_manager: Option<String>,
+    ) -> Result<Option<ProjectResponse>, String> {
+        let connection = self.db_manager.get_connection();
+
+        let mut project: ProjectActiveModel = ProjectEntity::find_by_id(id)
+            .one(connection)
+            .await
+            .map_err(|e| format!("Failed to find project: {}", e))?
+            .ok_or_else(|| "Project not found".to_string())?
+            .into();
+
+        project.package_manager_override = Set(package_manager);
+
+        let result = project
+            .update(connection)
+            .await
+            .map_err(|e| format!("Failed to update project package manager override: {}", e))?;
+
+        Ok(Some(self.to_response(result).await?))
+    }
+
     /// Ids for `names` in a lookup table (`frameworks`, `languages` or
     /// `package_managers`), matched case-insensitively. A name the table has never
     /// seen (a stack detected on disk, e.g. `Android`) gets a row of its own.

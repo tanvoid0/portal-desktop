@@ -274,6 +274,30 @@ pub async fn release_describe(
     service.describe_release(project_id).await
 }
 
+/// The nodes a pipeline-file workflow runs, `foreach` fanned out: what the Actions
+/// catalog previews and runs. Read-only.
+#[portal_rpc_macro::rpc(cap = "pipelines")]
+pub async fn workflow_plan(
+    project_id: i32,
+    workflow_id: String,
+    service: State<'_, Arc<ExecutionService>>,
+) -> Result<Value, String> {
+    service.plan_file_workflow(project_id, &workflow_id).await
+}
+
+/// Workflows of this pipeline file that would be refused, and why, so the catalog
+/// does not list them as runnable. Read-only; a file that does not load is an error.
+#[portal_rpc_macro::rpc(cap = "pipelines")]
+pub async fn pipeline_check(
+    yaml: String,
+) -> Result<
+    Vec<crate::domains::projects::pipelines::services::pipeline_file::WorkflowProblem>,
+    String,
+> {
+    use crate::domains::projects::pipelines::services::pipeline_file as pf;
+    Ok(pf::workflow_problems(&pf::parse(&yaml)?))
+}
+
 #[portal_rpc_macro::rpc(cap = "pipelines")]
 pub async fn release_list(
     project_id: i32,
