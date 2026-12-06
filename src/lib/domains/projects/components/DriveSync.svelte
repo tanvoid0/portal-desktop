@@ -135,16 +135,17 @@
     /**
      * Hands the page header this tab's primary action ("Copy / update selected", or
      * Stop while a bulk copy runs), and null once the tab is left. The selection and
-     * the job live here, so the header renders what this component builds.
+     * the job live here, so the header renders what this component builds. Required:
+     * without it the tab has no way to start or stop a bulk copy.
      */
-    onActions?: (actions: Snippet | null) => void;
+    onActions: (actions: Snippet | null) => void;
   }
 
   let { onActions }: Props = $props();
 
   onMount(() => {
-    onActions?.(headerActions);
-    return () => onActions?.(null);
+    onActions(headerActions);
+    return () => onActions(null);
   });
 
   const STORAGE_KEY = 'drive-sync:drive';
