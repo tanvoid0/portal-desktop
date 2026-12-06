@@ -3029,6 +3029,13 @@ mod foreach_tests {
         std::fs::write(root.join("l.txt"), "# nothing\n").unwrap();
         let err = svc.plan_file_workflow(project.id, "w").await.unwrap_err();
         assert!(err.contains("lists no items"), "{err}");
+        // The fan-out cap reaches the catalog's plan too.
+        let long: String = (0..=pipeline_file::MAX_FANOUT_ITEMS)
+            .map(|i| format!("i{i}\n"))
+            .collect();
+        std::fs::write(root.join("l.txt"), long).unwrap();
+        let err = svc.plan_file_workflow(project.id, "w").await.unwrap_err();
+        assert!(err.contains("the limit is 100 per step"), "{err}");
         assert!(svc.plan_file_workflow(project.id, "nope").await.is_err());
     }
 }

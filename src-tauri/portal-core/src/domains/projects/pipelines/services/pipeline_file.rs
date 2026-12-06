@@ -25,6 +25,9 @@ const RESERVED_ITEM_VARS: &[&str] = &[
     "SHELL", "NODE_OPTIONS",
 ];
 
+/// Most items one `foreach` step may fan out to: each node of a catalog run stores the whole plan.
+pub const MAX_FANOUT_ITEMS: usize = 100;
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct PipelineFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -387,6 +390,13 @@ pub fn build_nodes(
 
         match (step.foreach.as_ref(), items) {
             (Some(fe), Some(items)) => {
+                if items.len() > MAX_FANOUT_ITEMS {
+                    return Err(format!(
+                        "foreach on '{}' has {} items; the limit is {MAX_FANOUT_ITEMS} per step — split the list or run it in batches",
+                        step.action,
+                        items.len()
+                    ));
+                }
                 let var = fe.as_var.as_deref().unwrap_or("ITEM");
                 let mut ids = Vec::with_capacity(items.len());
                 for item in items {
@@ -648,6 +658,37 @@ workflows:
                 format!("foreach on 'build': `as: {var}` {why}")
             );
         }
+    }
+
+    #[test]
+    fn foreach_fan_out_is_capped_per_step() {
+        let list = |n: usize| (0..n).map(|i| format!("i{i}")).collect::<Vec<_>>();
+        let over = |action: &str| {
+            format!("foreach on '{action}' has 101 items; the limit is 100 per step — split the list or run it in batches")
+        };
+
+        // a resolved `items_file` list: plan + the fan-out + stage
+        let file = parse(FANOUT).unwrap();
+        let from_file = |n| {
+            let resolved = HashMap::from([("build".to_string(), list(n))]);
+            build_steps(&file, "ship", &resolved)
+        };
+        assert_eq!(
+            from_file(MAX_FANOUT_ITEMS).unwrap().len(),
+            MAX_FANOUT_ITEMS + 2
+        );
+        assert_eq!(from_file(MAX_FANOUT_ITEMS + 1).unwrap_err(), over("build"));
+
+        // an inline list
+        let inline = |n| {
+            let yml = INLINE.replace("alpha, beta, gamma", &list(n).join(", "));
+            build_steps(&parse(&yml).unwrap(), "ship", &no_items())
+        };
+        assert_eq!(
+            inline(MAX_FANOUT_ITEMS).unwrap().len(),
+            MAX_FANOUT_ITEMS + 2
+        );
+        assert_eq!(inline(MAX_FANOUT_ITEMS + 1).unwrap_err(), over("fan"));
     }
 
     /// The release preview and the catalog run read the same expansion, so they

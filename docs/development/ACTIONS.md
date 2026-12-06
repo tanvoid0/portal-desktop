@@ -56,6 +56,10 @@ workflows:
         needs: [build]
 ```
 
+A step on a file-defined action may fan out with `foreach` (`items: [...]` or
+`items_file: list.txt`; each item reaches its node as `$ITEM`, or the variable
+named by `as`), up to 100 items per step.
+
 ## Releases
 
 A `release:` block in `.portal/pipeline.yml` marks two workflows as the project's
