@@ -324,6 +324,9 @@ add-zsh-hook precmd __portal_precmd
                 std::fs::write(&bash_rc_path, bashrc).map_err(|e| {
                     format!("Failed to write temporary bash rcfile for OSC133 injection: {e}")
                 })?;
+                create_history_scratch(&bash_rc_path).map_err(|e| {
+                    format!("Failed to create the scratch file of the bash OSC133 hooks: {e}")
+                })?;
 
                 shell_args = bash_interactive_args(&bash_rc_path);
                 temp_rc_path = Some(bash_rc_path);
@@ -1051,7 +1054,9 @@ fn bash_osc133_rcfile(system_bashrc: bool) -> String {
 ///   body never becomes a title. History is read through a file beside the rcfile
 ///   (`>|`, for noclobber): capturing `history`'s output would fork, and nothing else
 ///   prints it into a variable. It is parsed without `=~`, which would overwrite the
-///   user's `BASH_REMATCH` before every command.
+///   user's `BASH_REMATCH` before every command. The file is emptied again at once,
+///   and the app creates it for its owner alone (`create_history_scratch`): a unix
+///   temp dir is shared and a command line can carry a password.
 /// - When the prompt comes back and the trap never fired, the command was one bash
 ///   runs without it (a subshell, a function definition): the precmd names it from
 ///   history, then closes the block. With PS0 the block was opened already, so the
@@ -1118,6 +1123,8 @@ __portal_osc133_typed() {
   local line= num=
   { HISTTIMEFORMAT= builtin history 1 >| "$__portal_osc133_hf" &&
     IFS= read -r -d '' line < "$__portal_osc133_hf"; } 2>/dev/null || :
+  # The line may carry a secret: do not leave it on disk.
+  { : >| "$__portal_osc133_hf"; } 2>/dev/null || :
   line=${line#"${line%%[![:space:]]*}"}
   num=${line%%[!0-9]*}
   if [ -n "$num" ] && (( 10#$num >= __portal_osc133_hcmd )); then
@@ -1222,6 +1229,23 @@ else
 fi
 "##;
 
+/// The file the bash hooks read `history 1` through, beside the rcfile.
+fn history_scratch_path(rcfile: &Path) -> PathBuf {
+    let mut name = rcfile.as_os_str().to_owned();
+    name.push(".hist");
+    PathBuf::from(name)
+}
+
+/// Creates that file before the shell starts, readable by its owner alone. The
+/// shell's `>|` truncates it and keeps the mode.
+fn create_history_scratch(rcfile: &Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(history_scratch_path(rcfile)).map(drop)
+}
+
 /// Delete a session's temp rc artifact (zsh ZDOTDIR dir or bash rcfile, and the
 /// scratch file the bash hooks read history through, `<rcfile>.hist`: the shell
 /// removes it when it exits, which a killed shell never does).
@@ -1231,9 +1255,7 @@ fn remove_temp_rc(path: Option<&Path>) {
             let _ = std::fs::remove_dir_all(path);
         } else {
             let _ = std::fs::remove_file(path);
-            let mut scratch = path.as_os_str().to_owned();
-            scratch.push(".hist");
-            let _ = std::fs::remove_file(scratch);
+            let _ = std::fs::remove_file(history_scratch_path(path));
         }
     }
 }
@@ -2078,6 +2100,39 @@ mod shell_kind_tests {
         assert!(!run.stdout.contains("unbound variable"), "{:?}", run.stdout);
         let codes: Vec<_> = run.completed().into_iter().map(|(_, code)| code).collect();
         assert_eq!(codes, [Some(0), Some(3), Some(3)], "{:?}", run.events);
+    }
+
+    #[test]
+    fn the_history_scratch_file_is_for_its_owner_and_goes_with_the_rcfile() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let rc = dir.path().join("rc");
+        std::fs::write(&rc, "x").unwrap();
+        create_history_scratch(&rc).expect("scratch file");
+        let scratch = dir.path().join("rc.hist");
+        assert!(scratch.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&scratch).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // A killed shell never runs its EXIT trap.
+        remove_temp_rc(Some(&rc));
+        assert!(!scratch.exists() && !rc.exists());
+    }
+
+    #[test]
+    fn bash_hooks_leave_no_command_line_in_the_scratch_file() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // The trap has just read the line that does the checking.
+        let run = run_through_bash(
+            &bash,
+            "",
+            "F=$__portal_osc133_hf\n[ -s \"$F\" ] || echo empty-$((40+2))\nexit\n",
+        );
+        assert!(run.stdout.contains("empty-42"), "{:?}", run.stdout);
     }
 
     #[test]
