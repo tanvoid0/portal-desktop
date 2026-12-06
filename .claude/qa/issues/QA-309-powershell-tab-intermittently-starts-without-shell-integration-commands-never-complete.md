@@ -1,7 +1,7 @@
 ---
 id: QA-309
 title: "PowerShell tab sometimes starts without shell integration: blocks spin forever and History rows stay pending (1 in ~8 page loads at first, 5 of 8 once many leftover shells existed)"
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: terminal (shell integration startup)
@@ -128,6 +128,39 @@ Tauri's `listen` calls `window.__TAURI_INTERNALS__.invoke('plugin:event|listen',
 ## Verification
 
 <!-- qa-tester -->
+
+### 2026-12-06: verified live on a throwaway dev instance 2 (mode: tauri)
+
+**Verdict: fixed for terminal tabs. Verified.** The cause in the Fix section is confirmed live, the fix removes the stall in every run, and the control (frontend of main f18143a8, same exe, same instance data, only vite swapped) stalls both naturally and on demand. The consumers without an xterm are not fixed and were never meant to be: new issue QA-321.
+
+Setup: debug exe built from the worktree (`CARGO_TARGET_DIR=D:/build/cargo/portal-desktop`), started with `PORTAL_INSTANCE=2`, daemon 18422, CDP 9223, its own WebView2 folder; data in `...\com.tanvoid0.portal-desktop.dev.instance-2\instance-2` (its own log line: `Portal Desktop 0.26.1 (dev, pid ...)`, database path under that dir). Frontend from vite on 1420, one tree at a time (served file checked each time: the worktree's `terminalOutputBus.ts` has `holdEarly`/`EARLY_OUTPUT_LIMITS`, main's does not; `createProcess` awaits `ensureTerminalOutputListener()` before `create_terminal_process` only in the worktree). Release (pid 12572, port 18420) not touched. Raw output of every run: `.claude/qa/scripts/QA-309-live-run-results-2026-12-06.txt`.
+
+A stalled tab in every case was the same thing: the History rows stay pending, the shell has **1 thread, 25 handles, no child** (healthy: PowerShell 26 to 29 threads and about 740 handles, Git Bash 3 to 4 threads, 90 handles, 1 child). That is the signature this issue and the Fix section describe, so the query was not answered.
+
+| run (restored tab, page reload) | control (no fix) | fix |
+| --- | --- | --- |
+| PowerShell, plain, 15 / 30 loads | **11 of 15 stalled** (loads 3 to 10, 13 to 15) | **0 of 30** |
+| Git Bash, plain, 15 / 30 loads | 0 of 15 (plus 1 of 8 and 3 of 8 in two more undelayed runs, see the note: 4 of 31 in all) | **0 of 30** |
+| PowerShell, listener registration held back 1500 ms, 8 loads | **8 of 8 stalled** | **0 of 8** |
+| Git Bash, listener registration held back 1500 ms, 8 loads | **8 of 8 stalled** | **0 of 8** |
+| `QA-309-powershell-intermittently-no-integration.mjs 8` | not run | **0 of 8** |
+| New tab, 2 each: PowerShell, Git Bash, Windows PowerShell, Command Prompt | not run | 8 of 8 completed their first command |
+| app restart, first terminal of the page (PowerShell tab, then Git Bash tab) | not run | both completed, 2 restarts |
+
+The widened race is verified to be applied (not assumed): `window.__qa309.events` per load. Control: `create:called` at t=811 ms, `create:returned` +60 ms, `listen:requested` right after, `listen:registered` 1500 ms later: the shell's query is out before Rust has a listener, 16 of 16 loads dead. Fix: `listen:requested` at 860, `listen:registered` at 2366, `create:called` at 2367 (1 ms later), the tab starts 1.5 s later and runs, 16 of 16 loads fine. So the cause is confirmed (the query is lost when the listener is not there before the spawn) and listener-before-spawn is what makes the fix work. The replay buffer of early output was not what rescued these runs, since the listener is registered first; it did deliver the held `ESC[6n` to a late subscriber in the QA-321 script runner path (the output `\u001b[6n` reached the subscriber).
+
+Notes on the numbers and the method:
+
+- The issue's suggested wrapper cannot be installed: on the live app `window.__TAURI_INTERNALS__` and its `invoke` are non-writable and non-configurable (checked with `getOwnPropertyDescriptor`). The listen request is held back at the `fetch` that carries it (`http://ipc.localhost/plugin:event|listen`, body names `terminal-output`) instead: `QA-309-live-delay-listen.init.js`. Same effect, nothing left in the product. Two earlier control runs had no delay applied (wrapper did not take; then the init script threw), which is why those are counted as plain control runs: Git Bash 1 of 8 and 3 of 8 stalled by themselves (shots `QA-309-before-control-delayed1500-stalled-terminal2-load7.png`, `QA-309-before-control-delayed1500-fetch-stalled-terminal2-load2/3/4.png` are natural stalls of the unfixed frontend, not widened ones, despite the name).
+- The control stall rate varies with machine load (Git Bash 0 of 15 in the clean run, PowerShell 11 of 15 in loads 3 to 10 in a row), as in the earlier passes; the on-demand widening is what makes the control deterministic. The fix never stalled in 68 plain (30 + 30 restored-tab loads, 8 repro loads) and 16 widened loads.
+- Between runs, the instance's leftover shells (QA-311) were killed every 5 loads, only ones below the instance-2 exe, so memory stayed bounded; the same policy ran in control and fix.
+- First restart check was with PowerShell as the active tab (`after-fix-restart-first-start-powershell.png`, name lacks the QA prefix); `QA-309-after-fix-restart-gitbash-active-tab.png` is also a PowerShell restart (the active tab had not been flushed to disk when the app was stopped, so Terminal 1 came up); the Git Bash restart is `QA-309-after-fix-restart-second-start.png`.
+
+Regression checks on the fix build: typing in the xterm and the History panel work (rows with exit code and duration, 100 visible); closing a tab works (New tab script closes each); window resized to 1024x600 with a started tab: the next command ran and showed (2 lines on screen, shot `QA-309-after-fix-terminal-regression-resized-1024x600-4.png`); no console errors in any run (`console errors: none` after every script). Two things found around this, both also on the control build and so not caused by this fix: Ctrl+C does not interrupt a running command in a PowerShell tab (QA-320), and after clearing a 1024x600 emulation the xterm stopped drawing new output although the commands ran (History complete); that second one I could not separate from my own `Emulation.clearDeviceMetricsOverride` and did not file it. Shots `-resized-1024x600-5.png`, `-resized-1024x600-6.png`, `-window-restored-3.png` and `-window-restored-4.png` were taken on the control build (the script name says after-fix, the frontend was main).
+
+Not covered by the fix, checked on both builds: script-runner path and coder oneshot command hang at 1 thread / 25 handles and finish within a second once the reply is sent by hand: QA-321. The stray `^[[1;1R` in a coder tab was not testable (needs a mounted coder xterm during a oneshot).
+
+Scripts: `QA-309-live-restored-rate.mjs`, `QA-309-live-delay-listen.init.js`, `QA-309-live-procs.mjs`, `QA-309-live-restart-check.mjs`, `QA-309-live-set-active-tab.mjs`, `QA-309-live-terminal-regression.mjs`, `QA-309-live-noxterm-consumers.mjs`, `QA-309-live-noxterm-answer-unblocks.mjs`, `QA-309-live-ctrlc.mjs`. Shots: `QA-309-before-control-plain-stalled-terminal1-load{3..10,13..15}.png` (the problem, plain), `QA-309-before-control-delayed1500-gitbash-stalled-terminal2-load{1..8}.png` and `QA-309-before-control-delayed1500-powershell-stalled-terminal1-load{1..8}.png` (widened), `QA-309-after-fix-restart-second-start.png` (Git Bash alive after an app restart on the fix build).
 
 ## Observation 2026-12-05, second pass (QA-307/308 round-2 build, head 4c615fea): the stalled shell never starts at all, and Git Bash tabs hit it more often
 
