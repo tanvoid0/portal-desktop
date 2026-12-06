@@ -1,0 +1,126 @@
+=== prep
+tabs [{"id":"590870dc-d6f2-466b-a8e4-073b06d179d3","title":"Terminal 1","shell":"powershell.exe"},{"id":"e8b1d9a8-703b-45a7-95e3-1f7381ed21fe","title":"Terminal 2","shell":"bash.exe"}]
+mode: tauri
+console errors: none
+PowerShell tab=Terminal 1 Git Bash tab=Terminal 2
+=== A: PowerShell ping x3 (shot on the first)
+Terminal 1 / ping -n 30 127.0.0.1 -> INTERRUPTED (the shell ran the next command)
+screen tail:     Minimum = 0ms, Maximum = 0ms, Average = 0ms | Control-C | PS C:\Users\tanvo> echo qa309-after-ctrlc | qa309-after-ctrlc | PS C:\Users\tanvo>  
+mode: tauri
+console errors: none
+Terminal 1 / ping -n 30 127.0.0.1 -> INTERRUPTED (the shell ran the next command)
+screen tail:     Minimum = 0ms, Maximum = 0ms, Average = 0ms | Control-C | PS C:\Users\tanvo> echo qa309-after-ctrlc | qa309-after-ctrlc | PS C:\Users\tanvo>  
+mode: tauri
+console errors: none
+Terminal 1 / ping -n 30 127.0.0.1 -> INTERRUPTED (the shell ran the next command)
+screen tail:     Minimum = 0ms, Maximum = 0ms, Average = 0ms | Control-C | PS C:\Users\tanvo> echo qa309-after-ctrlc | qa309-after-ctrlc | PS C:\Users\tanvo>  
+mode: tauri
+console errors: none
+=== A: PowerShell Start-Sleep 20 x3
+Terminal 1 / Start-Sleep 20 -> INTERRUPTED (the shell ran the next command)
+screen tail: PS C:\Users\tanvo> Start-Sleep 20 | PS C:\Users\tanvo> echo qa309-after-ctrlc | qa309-after-ctrlc | PS C:\Users\tanvo>  
+mode: tauri
+console errors: none
+Terminal 1 / Start-Sleep 20 -> INTERRUPTED (the shell ran the next command)
+screen tail: PS C:\Users\tanvo> Start-Sleep 20 | PS C:\Users\tanvo> echo qa309-after-ctrlc | qa309-after-ctrlc | PS C:\Users\tanvo>  
+mode: tauri
+console errors: none
+Terminal 1 / Start-Sleep 20 -> INTERRUPTED (the shell ran the next command)
+screen tail: PS C:\Users\tanvo> Start-Sleep 20 | PS C:\Users\tanvo> echo qa309-after-ctrlc | qa309-after-ctrlc | PS C:\Users\tanvo>  
+mode: tauri
+console errors: none
+=== A, B, C: twice / empty prompt / History / hook regression
+tab {"id":"590870dc-d6f2-466b-a8e4-073b06d179d3","title":"Terminal 1","shell":"powershell.exe"}
+A: ping, Ctrl+C twice in a row, next command ran = true
+A: Ctrl+C at an empty prompt: prompts on screen 4 -> 5, next command ran = true
+shot D:\projects\portal-desktop-qa-320\.claude\qa\shots\QA-320-after-powershell-terminal-view-after-interrupts.png
+spinners visible (animate-spin): 0
+shot D:\projects\portal-desktop-qa-320\.claude\qa\shots\QA-320-after-powershell-blocks-and-history.png
+history rows for the tab: 19 | fields: id,tab_id,timestamp,command,output,exit_code,duration,intercepted
+"ping -n 30 127.0.0.1" -> [{"cmd":"ping -n 30 127.0.0.1","exit":-1073741510,"dur":2535,"outLen":323,"finished":null},{"cmd":"ping -n 30 127.0.0.1","exit":-1073741510,"dur":2536,"outLen":323,"finished":null},{"cmd":"ping -n 30 127.0.0.1","exit":-1073741510,"dur":2538,"outLen":323,"finished":null},{"cmd":"ping -n 30 127.0.0.1","exit":-1073741510,"dur":2543,"outLen":323,"finished":null}]
+"echo a" -> [{"cmd":"echo a","exit":0,"dur":21,"outLen":1,"finished":null}]
+"Get-Item C:\\nope" -> [{"cmd":"Get-Item C:\\nope","exit":-1073741510,"dur":345,"outLen":289,"finished":null}]
+"Get-Process | Select-Object -First 1" -> [{"cmd":"Get-Process | Select-Object -First 1","exit":0,"dur":232,"outLen":145,"finished":null}]
+"echo b" -> [{"cmd":"echo b","exit":0,"dur":24,"outLen":1,"finished":null}]
+"echo qa320-twice" -> [{"cmd":"echo qa320-twice","exit":0,"dur":181,"outLen":11,"finished":null}]
+"echo qa320-empty" -> [{"cmd":"echo qa320-empty","exit":0,"dur":22,"outLen":11,"finished":null}]
+History panel rows visible: 19 ["✅ echo b 24ms 17:22:53 b","✅ Get-Process | Select-Object -First 1 232ms 17:22:51 Handles NPM(K) PM(K) WS(K) CPU(s) Id","❌ Get-Item C:\\nope 345ms 17:22:48 Get-Item : Cannot find path 'C:\\nope' because it does no","✅ echo a 21ms 17:22:46 a","✅ echo qa320-empty 22ms 17:22:42 qa320-empty","✅ echo qa320-twice 181ms 17:22:39 qa320-twice","❌ ping -n 30 127.0.0.1 2.5s 17:22:36 Pinging 127.0.0.1 with 32 bytes of data:..."]
+mode: tauri
+console errors: none
+=== D after: flags of the exe and the shells below it
+pid 55768 portal_desktop ConsoleFlags=0 ignoreCtrlC=False
+pid 18764 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 31892 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 57068 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 14504 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 57340 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 56456 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 32424 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 51312 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 2824 bash ConsoleFlags=7 ignoreCtrlC=True
+pid 2904 bash ConsoleFlags=0 ignoreCtrlC=False
+pid 36396 bash ConsoleFlags=7 ignoreCtrlC=True
+pid 25824 bash ConsoleFlags=0 ignoreCtrlC=False
+pid 52704 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 7532 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 55700 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 56772 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 33756 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 51736 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 7644 powershell ConsoleFlags=6 ignoreCtrlC=False
+pid 46548 powershell ConsoleFlags=6 ignoreCtrlC=False
+=== A: Git Bash sleep 20 x2
+Terminal 2 / sleep 20 -> INTERRUPTED (the shell ran the next command)
+screen tail: tanvo@Zenbook MINGW64 ~ | $ echo qa309-after-ctrlc | qa309-after-ctrlc | tanvo@Zenbook MINGW64 ~ | $  
+mode: tauri
+console errors: none
+Terminal 2 / sleep 20 -> INTERRUPTED (the shell ran the next command)
+screen tail: tanvo@Zenbook MINGW64 ~ | $ echo qa309-after-ctrlc | qa309-after-ctrlc | tanvo@Zenbook MINGW64 ~ | $  
+mode: tauri
+console errors: none
+=== C: restored PowerShell tab, 5 loads
+[plain] tab {"id":"590870dc-d6f2-466b-a8e4-073b06d179d3","title":"Terminal 1","shell":"powershell.exe"} delay=0ms loads=5
+load 1: ok | new processes for tab: 1 | pid 40304 powershell.exe: 38 threads, 790 handles, 0 child(ren)
+load 2: ok | new processes for tab: 1 | pid 51444 powershell.exe: 39 threads, 795 handles, 0 child(ren)
+load 3: ok | new processes for tab: 1 | pid 8300 powershell.exe: 31 threads, 755 handles, 0 child(ren)
+load 4: ok | new processes for tab: 1 | pid 27008 powershell.exe: 36 threads, 778 handles, 0 child(ren)
+load 5: ok | new processes for tab: 1 | pid 14572 powershell.exe: 37 threads, 782 handles, 0 child(ren)
+[plain] "Terminal 1": 0 of 5 page loads STALLED (commands never completed)
+mode: tauri
+console errors: none
+=== C: New tab PowerShell, Windows PowerShell + Ctrl+C
+shell profiles offered: ["Command Prompt","PowerShell","powershell_ise","PowerShell Core","Git Bash","WSL","Windows PowerShell","Azure Cloud Shell","Ubuntu","Developer Command Prompt for VS 18","Developer PowerShell for VS 18"]
+[PowerShell] (powershell.exe) Ctrl+C -> INTERRUPTED (next command ran) | tail:     Minimum = 0ms, Maximum = 0ms, Average = 0ms | Control-C | PS C:\Users\tanvo> echo qa320-newtab-ok | qa320-newtab-ok | PS C:\Users\tanvo>  
+  shot D:\projects\portal-desktop-qa-320\.claude\qa\shots\QA-320-after-newtab-powershell-ctrlc.png
+[Windows PowerShell] (%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe) Ctrl+C -> INTERRUPTED (next command ran) | tail:     Minimum = 0ms, Maximum = 0ms, Average = 0ms | Control-C | PS C:\Users\tanvo> echo qa320-newtab-ok | qa320-newtab-ok | PS C:\Users\tanvo>  
+mode: tauri
+console errors: none
+=== F: pwsh tab, if the profile list offers one
+}
+
+Node.js v22.23.5
+=== E: typing, resize 1024x600 and back, History
+typing: marker lines on screen = 2 (2 = echoed command + its output)
+resize 1024x600: marker lines = 2
+shot D:\projects\portal-desktop-qa-320\.claude\qa\shots\QA-320-after-terminal-regression-resized-1024x600.png
+window restored: marker lines at +1.8s = 0 , at +5.8s = 0 (2 = echoed command + output)
+shot D:\projects\portal-desktop-qa-320\.claude\qa\shots\QA-320-after-terminal-regression-window-restored.png
+History rows visible: 32 ["✅ echo qa320-after-restore 24ms 17:26:40 qa320-after-restore","✅ echo qa320-after-resize 26ms 17:26:36 qa320-after-resize","✅ echo qa320-typed-1 203ms 17:26:32 qa320-typed-1"]
+mode: tauri
+console errors: none
+=== instance still alive after all Ctrl+C runs?
+pid 55768 portal_desktop ConsoleFlags=0 ignoreCtrlC=False
+=== instance log: lines total / panic / error-level
+1534
+0
+0
+=== TEARDOWN
+killed shells below the exe: 42
+stopped exe pid 55768 and 6 processes below it
+SUCCESS: The process with PID 20796 (child process of PID 20552) has been terminated.
+credentials with dev.instance-2 before: 1
+after: 0
+ports 1420/9223/18422 free
+release pid 12572:
+portal_desktop.exe           12572 Console                    1     39,560 K
+ls: cannot access '/c/Users/tanvo/AppData/*/com.tanvoid0.portal-desktop.dev.instance-2': No such file or directory
