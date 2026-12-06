@@ -149,8 +149,31 @@ export class XtermSession {
     }
   }
 
+  /**
+   * Where this terminal's cursor is, 1-based, once everything written to it so far has gone
+   * through its parser (xterm parses a write a task later). ConPTY asks for it at startup and
+   * the backend answers with what it is given here (QA-321), so a terminal that already shows
+   * something, like a oneshot's header, is not drawn over.
+   */
+  private async cursorPosition(): Promise<{ cursorRow: number; cursorCol: number } | null> {
+    const terminal = this.terminal;
+    if (!terminal) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      new Promise<void>((resolve) => terminal.write('', resolve)),
+      // A parser that never calls back must not keep the process from starting.
+      new Promise<void>((resolve) => (timer = setTimeout(resolve, 250))),
+    ]);
+    clearTimeout(timer);
+    const { cursorY, cursorX } = terminal.buffer.active;
+    return { cursorRow: cursorY + 1, cursorCol: cursorX + 1 };
+  }
+
   private async startInteractive(): Promise<void> {
     if (!this.isTauri || !this.terminal) return;
+
+    const cursor = await this.cursorPosition();
+    if (!this.terminal) return;
 
     this.currentProcess = await createTerminalProcess({
       tabId: this.opts.tabId,
@@ -159,6 +182,7 @@ export class XtermSession {
       cols: this.terminal.cols,
       rows: this.terminal.rows,
       env: this.opts.env,
+      ...cursor,
     });
 
     if (!this.currentProcess) return;
@@ -182,6 +206,11 @@ export class XtermSession {
 
     this.terminal.write(`\x1b[90m$ ${command}\x1b[0m\r\n\r\n`);
 
+    // The header sits above the command's output, so the shell has to start below it: the
+    // cursor is on row 3 here, not row 1 (QA-321).
+    const cursor = await this.cursorPosition();
+    if (!this.terminal) return;
+
     // The backend runs the command directly in the PTY (via the shell's
     // `-c`/`/C`) and exits with its real code — no fragile stdin `exec`
     // injection, and it works on PowerShell/cmd, not just POSIX shells.
@@ -193,6 +222,7 @@ export class XtermSession {
       rows: this.terminal.rows,
       command,
       env: this.opts.env,
+      ...cursor,
     });
 
     if (!this.currentProcess) return;

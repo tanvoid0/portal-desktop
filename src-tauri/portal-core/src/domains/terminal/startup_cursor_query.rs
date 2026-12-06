@@ -7,9 +7,11 @@
 //! Waiting for an xterm to answer meant that every shell without one never started:
 //! the coder agent's commands, the script runner, terminals made over RPC.
 //!
-//! So the reader thread answers it, once, with `ESC [ 1 ; 1 R`, and takes it out of the
-//! stream (an xterm that saw it would answer a second time). A tab's xterm is fresh, so
-//! its cursor is at 1;1 anyway.
+//! So the reader thread answers it, once, and takes it out of the stream (an xterm that
+//! saw it would answer a second time). The answer carries the position the creator of
+//! the process gave (`cursor_row` / `cursor_col` of the request: an xterm that already
+//! holds a header sits below row 1, and conhost has to start there, which is what
+//! `INHERIT_CURSOR` is for), or 1;1 when it gave none.
 //!
 //! Which `ESC [ 6 n` is conhost's: conhost holds all child output until it is answered,
 //! so the first one in the stream is. Should a conhost send none, the first one could
@@ -23,7 +25,7 @@
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
 
-/// What conhost is told: the cursor is at row 1, column 1.
+/// The reply when nobody gave a position: the cursor is at row 1, column 1.
 pub const REPLY: &[u8] = b"\x1b[1;1R";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,8 +44,6 @@ enum State {
     EscIntermediate,
     /// Inside an OSC / DCS / ... string, up to BEL or ST.
     Str,
-    /// An ESC inside such a string (the start of ST).
-    StrEsc,
     /// The window is over: the query was answered or can no longer be the startup one.
     Done,
 }
@@ -52,6 +52,8 @@ enum State {
 #[derive(Debug)]
 pub struct StartupCursorQuery {
     state: State,
+    /// `ESC [ row ; col R`.
+    reply: Vec<u8>,
 }
 
 /// What [`StartupCursorQuery::feed`] made of one read.
@@ -59,7 +61,7 @@ pub struct StartupCursorQuery {
 pub struct Fed {
     /// The bytes to go on to the parser and the terminal: the read without the query.
     pub pass: Vec<u8>,
-    /// The query was in this read, write [`REPLY`] to the PTY.
+    /// The query was in this read, write [`StartupCursorQuery::reply`] to the PTY.
     pub answer: bool,
 }
 
@@ -70,10 +72,22 @@ impl Default for StartupCursorQuery {
 }
 
 impl StartupCursorQuery {
+    /// Answers with the cursor at row 1, column 1.
     pub fn new() -> Self {
+        Self::at(1, 1)
+    }
+
+    /// Answers with the cursor at `row`, `col` (1-based; 0 counts as 1).
+    pub fn at(row: u16, col: u16) -> Self {
         Self {
             state: State::Ground,
+            reply: format!("\x1b[{};{}R", row.max(1), col.max(1)).into_bytes(),
         }
+    }
+
+    /// What to write to the PTY when [`Fed::answer`] is set.
+    pub fn reply(&self) -> &[u8] {
+        &self.reply
     }
 
     /// No further query will be taken: the caller can stop feeding.
@@ -147,11 +161,10 @@ impl StartupCursorQuery {
             (EscIntermediate, 0x20..=0x2f) => (EscIntermediate, true),
             (EscIntermediate, 0x30..=0x7e) => (Ground, true),
             (Str, BEL) => (Ground, true),
-            (Str, ESC) => (StrEsc, true),
+            // An ESC inside a string ends it and opens a new sequence (ST is `ESC \`, a
+            // two-byte escape), as in a VT parser. Held, since `ESC [ 6 n` may follow.
+            (Str, ESC) => (Esc, false),
             (Str, _) => (Str, true),
-            (StrEsc, b'\\') => (Ground, true),
-            (StrEsc, ESC) => (StrEsc, true),
-            (StrEsc, _) => (Str, true),
             // A control or 8-bit byte inside a sequence, or after an ESC that opens none.
             (Esc | Csi | Csi6 | OtherCsi | EscIntermediate, _) => (Done, true),
             (Done, _) => (Done, true),
@@ -320,11 +333,45 @@ mod tests {
             assert!(filter.finish().is_empty());
         }
         // Inside any other sequence nothing is held: it all goes on at once.
-        for open in [&b"\x1b[?25"[..], b"\x1b]0;ti", b"\x1b(", b"\x1b]0;t\x1b"] {
+        for open in [&b"\x1b[?25"[..], b"\x1b]0;ti", b"\x1b("] {
             let mut filter = StartupCursorQuery::new();
             assert_eq!(filter.feed(open).pass, open);
             assert!(filter.finish().is_empty());
         }
+        // An ESC inside a string is held like any ESC: it may start the query.
+        let mut filter = StartupCursorQuery::new();
+        assert_eq!(filter.feed(b"\x1b]0;t\x1b").pass, b"\x1b]0;t");
+        assert_eq!(filter.finish(), b"\x1b");
+    }
+
+    #[test]
+    fn an_esc_inside_a_string_ends_it_like_in_a_vt_parser() {
+        // The OSC is cut short by `ESC [ 6 n`: that is the query, not part of the title.
+        assert_same_for_every_split(b"\x1b]0;t\x1b[6n", b"\x1b]0;t", 1);
+        assert_same_for_every_split(b"\x1bP1$r\x1b[?25l\x1b[6n", b"\x1bP1$r\x1b[?25l", 1);
+        // A proper ST, a second OSC after an aborted one, a plain ESC ESC.
+        assert_same_for_every_split(b"\x1b]0;t\x1b\\\x1b[6n", b"\x1b]0;t\x1b\\", 1);
+        assert_same_for_every_split(b"\x1b]0;a\x1b]0;b\x07\x1b[6n", b"\x1b]0;a\x1b]0;b\x07", 1);
+        assert_same_for_every_split(b"\x1b]0;t\x1b\x1b[6n", b"\x1b]0;t\x1b", 1);
+        // Text after the aborted string is text: the window closes.
+        let text = b"\x1b]0;t\x1bxhello\x1b[6n";
+        assert_same_for_every_split(text, text, 0);
+    }
+
+    #[test]
+    fn the_reply_carries_the_given_position() {
+        assert_eq!(StartupCursorQuery::new().reply(), b"\x1b[1;1R");
+        assert_eq!(StartupCursorQuery::new().reply(), REPLY);
+        assert_eq!(StartupCursorQuery::default().reply(), REPLY);
+        assert_eq!(StartupCursorQuery::at(3, 1).reply(), b"\x1b[3;1R");
+        assert_eq!(StartupCursorQuery::at(12, 80).reply(), b"\x1b[12;80R");
+        // 0 is not a position: it counts as 1.
+        assert_eq!(StartupCursorQuery::at(0, 0).reply(), REPLY);
+        assert_eq!(StartupCursorQuery::at(0, 7).reply(), b"\x1b[1;7R");
+        assert_eq!(
+            StartupCursorQuery::at(u16::MAX, 1).reply(),
+            b"\x1b[65535;1R"
+        );
     }
 
     #[test]

@@ -85,6 +85,13 @@ export interface CreateProcessRequest {
   rows: number;
   /** When set, the PTY runs this single command and exits (oneshot mode). */
   command?: string;
+  /**
+   * 1-based position of the creator's terminal cursor. ConPTY asks for it once at startup and
+   * the backend answers with it, so a terminal that already shows something (a header above a
+   * oneshot command) is not drawn over. Left out: 1;1.
+   */
+  cursor_row?: number;
+  cursor_col?: number;
 }
 
 export interface TerminalSystemInfo {
