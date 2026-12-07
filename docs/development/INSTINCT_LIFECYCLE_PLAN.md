@@ -1,6 +1,8 @@
 # Instinct lifecycle for the learning domain
 
-Status: spec, not started. Written 2026-12-03.
+Status: steps 1 and 2 landed 2026-12-07 (migration + entity + repository counters + backfill;
+`confidence.rs` and the `learn_pattern` repeat-observation fix). Steps 3-7 not started.
+Written 2026-12-03.
 
 Design borrowed from ECC's `continuous-learning-v2` skill (MIT, <https://github.com/affaan-m/ECC>):
 the atomic instinct, the confidence band, project scoping, and promote/prune/export. None of its
@@ -68,9 +70,9 @@ Do not take:
 
 ## 3. Schema
 
-New migration, next in sequence after `m20261127_000057_create_agent_session_tombstones.rs`:
-
-`m2026xxxx_000058_add_pattern_instinct_lifecycle.rs`, on `learned_patterns`:
+Landed as `m20261207_000059_add_pattern_instinct_lifecycle.rs`, on `learned_patterns`.
+(This section originally said `000058`, written when that was next. `000058` was
+taken on 2026-12-06 by `add_project_package_manager_override`.)
 
 | Column             | Type             | Default     | Meaning                                                                                  |
 | ------------------ | ---------------- | ----------- | ---------------------------------------------------------------------------------------- |
@@ -264,9 +266,20 @@ Each step is shippable on its own.
 - **Automatic promotion, or always user-confirmed?** The spec defaults to proposing promotions and
   letting the dashboard apply them, because a global instinct affects every project. Flipping it to
   automatic at mean confidence >= 0.8 is a one-line change in the maintenance loop.
-- **Scope key for pre-existing rows.** They backfill with `project_id = NULL` and
-  `scope = 'project'`, which means "project-scoped, origin unknown". The alternative is to treat
-  them as global. Unknown-origin is the safer read.
+- **Scope key for pre-existing rows.** Settled as spec'd and shipped in step 1: they backfill with
+  `project_id = NULL` and `scope = 'project'`, which means "project-scoped, origin unknown".
+  Treating them as global would leak one project's conventions into every other one. Changing
+  this now means a follow-up migration, not a one-line edit.
+
+Two things step 1 learned that the sections above do not say:
+
+- `pattern_hash` is `NOT NULL DEFAULT ''`, because SQLite's `ALTER TABLE ADD COLUMN` needs a
+  default to fill the rows already there. The empty string doubles as the backfill's "not hashed
+  yet" marker, which is what makes the migration a no-op on a second pass.
+- the unique index over `(pattern_type, context, project_id, pattern_hash)` does not constrain
+  rows where `context` or `project_id` is NULL, because SQLite counts NULLs as distinct from each
+  other. Lookup in step 4 must stay find-then-insert; it cannot use this index as an upsert
+  target.
 
 ## 12. Not in scope
 

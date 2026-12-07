@@ -368,16 +368,22 @@ impl MemoryManager {
                     } else {
                         best.success_rate
                     };
-                    // Note: merged_success_rate will be recalculated when increment_frequency is called
+                    // Note: merged_success_rate is still unused. Consolidation
+                    // credits the survivor with one extra sighting rather than
+                    // the duplicate's whole history, which is lossy — it was
+                    // lossy before the instinct counters too, and fixing the
+                    // merge arithmetic is its own change, not this one.
 
                     // Delete duplicate
                     LearnedPatternRepository::delete(db, pattern.id)
                         .await
                         .map_err(|e| format!("Failed to delete duplicate pattern: {}", e))?;
 
-                    // Update best pattern
+                    // Update best pattern. A merge is evidence the situation
+                    // recurred, not that an offer was accepted, so it counts as
+                    // an observation and leaves the acceptance ratio alone.
                     if total_frequency != best.frequency {
-                        LearnedPatternRepository::increment_frequency(db, best.id, true)
+                        LearnedPatternRepository::record_observation(db, best.id)
                             .await
                             .map_err(|e| format!("Failed to update merged pattern: {}", e))?;
                     }

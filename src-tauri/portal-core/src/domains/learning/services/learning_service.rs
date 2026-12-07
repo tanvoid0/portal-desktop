@@ -134,20 +134,27 @@ impl LearningService {
         let pattern_str = serde_json::to_string(&pattern_data)
             .map_err(|e| format!("Failed to serialize pattern data: {}", e))?;
 
-        let pattern =
+        let (pattern, created) =
             LearnedPatternRepository::find_or_create(db, pattern_type, pattern_str, context)
                 .await
                 .map_err(|e| format!("Failed to create pattern: {}", e))?;
 
-        // Increment frequency if pattern already existed
-        if pattern.frequency == 1 {
-            Ok(pattern.id)
-        } else {
-            let updated = LearnedPatternRepository::increment_frequency(db, pattern.id, true)
-                .await
-                .map_err(|e| format!("Failed to update pattern frequency: {}", e))?;
-            Ok(updated.id)
+        // A freshly created row already counts its first observation. Anything
+        // else is a repeat sighting and must count.
+        //
+        // This used to branch on `frequency == 1`, which is what a brand-new row
+        // looks like — and also what every row looked like on its second,
+        // third and hundredth observation, because the branch that would have
+        // moved the counter was the one being skipped. Frequency never left 1
+        // through this path.
+        if created {
+            return Ok(pattern.id);
         }
+
+        let updated = LearnedPatternRepository::record_observation(db, pattern.id)
+            .await
+            .map_err(|e| format!("Failed to record pattern observation: {}", e))?;
+        Ok(updated.id)
     }
 
     /// Record pattern success/failure
@@ -158,7 +165,10 @@ impl LearningService {
         success: bool,
     ) -> Result<(), String> {
         LearningSettings::ensure_enabled(db).await?;
-        LearnedPatternRepository::increment_frequency(db, pattern_id, success)
+        // The outcome of an offer: it was put to the user (applied), and they
+        // either kept it or did not (accepted). Observation counts are a
+        // separate tally, so this no longer moves the ratio's denominator twice.
+        LearnedPatternRepository::record_feedback(db, pattern_id, true, success)
             .await
             .map_err(|e| format!("Failed to update pattern outcome: {}", e))?;
         Ok(())
@@ -422,6 +432,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn repeat_observations_of_one_pattern_count() {
+        // The bug: learn_pattern branched on `frequency == 1` to mean "just
+        // created". A row created on its first sighting sits at 1, so the
+        // second, third and hundredth sighting all took the early return and
+        // frequency never moved. Spec §1.1.
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        let svc = LearningService::with_default();
+
+        let first = learn(&svc, db).await.unwrap();
+        for _ in 0..4 {
+            assert_eq!(learn(&svc, db).await.unwrap(), first, "same row every time");
+        }
+
+        // One row, five sightings.
+        assert_eq!(stored(db).await.0, 1);
+        let row = LearnedPatternRepository::get_by_id(db, first)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((row.observed_count, row.frequency), (5, 5));
+
+        // Sightings alone were never offered to anyone, so the acceptance ratio
+        // has no evidence in it either way.
+        assert_eq!((row.applied_count, row.accepted_count), (0, 0));
+
+        // Three sightings take it out of pending without anyone clicking
+        // anything, and then there is no prune deadline left to carry.
+        assert_eq!(row.status, "active");
+        assert!(row.expires_at.is_none());
+        assert!(row.last_observed_at.is_some());
+        assert!(!row.pattern_hash.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_first_sighting_is_pending_and_not_yet_trusted() {
+        let (mgr, _dir) = temp_db().await;
+        let db = mgr.get_connection();
+        let id = learn(&LearningService::with_default(), db).await.unwrap();
+
+        let row = LearnedPatternRepository::get_by_id(db, id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((row.status.as_str(), row.observed_count), ("pending", 1));
+        assert_eq!(row.scope, "project");
+        // Unknown origin until a caller passes one in.
+        assert_eq!(row.project_id, None);
+        // A prune deadline, since nothing has recurred yet.
+        assert!(row.expires_at.is_some());
+        // Not prefill-worthy off one sighting: that is the whole point of the
+        // prior replacing the old success_rate default of 1.0.
+        assert!(!crate::domains::learning::services::band(row.confidence).may_prefill());
+    }
+
+    #[tokio::test]
     async fn off_leaves_what_was_already_learned_untouched_and_on_resumes() {
         let (mgr, _dir) = temp_db().await;
         let db = mgr.get_connection();
@@ -440,14 +506,23 @@ mod tests {
         // Switching it back on has to work while it is off: settings are not learning writes.
         LearningSettings::set_enabled(db, true).await.unwrap();
         assert!(svc.record_pattern_outcome(db, id, true).await.is_ok());
+
+        // An outcome moves the acceptance counters, not the sighting count. This
+        // assertion used to read `frequency == 2` off one observation and one
+        // outcome, which is the conflation migration 000059 unpicks: `frequency`
+        // now mirrors `observed_count` alone, so a ratio built on it means
+        // something.
+        let row = LearnedPatternRepository::get_by_id(db, id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            LearnedPatternRepository::get_by_id(db, id)
-                .await
-                .unwrap()
-                .unwrap()
-                .frequency,
-            2
+            (row.frequency, row.observed_count),
+            (1, 1),
+            "an offer the user kept is not another sighting"
         );
+        assert_eq!((row.applied_count, row.accepted_count), (1, 1));
+        assert_eq!(row.success_rate, 1.0);
     }
 
     #[tokio::test]
