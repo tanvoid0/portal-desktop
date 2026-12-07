@@ -4,7 +4,7 @@ _Written 2026-12-07 by the lead session. Older history, the open minor/polish li
 
 ## State
 
-The owner said "merge and cleanup all branches and worktrees". All four branches are in `main` (`de8eb46b`): theme/drive, actions, terminal hooks, learning. **Nothing pushed.** The installed release is behind and was not installed (it restarts the daemon on 18420).
+The owner said "merge and cleanup all branches and worktrees". All four branches are in `main` (`de8eb46b`): theme/drive, actions, terminal hooks, learning. **Nothing pushed.** This session did not install anything, but the session "Latest release build and install" was building `de8eb46b` (from `C:\build\portal-release\src`) at 06:05 on 2026-12-07: run `pnpm release:status` before assuming what is installed.
 
 Gates on the merged code: `pnpm check` 0 errors, vitest 712 passed, `cargo test` 881 (portal-core) and 63 (app) passed, `pnpm gen:types` no-op. Full `pnpm lint`: 0 errors (3222 warnings).
 
