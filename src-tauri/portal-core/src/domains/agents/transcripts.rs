@@ -7,7 +7,10 @@
 //! is the "imported" marker. A session Portal launched itself has a uuid id
 //! and the same `backend_session_id`, so it is skipped (no duplicates).
 //! Re-imported only when the file's mtime is newer than the stored
-//! `ended_at`. Subagent transcripts and tool events are not imported.
+//! `ended_at` *and* its parsed turns differ from the stored ones: a live
+//! session's file moves on every tool call, but only text turns are kept, so
+//! most of those writes change nothing here and only bump `ended_at`.
+//! Subagent transcripts and tool events are not imported.
 // ponytail: poll-only (no fs watcher), messages only (no tool events). Add a
 // debounced watcher / event rows if 30s latency or tool detail matters.
 
@@ -17,8 +20,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Utc};
+use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Set, Statement, TransactionTrait,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter, QueryOrder, Set,
+    Statement, TransactionTrait,
 };
 use serde_json::Value;
 
@@ -179,11 +184,51 @@ pub async fn session_turns_until(sid: &str, until: DateTime<Utc>) -> Option<i64>
     .ok()?
 }
 
-/// One sweep. Returns the ids of the sessions that were (re)imported, for the caller
-/// to refresh their threads.
-pub async fn sync_claude_transcripts(db: &DatabaseManager) -> Result<Vec<String>, String> {
+/// What one sweep wrote.
+#[derive(Debug, Default, PartialEq)]
+pub struct Sweep {
+    /// Sessions no row knew: imported for the first time.
+    pub added: Vec<String>,
+    /// Known sessions whose transcript gained or lost turns: their rows were replaced.
+    pub refreshed: Vec<String>,
+}
+
+impl Sweep {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.refreshed.is_empty()
+    }
+
+    /// Every session whose rows changed, for the caller to refresh their threads.
+    pub fn ids(&self) -> Vec<&str> {
+        self.added.iter().chain(&self.refreshed).map(String::as_str).collect()
+    }
+}
+
+/// `abcd1234, ef567890 +3 more`: the first few session ids, for a log line.
+pub fn short_ids(ids: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let mut s = ids.iter().take(SHOWN).map(|id| id.chars().take(8).collect::<String>()).collect::<Vec<_>>().join(", ");
+    if ids.len() > SHOWN {
+        s.push_str(&format!(" +{} more", ids.len() - SHOWN));
+    }
+    s
+}
+
+/// What `store` did with one session.
+#[derive(Debug, PartialEq)]
+enum Stored {
+    /// Rows written (inserted, or replaced because the turns differ).
+    Written,
+    /// The row already holds exactly these turns: only `ended_at` moved.
+    Unchanged,
+    /// Left alone: Portal is running it.
+    Skipped,
+}
+
+/// One sweep, for the caller to log and to refresh the threads of what changed.
+pub async fn sync_claude_transcripts(db: &DatabaseManager) -> Result<Sweep, String> {
     let Some(root) = claude_projects_dir() else {
-        return Ok(Vec::new());
+        return Ok(Sweep::default());
     };
     sync_from(db, &root, SETTLE, None).await
 }
@@ -196,7 +241,7 @@ pub async fn sync_claude_session(db: &DatabaseManager, sid: &str) -> Result<(), 
     sync_from(db, &root, SETTLE, Some(sid)).await.map(|_| ())
 }
 
-async fn sync_from(db: &DatabaseManager, root: &Path, settle: Duration, only: Option<&str>) -> Result<Vec<String>, String> {
+async fn sync_from(db: &DatabaseManager, root: &Path, settle: Duration, only: Option<&str>) -> Result<Sweep, String> {
     let conn = db.get_connection();
     let root = root.to_path_buf();
     let mut files = tokio::task::spawn_blocking(move || scan(&root))
@@ -226,7 +271,7 @@ async fn sync_from(db: &DatabaseManager, root: &Path, settle: Duration, only: Op
         .filter_map(|r| r.try_get_by_index(0).ok())
         .collect();
 
-    let mut imported = Vec::new();
+    let mut swept = Sweep::default();
     for (sid, path, mtime) in files {
         let mtime: DateTime<Utc> = mtime.into();
         if deleted.contains(&sid) {
@@ -258,17 +303,46 @@ async fn sync_from(db: &DatabaseManager, root: &Path, settle: Duration, only: Op
         if parsed.turns.is_empty() {
             continue;
         }
-        match store(db, &sid, &cwd, &parsed, mtime, known.contains_key(&sid)).await {
-            Ok(true) => {}
-            Ok(false) => continue,
-            Err(e) => {
-                eprintln!("agents: import {sid} failed: {e}");
-                continue;
-            }
+        let was_known = known.contains_key(&sid);
+        match store(db, &sid, &cwd, &parsed, mtime, was_known).await {
+            Ok(Stored::Written) if was_known => swept.refreshed.push(sid),
+            Ok(Stored::Written) => swept.added.push(sid),
+            // Nothing a thread or the UI shows has changed.
+            Ok(Stored::Unchanged | Stored::Skipped) => {}
+            Err(e) => eprintln!("agents: import {sid} failed: {e}"),
         }
-        imported.push(sid);
     }
-    Ok(imported)
+    Ok(swept)
+}
+
+/// True when `sid`'s row already holds exactly what `p` parses to: a live session's
+/// file moves on every tool call and thinking block, which are not kept.
+async fn holds_same_turns(txn: &DatabaseTransaction, sid: &str, cwd: &str, p: &ParsedSession) -> Result<bool, String> {
+    let Some(row) = agent_session::Entity::find_by_id(sid).one(txn).await.map_err(|e| e.to_string())? else {
+        return Ok(false);
+    };
+    let first_at = p.turns.iter().find_map(|t| t.at.as_deref());
+    if row.cwd != cwd
+        || row.model != p.model
+        || row.title != title_of(&p.turns)
+        || first_at.is_some_and(|a| row.started_at != a)
+    {
+        return Ok(false);
+    }
+    let stored = agent_message::Entity::find()
+        .filter(agent_message::Column::SessionId.eq(sid))
+        .order_by_asc(agent_message::Column::Seq)
+        .all(txn)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(stored.len() == p.turns.len()
+        && stored.iter().zip(&p.turns).enumerate().all(|(i, (m, t))| {
+            m.seq == i as i64
+                && m.parent_tool_use_id.is_none()
+                && m.role == t.role
+                && m.text == t.text
+                && t.at.as_deref().is_none_or(|a| m.created_at == a)
+        }))
 }
 
 async fn store(
@@ -278,7 +352,7 @@ async fn store(
     p: &ParsedSession,
     mtime: DateTime<Utc>,
     replace: bool,
-) -> Result<bool, String> {
+) -> Result<Stored, String> {
     // One transaction, so a failure can't leave the session deleted but not re-inserted.
     let txn = db.get_connection().begin().await.map_err(|e| e.to_string())?;
     let started = p
@@ -289,6 +363,20 @@ async fn store(
     let ended = mtime.to_rfc3339();
 
     if replace {
+        // Same turns: keep the rows (and a Portal run's events, which the cascade below
+        // would wipe) and only move `ended_at`, so the next sweep skips this file until
+        // it moves again. Guarded like the delete: a run may have started since.
+        if holds_same_turns(&txn, sid, cwd, p).await? {
+            let moved = agent_session::Entity::update_many()
+                .col_expr(agent_session::Column::EndedAt, Expr::value(ended))
+                .filter(agent_session::Column::Id.eq(sid))
+                .filter(agent_session::Column::Status.ne("running"))
+                .exec(&txn)
+                .await
+                .map_err(|e| e.to_string())?;
+            txn.commit().await.map_err(|e| e.to_string())?;
+            return Ok(if moved.rows_affected == 0 { Stored::Skipped } else { Stored::Unchanged });
+        }
         // Re-checked in the delete itself: `resume_session` may have flipped the row to
         // running since the sweep loaded it, and the cascade would wipe the run's events.
         let gone = agent_session::Entity::delete_many()
@@ -298,7 +386,7 @@ async fn store(
             .await
             .map_err(|e| e.to_string())?;
         if gone.rows_affected == 0 {
-            return Ok(false);
+            return Ok(Stored::Skipped);
         }
         agent_message::Entity::delete_many()
             .filter(agent_message::Column::SessionId.eq(sid))
@@ -339,7 +427,7 @@ async fn store(
             .map_err(|e| e.to_string())?;
     }
     txn.commit().await.map_err(|e| e.to_string())?;
-    Ok(true)
+    Ok(Stored::Written)
 }
 
 #[cfg(test)]
@@ -358,7 +446,9 @@ mod tests {
             std::fs::write(root.path().join(proj).join("sid1.jsonl"), line).unwrap();
         }
         assert!(sync_from(&db, root.path(), Duration::ZERO, Some("other")).await.unwrap().is_empty());
-        assert_eq!(sync_from(&db, root.path(), Duration::ZERO, Some("sid1")).await.unwrap(), ["sid1"]);
+        let first = sync_from(&db, root.path(), Duration::ZERO, Some("sid1")).await.unwrap();
+        assert_eq!(first.added, ["sid1"]);
+        assert!(first.refreshed.is_empty());
         assert!(sync_from(&db, root.path(), Duration::ZERO, None).await.unwrap().is_empty()); // unchanged
         let rows = agent_session::Entity::find().all(db.get_connection()).await.unwrap();
         assert_eq!(rows.len(), 1);
@@ -372,7 +462,9 @@ mod tests {
             .execute_unprepared("INSERT INTO agent_events (id, session_id, seq, event_json, created_at) VALUES ('e', 'sid1', 1, '{}', 'now')")
             .await
             .unwrap();
-        assert_eq!(sync_from(&db, root.path(), Duration::ZERO, None).await.unwrap(), ["sid1"]);
+        let grew = sync_from(&db, root.path(), Duration::ZERO, None).await.unwrap();
+        assert!(grew.added.is_empty());
+        assert_eq!(grew.refreshed, ["sid1"]);
         let msgs = agent_message::Entity::find().all(db.get_connection()).await.unwrap();
         assert_eq!(msgs.len(), 2);
         let events = db.get_connection().query_all(Statement::from_string(DbBackend::Sqlite, "SELECT id FROM agent_events")).await.unwrap();
@@ -389,7 +481,7 @@ mod tests {
 
         // Flipped to running after the sweep loaded it: store itself leaves it alone.
         let p = parse_transcript(line.as_bytes());
-        assert!(!store(&db, "sid1", "cwd", &p, Utc::now(), true).await.unwrap());
+        assert_eq!(store(&db, "sid1", "cwd", &p, Utc::now(), true).await.unwrap(), Stored::Skipped);
         assert_eq!(agent_message::Entity::find().all(db.get_connection()).await.unwrap().len(), 2);
         assert_eq!(agent_session::Entity::find().one(db.get_connection()).await.unwrap().unwrap().status, "running");
     }
@@ -405,7 +497,68 @@ mod tests {
         std::fs::write(root.path().join("p").join("fork.jsonl"), line).unwrap();
         let hour = Duration::from_secs(3600);
         assert!(sync_from(&db, root.path(), hour, None).await.unwrap().is_empty());
-        assert_eq!(sync_from(&db, root.path(), Duration::ZERO, None).await.unwrap(), ["fork"]);
+        assert_eq!(sync_from(&db, root.path(), Duration::ZERO, None).await.unwrap().ids(), ["fork"]);
+    }
+
+    /// A live session's file moves on every tool call, but only text turns are kept: a
+    /// sweep that parses the same turns moves `ended_at` and rewrites nothing.
+    #[tokio::test]
+    async fn sweep_ignores_writes_that_add_no_turns() {
+        let data = tempfile::tempdir().unwrap();
+        let db = DatabaseManager::new(data.path().to_path_buf()).await.unwrap();
+        let conn = db.get_connection();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("p")).unwrap();
+        let path = root.path().join("p").join("live.jsonl");
+        let user = r#"{"type":"user","cwd":"D:\\p","timestamp":"2026-11-11T00:00:00Z","message":{"content":"hi"}}"#;
+        let tool = r#"{"type":"assistant","timestamp":"2026-11-11T00:00:01Z","message":{"content":[{"type":"tool_use","name":"Read"}]}}"#;
+        let meta = r#"{"type":"last-prompt"}"#;
+        let text = r#"{"type":"assistant","timestamp":"2026-11-11T00:00:02Z","message":{"content":[{"type":"text","text":"yo"}]}}"#;
+        let sweep = || async { sync_from(&db, root.path(), Duration::ZERO, None).await.unwrap() };
+        let rows = |table: &'static str| async move {
+            let sql = format!("SELECT id FROM {table} ORDER BY seq");
+            conn.query_all(Statement::from_string(DbBackend::Sqlite, sql))
+                .await
+                .unwrap()
+                .iter()
+                .map(|r| r.try_get_by_index::<String>(0).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let ended = || async move {
+            let row = agent_session::Entity::find_by_id("live").one(conn).await.unwrap().unwrap();
+            DateTime::parse_from_rfc3339(&row.ended_at.unwrap()).unwrap()
+        };
+
+        std::fs::write(&path, user).unwrap();
+        assert_eq!(sweep().await.added, ["live"]);
+        let (message_ids, first_end) = (rows("agent_messages").await, ended().await);
+        conn.execute_unprepared("INSERT INTO agent_events (id, session_id, seq, event_json, created_at) VALUES ('e', 'live', 1, '{}', 'now')")
+            .await
+            .unwrap();
+
+        // A tool call and a metadata line: the file is newer, the turns are the same.
+        std::thread::sleep(Duration::from_millis(50));
+        std::fs::write(&path, format!("{user}\n{tool}\n{meta}")).unwrap();
+        assert!(sweep().await.is_empty());
+        assert_eq!(rows("agent_messages").await, message_ids, "rows were rewritten");
+        assert_eq!(rows("agent_events").await.len(), 1, "a Portal run's events were wiped");
+        assert!(ended().await > first_end, "ended_at did not move, so the next sweep re-reads the file");
+        assert!(sweep().await.is_empty());
+
+        // A new text turn replaces the rows, and says so.
+        std::thread::sleep(Duration::from_millis(50));
+        std::fs::write(&path, format!("{user}\n{tool}\n{meta}\n{text}")).unwrap();
+        let swept = sweep().await;
+        assert!(swept.added.is_empty());
+        assert_eq!(swept.refreshed, ["live"]);
+        assert_eq!(rows("agent_messages").await.len(), 2);
+    }
+
+    #[test]
+    fn short_ids_lists_a_few() {
+        let ids: Vec<String> = (0..7).map(|i| format!("{i}0123456789")).collect();
+        assert_eq!(short_ids(&ids[..2]), "00123456, 10123456");
+        assert_eq!(short_ids(&ids), "00123456, 10123456, 20123456, 30123456, 40123456 +2 more");
     }
 
     #[test]
@@ -438,7 +591,7 @@ mod tests {
         let sweep = || async { sync_from(&db, root.path(), Duration::ZERO, None).await.unwrap() };
 
         write("live");
-        assert_eq!(sweep().await, ["live"]);
+        assert_eq!(sweep().await.ids(), ["live"]);
 
         // Forked resume: the row id names the old file, the backend id moved on.
         agent_session::Entity::insert(agent_session::ActiveModel {

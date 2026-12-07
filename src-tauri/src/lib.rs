@@ -395,10 +395,27 @@ pub fn run() {
                         match domains::agents::transcripts::sync_claude_transcripts(&db)
                             .await
                         {
-                            Ok(ids) if !ids.is_empty() => {
-                                log_info!("Agents", "Imported {} Claude Code sessions", ids.len());
+                            Ok(swept) if !swept.is_empty() => {
+                                // Only sessions seen for the first time are news. A live
+                                // session gaining turns is replaced on most sweeps.
+                                if !swept.added.is_empty() {
+                                    log_info!(
+                                        "Agents",
+                                        "Imported {} new Claude Code sessions ({})",
+                                        swept.added.len(),
+                                        domains::agents::transcripts::short_ids(&swept.added)
+                                    );
+                                }
+                                if !swept.refreshed.is_empty() {
+                                    log_debug!(
+                                        "Agents",
+                                        "Refreshed {} Claude Code sessions with new turns ({})",
+                                        swept.refreshed.len(),
+                                        domains::agents::transcripts::short_ids(&swept.refreshed)
+                                    );
+                                }
                                 // The agents panel renders from the thread, not these rows.
-                                for id in ids {
+                                for id in swept.ids() {
                                     if let Err(e) = hub.resync_session(&id).await {
                                         log_warn!("Threads", "{} (resync {})", e, id);
                                     }
