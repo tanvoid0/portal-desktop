@@ -1,7 +1,7 @@
 ---
 id: QA-315
 title: "Git Bash blocks for `a | b` and `a && b` are titled with the first command only: `true && false` shows a red `true` block, `ls | grep x` shows `ls` with grep's output"
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: terminal (blocks view, bash hook reports $BASH_COMMAND)
@@ -42,4 +42,8 @@ Checks: `bash_hooks_report_each_command_once_with_its_real_exit_status` (real Gi
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-07, mode tauri, throwaway dev instance 2 (empty DB, CDP 9223, daemon 18422), build of main b3a83b21 (code de8eb46b plus another session's uncommitted transcripts.rs/lib.rs), real keystrokes over CDP. **Result: verified.**
+
+`ls | grep x`, `true && false`, `true | false` carry the full typed line in Blocks and History.
+
+Shot: `.claude/qa/shots/QA-312-after-gitbash-sequence.png`

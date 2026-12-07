@@ -1,7 +1,7 @@
 ---
 id: QA-129
 title: "Projects > Actions: the package manager is auto-chosen (pnpm) with no per-project override, and every action dies at pnpm's pre-install preflight (lockfile-policy rejection; non-TTY also needs CI=true) before the real command runs"
-status: fixed
+status: reopened
 severity: major
 kind: bug
 area: projects/actions
@@ -146,7 +146,61 @@ Other: the plain-action `cwd`/`env` gap found on the way is QA-327. MCP: no exis
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
 Code + gates green (`pnpm check`/`pnpm lint`/`cargo check`). Live verify pending: run an
 Action on a pnpm project detected to hit the lockfile policy → expect a fast `environment`
 failure with the switch-PM hint, not a hang.
+
+2026-12-07, mode tauri, instance 2 (CDP 9223), main b3a83b21 (code de8eb46b + other sessions'
+uncommitted transcripts.rs/lib.rs edits). **Result: reopened.** The pin and the escape hatch work; the
+"Runs with" control reads the wrong detected manager after a direct load of the project page.
+
+Still wrong:
+- After the top bar's "Refresh page" (or any direct load of `/projects/<id>?tab=actions`) the select can
+  stick on "Auto (detected: npm)". On a Rust project the select then appears, which it must not: 6 of 16
+  "Refresh page" clicks on `QA cargo`. Its menu offers npm/pnpm/yarn/bun; picking npm toasts "Actions
+  now run with npm" and saves `package_manager_override = npm` on the Rust project (commands stay
+  `cargo ...`, label then "npm (not used)"; Auto cleared it).
+- On the pnpm project the label read "detected: npm" while the catalog showed `pnpm run test` (roughly 1
+  load in 4, stayed 20 s). Running Test corrected the label and "Switch to npm" was still offered (2 of
+  2 immediate runs).
+- Normal click path (Projects list > project > Actions) was right 6 of 6.
+- Likely place (from code): `ProjectActionsPanel.svelte` `detectedPm`/`currentPm` are `$derived` from
+  `projectIconRegistry`, a plain non-reactive object, and nothing there awaits `ensureLoaded()`; if the
+  project arrives before the registry, `resolveDetectedPackageManagerName` falls back to 'npm' and is
+  not recomputed. The catalog path does await it (`resolver.ts`), so the commands are right.
+- Related, every load: a folder with no manifest at all shows "Auto (detected: npm)" although nothing
+  was detected (same fallback; taking a pin there is per the Fix, the word "detected" is not true).
+- Repro: add a Rust folder as a project, open its Actions tab, click "Refresh page" a few times.
+- Shots: `.claude/qa/shots/QA-129-after-rust-project-shows-runs-with.png`, `.claude/qa/shots/QA-129-after-rust-project-pinned-npm.png`,
+  `.claude/qa/shots/QA-129-after-stale-detected-npm.png`.
+
+Passed:
+- Setup: throwaway `QA pnpm gate` (`packageManager: pnpm@11.17.0`, already in the corepack cache;
+  project-local `minimumReleaseAge` in `pnpm-workspace.yaml`; no global config changed; no git repo).
+  `D:\projects\trials\expo-todo` no longer exists, so nothing was copied from it. Under pnpm 12.25.1
+  (corepack's default here) the same policy only warns and the script still runs.
+- Test: failed in 2 s, "Environment" card, preflight hint, "Switch to npm"; "Show output" had
+  `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` and "lockfile contains entries that the active policies
+  reject" (`.claude/qa/shots/QA-129-after-test-failure-card.png`, `.claude/qa/shots/QA-129-after-test-failure-card-show-output.png`).
+- Switch to npm: toast, card cleared, select "npm", catalog `npm install / npm run build / npm run test /
+  npm run lint`; rerun ran `npm run test`, exit 0, "qa test ran" (`.claude/qa/shots/QA-129-after-switched-to-npm.png`,
+  `.claude/qa/shots/QA-129-after-rerun-npm-run-test.png`).
+- Pin survived: editing the description and test command, a full page reload, "Re-detect stack" in the
+  header menu and "Re-detect" on Overview (`.claude/qa/shots/QA-129-after-edit-and-reload-pin-kept.png`,
+  `.claude/qa/shots/QA-129-after-redetect-pin-kept.png`).
+- Auto: override back to null, commands back to pnpm.
+- Hard-coded `.portal/pipeline.yml` command `pnpm run test`: no Switch button under Auto or an npm pin,
+  hint names the file (`.claude/qa/shots/QA-129-after-hardcoded-card-in-view.png`). The project's own literal
+  `pnpm exec node -e ...` test command: no button, hint names the project's command. A
+  `${PACKAGE_MANAGER} run test` file action offered the switch and then ran `npm run test`.
+- Narrow: 1024x600 (window minimum), 768 and 480 px emulated: no horizontal overflow of the header,
+  label and select wrap, menu opens from the keyboard (`.claude/qa/shots/QA-129-after-runs-with-1024px.png`,
+  `.claude/qa/shots/QA-129-after-runs-with-480px-menu-open.png`).
+- Select disabled while a run was in flight. Dark theme (class toggled for the shot) readable
+  (`.claude/qa/shots/QA-129-after-failure-card-dark.png`).
+- Migration `m20261206_000058` is in `seaql_migrations`; `projects.package_manager_override` (varchar,
+  nullable) exists in instance 2's database.
+
+Not tested: upgrading a database that already has projects (instance 2 started empty; I did not restart
+a process I had not started); the failed-save path of the select; yarn/bun pins; the pin in project
+pipeline runs and retry; "Diagnose & fix" (starts an agent).

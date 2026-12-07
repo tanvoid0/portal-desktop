@@ -1,7 +1,7 @@
 ---
 id: QA-199
 title: A pipeline.yml workflow with foreach, run from the Actions catalog, runs once with no item and reports success
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: projects/actions
@@ -137,4 +137,30 @@ RPCs the Portal MCP does not expose yet.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-07, mode tauri, instance 2 (CDP 9223), main b3a83b21 (code de8eb46b + other sessions'
+uncommitted transcripts.rs/lib.rs edits). **Result: verified.**
+- Copy of `QA-199.mjs` (CDP 9223, temp folder moved into the scratchpad): `item.js runs (expected 3): 3`.
+- Own fixture `QA fanout` (no git repo): inline 3 items ran 3 times, `ITEM` = alpha, beta, gamma (file
+  written by the script and each History run's output); History 0 -> 3, tree "QA Fan · alpha/beta/gamma"
+  (`.claude/qa/shots/QA-199-after-fanout-run.png`, `.claude/qa/shots/QA-199-after-history-three-runs.png`).
+- Preview (`actions.preview`, called through the dev server's modules): 3 steps `qa-fan:alpha|beta|gamma`.
+  No screen shows that list; the catalog card has one `qa-fan` chip.
+- `cwd: sub` fan-out ran in `sub` and is listed in History (3 -> 5). With `sub` also registered as its
+  own project those 2 runs moved to the child's History only, as the Fix describes; they came back when
+  the child was removed (`.claude/qa/shots/QA-199-after-subfolder-fanout-in-history.png`).
+- `items_file` missing, empty, comments/blank only, duplicated item: refused each time, no process, no
+  History or run row; toast plus the full reason in "Last run" ("cannot find the file", "lists no items",
+  "repeats item 'mu'"). The toast is cut at 120 characters, before the reason on a long path
+  (`.claude/qa/shots/QA-199-after-missing-items-file-refused.png`). Two items plus a comment ran twice.
+- 101 items: refused, "foreach on 'qa-fan' has 101 items; the limit is 100 per step".
+- Release preview only (nothing rehearsed or shipped): "Ships qa-ship (4 steps)" with a 3-line list,
+  "(102 steps)" with 101 lines (not capped) (`.claude/qa/shots/QA-199-after-release-unaffected-by-as-path.png`).
+- Second workflow with `as: PATH`: left out of the catalog with a warning, release preview still 4 steps,
+  other fan-out still ran (`.claude/qa/shots/QA-199-after-as-path-dropped-with-warning.png`). `as: release_dry_run` is
+  refused the same way; `as: APP` set `APP` per item.
+- `items: "a,b"`: warning says releases and other foreach workflows are blocked too; the Release tab
+  showed "Release file has a problem" and another fan-out refused with nothing started.
+- One failing item (middle of three): the third did not start, toast and failure card shown.
+
+Not tested: running a release or rehearsal; a directory run with no registered project; `only`
+selection; strict doctor verify; the release editor's `release_validate`; an inline list over 100.

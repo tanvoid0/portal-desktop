@@ -1,7 +1,7 @@
 ---
 id: QA-302
 title: "Settings > Learning > Learned: languages you add today are filed under 'Project setup'; only old rows appear under 'Languages'"
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: settings/learning
@@ -46,4 +46,13 @@ Checks: vitest `describe.test.ts` (new `patternGroup` cases), `pnpm check`, esli
 
 ## Verification
 
-<!-- qa-tester -->
+2026-12-07, mode tauri, instance 2, build C:\build\qa-live-20261207. Added through the Settings pages:
+languages by the dialog (category left empty, saved as Custom), by a Suggested tile (TypeScript) and by
+"Add All" (C, C++); package managers by the dialog (qa-pm-302), a Suggested tile (npm) and "Add All" (nuget,
+dotnet). All stored as kind `config` (read in the DB). Also seeded one older `language` row with
+`/rpc/learn_pattern`.
+Settings > Learning > Learned, kind filter options: All kinds, Project setup, Languages, Package managers,
+Terminal commands, Frameworks (one "Languages" entry). "Languages" lists all 5 rows (4 added + the old one),
+"Package managers" all 4, each row tagged with the same name. "Project setup" holds only the 3 saved-project
+rows. Result: pass. Shots: `.claude/qa/shots/QA-302-after-filter-options.png`, `.claude/qa/shots/QA-302-after-filter-languages.png`,
+`.claude/qa/shots/QA-302-after-filter-package-managers.png`.

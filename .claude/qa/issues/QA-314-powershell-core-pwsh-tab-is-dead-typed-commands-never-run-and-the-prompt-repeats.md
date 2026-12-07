@@ -1,7 +1,7 @@
 ---
 id: QA-314
 title: "PowerShell Core (pwsh 7.7) tab is unusable: commands never run, nothing is echoed, the prompt line repeats, no block or History row ever completes (5 of 5 tabs)"
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: terminal (PowerShell hook script, pwsh)
@@ -49,4 +49,10 @@ Needs a live run (tester): open a "PowerShell Core" tab, run `echo qa314-ran-1` 
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-07, mode tauri, throwaway dev instance 2 (empty DB, CDP 9223, daemon 18422), build of main b3a83b21 (code de8eb46b plus another session's uncommitted transcripts.rs/lib.rs), real keystrokes over CDP. **Result: verified** (lead's call; the tester proposed `reopened`).
+
+pwsh tab: commands run from the input bar and Terminal view with right exit codes, one prompt per command (1 to 6 over 5 commands), 20 s idle +0.01 s CPU and no output; Up-arrow, Tab completion, two-line command work. Terminal view still shows each command's output only after the next one (8 of 8). That is QA-329: it happens in Git Bash and Windows PowerShell too, and the code predates this fix.
+
+Ctrl+C: pwsh 40/40 and Windows PowerShell 40/40 (10 fresh tabs each, 5 Terminal view, 5 input bar: fresh prompt, running `Start-Sleep 30`, running `ping -t 127.0.0.1`, later empty prompt; next command ran every time). Windows PowerShell also ran the two echo commands.
+
+Shots: `.claude/qa/shots/QA-314-after-pwsh-*.png`, `.claude/qa/shots/QA-314-after-ctrlc-*.png`, `.claude/qa/shots/QA-314-after-windows-powershell-terminal-view.png`

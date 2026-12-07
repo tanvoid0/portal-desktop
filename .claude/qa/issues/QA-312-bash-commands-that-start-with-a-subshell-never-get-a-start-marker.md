@@ -1,7 +1,7 @@
 ---
 id: QA-312
 title: "Bash terminal: a command that starts with a subshell ( ... ) never gets a start marker, so its History row stays pending"
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: terminal (shell integration, bash hooks)
@@ -63,4 +63,8 @@ Needs a live run (tester): see the hand-off note; summary: in a Git Bash tab typ
 
 ## Verification
 
-<!-- qa-tester -->
+2026-12-07, mode tauri, throwaway dev instance 2 (empty DB, CDP 9223, daemon 18422), build of main b3a83b21 (code de8eb46b plus another session's uncommitted transcripts.rs/lib.rs), real keystrokes over CDP. **Result: verified.**
+
+Git Bash tab, input bar: `(exit 3)`=3, `echo`=0, `ls | grep x`=0, `false`=1, `f() { echo f; }`=0, `f`=0, `(echo out-312; exit 2)`=2 with out-312 in its block, `true && false`=1, `true | false`=1. Each once, in order, no spinners. `exit 5` completes block and row with 5. extdebug (throwaway HOME): 12 typed, 12 rows and blocks, no `__git_ps1`. `exec 2>/dev/null`: `false`=1, `(exit 3)`=3, all 8 rows right (limit: a later subshell's output is missing from its block). `PROMPT_COMMAND=:`: no new blocks or spinners; that line's block spins (documented); limits: the two later History rows stay pending, and on `exit` the assignment is recorded as exit 1.
+
+Shots: `.claude/qa/shots/QA-312-after-gitbash-sequence.png`, `.claude/qa/shots/QA-312-after-gitbash-exit-5.png`, `.claude/qa/shots/QA-312-after-gitbash-stderr-redirected.png`, `.claude/qa/shots/QA-312-after-gitbash-prompt-command-replaced.png`

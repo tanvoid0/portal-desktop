@@ -1,7 +1,7 @@
 ---
 id: QA-284
 title: "Learned patterns go into the Online sync snapshot; only the activity history is left out"
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: settings/learning, sync
@@ -44,7 +44,18 @@ Checks: portal-core tests on a temp DB (off by default: no rows and no trace of 
 
 ## Verification
 
-<!-- qa-tester -->
+2026-12-07, mode tauri, instance 2, build C:\build\qa-live-20261207. Fresh DB: `get_sync_learned_patterns`
+false and the page switch off before anything touched it. Switch on in the page: toast "The next sync backup
+includes learned patterns", the "On: ..." paragraph replaces "Off: ...", still on after leaving and returning.
+Snapshot content: instance had no sync server or token. Ran a throwaway HTTP server on 127.0.0.1, set it
+with `sync_set_config` and a fake token, `sync_push` with a fake password in each state, decrypted the two
+uploads (PSNAP1). Only requests seen: two POSTs to that server. Afterwards removed the token and restored
+sync_state.json; the real E: drive and any real endpoint were not touched.
+- Off: learned_patterns 0 (live 127), learning_events 0, terminal_command_history 0.
+- On: learned_patterns 127, learning_events 0, terminal_command_history 0.
+Result: pass for learned patterns. Terminal command text still travels in BOTH states through
+`terminal_sessions` saved screens (QA-340, new). Not tested: restoring such a snapshot.
+Shots: `.claude/qa/shots/QA-284-after-switch-off.png`, `.claude/qa/shots/QA-284-after-switch-on.png`.
 
 ## Owner decision (2026-12-06)
 

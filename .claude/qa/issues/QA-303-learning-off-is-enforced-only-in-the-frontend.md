@@ -1,7 +1,7 @@
 ---
 id: QA-303
 title: "Learning Off is checked only in the UI; the learn_pattern, record_learning_event, record_pattern_outcome and learn_preference rpc commands still record"
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: learning (Rust commands)
@@ -44,4 +44,15 @@ Checks: `cargo test --lib --manifest-path src-tauri/portal-core/Cargo.toml learn
 
 ## Verification
 
-<!-- qa-tester -->
+2026-12-07, mode tauri, instance 2 (rpc 18422), build C:\build\qa-live-20261207 (b3a83b21 + other sessions'
+uncommitted edits). Called the rpc surface and read the instance DB read-only before and after.
+
+- `set_ml_enabled {enabled:false}`, then `learn_pattern`, `record_learning_event`, `record_pattern_outcome`
+  (on existing pattern 76) and `learn_preference`: all four answered HTTP 500
+  "Learning is turned off, so nothing was recorded". Row counts (patterns 76, activity 222, preferences 1)
+  and row 76 (frequency 1, success 1.0, last_used) unchanged; no row mentions the test values.
+- While off: `set_ml_intensity` light then deep read back as set; `set_sync_learned_patterns` true then false
+  read back; `set_ml_enabled false` again saved.
+- `set_ml_enabled true`: the same four calls succeeded (patterns 77, activity 223, preferences 4; row 76
+  frequency 2, success 0.5).
+- Not checked: `AutonomyService::record_action_outcome` (no caller).

@@ -1,7 +1,7 @@
 ---
 id: QA-290
 title: Settings > Learning records Terminal commands verbatim but offers no way to delete one item or forget everything; the only per-row control is an unlabelled star
-status: fixed
+status: verified
 severity: major
 kind: ux
 area: settings/learning
@@ -57,7 +57,23 @@ Checks: portal-core tests on a temp DB (forget one, forget everything keeps sett
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-07, mode tauri, instance 2. Page Settings > Learning; database read before and after each action.
+- "Forget this" (no confirmation) on a Terminal command with 2 activity entries: row and both entries gone
+  (DB and `get_all_patterns` / `get_recent_events`), toast "Forgotten. Also removed 2 activity entries
+  holding it. Terminal command history is not touched."; its 2 history rows stayed. Same on a protected row,
+  and on "build with cargo build" (also removed the saved-project activity entry). The protected row's text
+  was not in the raw DB file afterwards and no -wal file was present.
+- "Protect from cleanup" switch (labelled, toggled with Space): toast, is_important 1, still on after leaving
+  the page and returning.
+- Clean Up with seeded rows (2 weak, 1 weak but protected, 3 identical, 3 activity entries 200 days old):
+  toast "Removed 2 learned items and 3 activity entries. Merged 2 duplicates" matches the DB (134 to 130,
+  273 to 270); the protected weak row stayed.
+- "Forget everything": dialog states what goes and stays; Escape and Cancel change nothing; confirm gave
+  "Forgot 127 learned items, 267 activity entries, 1 learned preference". Patterns 0 (one was protected),
+  activity 0; ml_enabled, level (deep) and the sync switch (on) kept; Terminal history 4 rows unchanged.
+- Forgotten items are not in the next snapshot's learned tables (see QA-284; saved terminal screens are a
+  separate store, QA-340).
+Shots: `.claude/qa/shots/QA-290-after-protect-switch-on.png`, `.claude/qa/shots/QA-290-after-forget-this-toast.png`, `.claude/qa/shots/QA-290-after-clean-up-toast.png`, `.claude/qa/shots/QA-290-after-forget-everything-confirm.png`, `.claude/qa/shots/QA-290-after-forget-everything-done.png`. Not tested: failed-cleanup toast, dark theme, 1024x600.
 
 ## Owner decision (2026-12-06)
 

@@ -1,7 +1,7 @@
 ---
 id: QA-305
 title: "Learning records Terminal commands only when the shell exits, and only the last one typed (usually \"exit\"), not the commands you run"
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: learning / terminal
@@ -57,4 +57,20 @@ Checks: vitest `terminalService.test.ts` (learned on report, each command with i
 
 ## Verification
 
-<!-- qa-tester -->
+2026-12-07, mode tauri, instance 2, build C:\build\qa-live-20261207. New Git Bash and PowerShell tabs,
+learning On; activity and learned rows read from the instance DB while the shell was still running.
+
+- Git Bash: `unset HISTFILE`, two echoes, `ls /qa305-nope`, `sleep 7; echo ...` and a command typed into the
+  Terminal view each got exactly one activity row; `ls` = failure, the rest success. The sleep command was
+  absent 2.5 s in and present after it ended. `exit` = one new activity row. Tab closed: no further rows.
+- PowerShell: same, `cmd /c exit 3` and `Get-Item C:/qa305-nope` = failure; sleep learned only at its end;
+  `exit` learned once.
+- Leading space (command bar in both shells, typed in the view in both): nothing stored.
+- Fake credentials (`echo API_TOKEN=notreal123`, `curl -u bob:notreal http://127.0.0.1:1`,
+  `echo PASSWORD=notreal456`, `$env:API_KEY = "notreal123"`): no "notreal" in learned_patterns,
+  learning_events, user_preferences or the app log; 7 "not learned" info lines in the log, one per command.
+- Learning Off (page switch): two commands and `exit` in Git Bash changed no row, id or frequency.
+- A command finishing in a background tab is learned. One finishing while another PAGE is open is not
+  (QA-337, new).
+- Filter misses with fake values: QA-338 (new). Not tested: zsh, cmd (QA-360), container sessions, the
+  documented pasted/recalled leading-space gap in bash.
