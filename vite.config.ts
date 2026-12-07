@@ -110,7 +110,11 @@ export default defineConfig({
         test: {
           name: 'server',
           environment: 'node',
-          include: ['src/**/*.{test,spec}.{js,ts}', 'eslint-rules/*.{test,spec}.mjs'],
+          include: [
+            'src/**/*.{test,spec}.{js,ts}',
+            'eslint-rules/*.{test,spec}.mjs',
+            'scripts/*.test.mjs',
+          ],
           exclude: ['src/**/*.svelte.{test,spec}.{js,ts}'],
         },
       },

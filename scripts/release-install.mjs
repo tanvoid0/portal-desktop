@@ -8,6 +8,9 @@
  *   pnpm release:status                installed commit vs HEAD, auto-install setting, last run
  *   pnpm release:auto on|off|status    install automatically after commit / merge / rebase on main
  *
+ * `--status` and `--help` are accepted too, read-only. Any other argument is refused: a typo must
+ * never fall through to a build and install.
+ *
  * The git hooks (.husky/post-commit, post-merge, post-rewrite) call `--hook <name>`. By default
  * they only say that the installed build is behind. With `pnpm release:auto on` they start the
  * install in the background (log: ~/.portal-desktop/release-install.log). It restarts Portal,
@@ -418,17 +421,39 @@ function status() {
 
 // ---------------------------------------------------------------------------------------------
 
+const USAGE = `Usage:
+  pnpm release:install [--build-only] [--dry-run]
+  pnpm release:status
+  pnpm release:auto on|off|status`;
+
+const HOOKS = ['post-commit', 'post-merge', 'post-rewrite'];
+
+/** What the arguments ask for, or null when any of them is unknown. */
+function command(args) {
+  const [first, ...rest] = args;
+  const alone = rest.length === 0;
+  if (first === '--hook') {
+    const [name, kind] = rest;
+    const known = HOOKS.includes(name) && rest.length <= 2 && !kind?.startsWith('-');
+    return known ? () => onHook(name, kind) : null;
+  }
+  if (first === 'auto') return rest.length <= 1 ? () => setAuto(rest[0]) : null;
+  if (alone && (first === 'status' || first === '--status')) return status;
+  if (alone && first === '--help') return () => console.log(USAGE);
+  if (alone && first === '--auto') return () => main(new Set(), true); // started by onHook
+  // Only these may reach a build. No arguments at all is the plain install.
+  const install = args.every((a) => a === '--build-only' || a === '--dry-run');
+  return install ? () => main(new Set(args), false) : null;
+}
+
 const args = process.argv.slice(2);
-const flags = new Set(args.filter((a) => a.startsWith('--')));
-const hookAt = args.indexOf('--hook');
 
 try {
-  if (flags.has('--hook')) onHook(args[hookAt + 1], args[hookAt + 2]);
-  else if (args[0] === 'auto') setAuto(args[1]);
-  else if (args[0] === 'status') status();
-  else await main(flags, flags.has('--auto'));
+  const action = command(args);
+  if (!action) throw new Error(`Unknown arguments: ${args.join(' ')}\n${USAGE}`);
+  await action();
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   // A git hook must never fail the commit, merge or rebase that triggered it.
-  process.exitCode = flags.has('--hook') ? 0 : 1;
+  process.exitCode = args.includes('--hook') ? 0 : 1;
 }
