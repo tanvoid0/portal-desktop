@@ -29,7 +29,7 @@ use serde_json::Value;
 
 use crate::database::DatabaseManager;
 
-use super::entities::{agent_message, agent_session};
+use super::entities::{agent_event, agent_message, agent_session};
 
 const BACKEND_ID: &str = "claude-code";
 const INSERT_CHUNK: usize = 100;
@@ -39,6 +39,8 @@ pub struct ParsedTurn {
     pub role: String,
     pub text: String,
     pub at: Option<String>,
+    /// The CLI wrote it itself (task notification, compaction summary, interrupt mark).
+    pub injected: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -88,10 +90,14 @@ pub fn parse_transcript(reader: impl BufRead) -> ParsedSession {
         if text.trim().is_empty() {
             continue;
         }
+        let injected = v.get("isCompactSummary").and_then(Value::as_bool) == Some(true)
+            || v.get("promptSource").and_then(Value::as_str) == Some("system")
+            || (role == "user" && (text.starts_with("[Request interrupted by user") || text.starts_with("<local-command-")));
         out.turns.push(ParsedTurn {
             role: role.to_string(),
             text,
             at: v.get("timestamp").and_then(Value::as_str).map(str::to_string),
+            injected,
         });
     }
     out
@@ -108,7 +114,7 @@ fn title_of(turns: &[ParsedTurn]) -> Option<String> {
     })
 }
 
-fn claude_projects_dir() -> Option<PathBuf> {
+pub(super) fn claude_projects_dir() -> Option<PathBuf> {
     // CLAUDE_CONFIG_DIR is Claude Code's own override for ~/.claude.
     let home = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
@@ -171,17 +177,58 @@ fn turns_until(turns: &[ParsedTurn], until: DateTime<Utc>) -> usize {
         .count()
 }
 
-/// `turns_until` over `sid`'s transcript on disk; `None` if it can't be read.
-pub async fn session_turns_until(sid: &str, until: DateTime<Utc>) -> Option<i64> {
-    let root = claude_projects_dir()?;
-    let sid = sid.to_string();
+/// `sid`'s turns on disk up to `until`; `None` if the transcript can't be read.
+pub async fn session_turns(root: &Path, sid: &str, until: DateTime<Utc>) -> Option<Vec<ParsedTurn>> {
+    let (root, sid) = (root.to_path_buf(), sid.to_string());
     tokio::task::spawn_blocking(move || {
         let (_, path, _) = scan(&root).into_iter().filter(|f| f.0 == sid).max_by_key(|f| f.2)?;
         let file = std::fs::File::open(path).ok()?;
-        Some(turns_until(&parse_transcript(BufReader::new(file)).turns, until) as i64)
+        let mut turns = parse_transcript(BufReader::new(file)).turns;
+        turns.truncate(turns_until(&turns, until));
+        Some(turns)
     })
     .await
     .ok()?
+}
+
+/// Whether the CLI records the run's message `own` as `turn`. A slash command is kept as
+/// tags: `<command-name>/x</command-name>` and, with arguments, `<command-args>`.
+fn recorded_as(own: &str, turn: &str) -> bool {
+    let (own, turn) = (own.trim(), turn.trim());
+    if own == turn {
+        return true;
+    }
+    let (name, args) = own.split_once(char::is_whitespace).unwrap_or((own, ""));
+    let tag = |t: &str| Some(turn.split_once(&format!("<{t}>"))?.1.split_once(&format!("</{t}>"))?.0.trim());
+    name.starts_with('/')
+        && turn.starts_with("<command-")
+        && tag("command-name") == Some(name)
+        && tag("command-args").unwrap_or("") == args.trim()
+}
+
+/// The turns a Portal run did not make, out of what the transcript gained while it was open
+/// (a terminal on the same session): those from before the run's first reply, and the rest.
+/// `own` is the run's `agent_messages`. `Err(n)` if one of them may be among the `n` other
+/// turns in a form not recognised: appending those could repeat it.
+pub fn others<'a>(turns: &'a [ParsedTurn], own: &[agent_message::Model]) -> Result<(Vec<&'a ParsedTurn>, Vec<&'a ParsedTurn>), usize> {
+    let mut unseen: Vec<_> = own.iter().filter(|m| m.parent_tool_use_id.is_none()).collect();
+    let replied = unseen.iter().filter(|m| m.role == "assistant").map(|m| m.seq).max();
+    let (mut before, mut after, mut answered) = (Vec::new(), Vec::new(), false);
+    for t in turns {
+        if let Some(i) = unseen.iter().position(|m| m.role == t.role && recorded_as(&m.text, &t.text)) {
+            unseen.remove(i);
+            answered |= t.role == "assistant";
+        } else if !t.injected {
+            if answered { &mut after } else { &mut before }.push(t);
+        }
+    }
+    // A plain prompt that nothing answered and is not here was never written (the run was
+    // ended first), so there is nothing of it to repeat.
+    unseen.retain(|m| m.role != "user" || replied.is_some_and(|seq| m.seq < seq) || m.text.trim_start().starts_with(['/', '!', '#']));
+    match before.len() + after.len() {
+        n if n > 0 && !unseen.is_empty() => Err(n),
+        _ => Ok((before, after)),
+    }
 }
 
 /// What one sweep wrote.
@@ -234,11 +281,8 @@ pub async fn sync_claude_transcripts(db: &DatabaseManager) -> Result<Sweep, Stri
 }
 
 /// The sweep for one session only, ahead of a resume.
-pub async fn sync_claude_session(db: &DatabaseManager, sid: &str) -> Result<(), String> {
-    let Some(root) = claude_projects_dir() else {
-        return Ok(());
-    };
-    sync_from(db, &root, SETTLE, Some(sid)).await.map(|_| ())
+pub async fn sync_claude_session(db: &DatabaseManager, root: &Path, sid: &str) -> Result<(), String> {
+    sync_from(db, root, SETTLE, Some(sid)).await.map(|_| ())
 }
 
 async fn sync_from(db: &DatabaseManager, root: &Path, settle: Duration, only: Option<&str>) -> Result<Sweep, String> {
@@ -387,6 +431,16 @@ async fn store(
             .map_err(|e| e.to_string())?;
         if gone.rows_affected == 0 {
             return Ok(Stored::Skipped);
+        }
+        // Not left to the cascade alone: `legacy_import` appends nothing while a Portal run's
+        // events remain, which hides every later terminal turn (QA-198).
+        let left = agent_event::Entity::delete_many()
+            .filter(agent_event::Column::SessionId.eq(sid))
+            .exec(&txn)
+            .await
+            .map_err(|e| e.to_string())?;
+        if left.rows_affected > 0 {
+            crate::log_warn!("Agents", "{sid}: {} events outlived their session row (cascade did not run)", left.rows_affected);
         }
         agent_message::Entity::delete_many()
             .filter(agent_message::Column::SessionId.eq(sid))
@@ -563,7 +617,7 @@ mod tests {
 
     #[test]
     fn turns_until_cuts_at_the_timestamp() {
-        let turn = |at: Option<&str>| ParsedTurn { role: "user".into(), text: "t".into(), at: at.map(Into::into) };
+        let turn = |at: Option<&str>| ParsedTurn { role: "user".into(), text: "t".into(), at: at.map(Into::into), injected: false };
         let turns = [
             turn(Some("2026-11-11T00:00:00.000Z")),
             turn(None),
@@ -575,6 +629,45 @@ mod tests {
         assert_eq!(turns_until(&turns, at("2026-11-11T00:00:01.500+00:00")), 3);
         assert_eq!(turns_until(&turns, at("2026-11-10T00:00:00Z")), 0);
         assert_eq!(turns_until(&turns, at("2026-11-12T00:00:00Z")), 5);
+    }
+
+    /// QA-198: a run's own turns are never repeated, and the CLI's own notes are left out.
+    #[test]
+    fn others_never_repeats_an_own_turn() {
+        let jsonl = [
+            r#"{"type":"user","message":{"content":"mine"}}"#,
+            r#"{"type":"user","promptSource":"system","message":{"content":"<task-notification>"}}"#,
+            r#"{"type":"user","message":{"content":"[Request interrupted by user]"}}"#,
+            r#"{"type":"user","isCompactSummary":true,"message":{"content":"summary"}}"#,
+            r#"{"type":"user","message":{"content":"theirs"}}"#,
+        ]
+        .join("\n");
+        let turns = parse_transcript(jsonl.as_bytes()).turns;
+        let own = |seq: i64, role: &str, text: &str| agent_message::Model {
+            id: "m".into(),
+            session_id: "s".into(),
+            seq,
+            role: role.into(),
+            text: text.into(),
+            parent_tool_use_id: None,
+            created_at: String::new(),
+        };
+        let left = |turns: &[ParsedTurn], own: &[agent_message::Model]| {
+            others(turns, own).map(|(before, after)| before.iter().chain(&after).map(|t| t.text.clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(left(&turns, &[own(0, "user", "mine")]).unwrap(), ["theirs"]);
+        // Never written (the run was ended first): everything here is someone else's.
+        assert_eq!(left(&turns, &[own(0, "user", "unsent")]).unwrap(), ["mine", "theirs"]);
+        // It may be here in a form not recognised: a command, an answered prompt, a reply.
+        assert_eq!(left(&turns, &[own(0, "user", "/unknown")]), Err(2));
+        assert_eq!(left(&turns, &[own(0, "user", "unsent"), own(1, "assistant", "reply")]), Err(2));
+        // ...unless there is nothing else to add.
+        assert_eq!(left(&[], &[own(0, "user", "/unknown")]), Ok(vec![]));
+
+        assert!(recorded_as("/x", "<command-message>x</command-message>\n<command-name>/x</command-name>"));
+        assert!(recorded_as("/x a b", "<command-name>/x</command-name><command-args>a b</command-args>"));
+        assert!(!recorded_as("/x a", "<command-name>/x</command-name><command-args>b</command-args>"));
+        assert!(!recorded_as("/x", "<command-name>/y</command-name>"));
     }
 
     /// Forked resumes (#1976) and deleted sessions (#2019) are not imported.

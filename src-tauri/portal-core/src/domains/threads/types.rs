@@ -302,9 +302,11 @@ pub enum ThreadCommand {
     SubAgentUpdated { sub_agent: CoderSubAgent },
     /// The actor's own, after a turn completes with a queue behind it.
     DrainQueue,
-    /// The actor's own, on a resync: turns a terminal added to an imported session, and the
-    /// new `transcript_turns`. History, so no turn opens or ends and no effect runs.
-    Transcript { messages: Vec<ChatMessage>, turns: i64 },
+    /// The server's own, on a resync or a run's end: turns a terminal added to an imported
+    /// session, and the new `transcript_turns`. `messages` are appended. A run's end also
+    /// sets `at`, where `earlier` goes in (ahead of the run's prompt), and is taken even
+    /// mid-turn, as it cannot be retried. History: no turn opens or ends, no effect runs.
+    Transcript { at: Option<usize>, earlier: Vec<ChatMessage>, messages: Vec<ChatMessage>, turns: i64 },
 }
 
 /// What a committed command asks the provider side to do. Provider-neutral; the

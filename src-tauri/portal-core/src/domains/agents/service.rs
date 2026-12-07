@@ -6,6 +6,7 @@
 //! `src-tauri/portal-core/src/migrations/m20261111_000048_create_agent_tables.rs`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,6 +21,7 @@ use tokio::sync::{mpsc, Mutex, Semaphore};
 use ts_rs::TS;
 
 use crate::database::DatabaseManager;
+use crate::domains::coder::types::ChatMessage;
 use crate::domains::threads::{AckStatus, CommandAck, Effect, Envelope, ThreadCommand, ThreadEffects, ThreadHub};
 use crate::events::{EventSink, EventSinkExt};
 
@@ -247,6 +249,19 @@ struct RunEntry {
     next_seq: i64,
     /// The process is gone; the entry only lingers for `EVENT_REPLAY_GRACE`.
     exited: bool,
+    /// Set for a resume of an imported session, for `settle_transcript`.
+    start: Option<RunStart>,
+}
+
+/// Where an imported session's thread stood when a run began.
+#[derive(Clone, Copy)]
+struct RunStart {
+    /// Transcript turns the thread already held.
+    held: usize,
+    /// Thread messages ahead of the run's prompt.
+    messages: usize,
+    /// The run's first `agent_messages.seq`.
+    seq: i64,
 }
 
 pub struct AgentRunService {
@@ -259,6 +274,8 @@ pub struct AgentRunService {
     thread_hub: std::sync::OnceLock<Arc<ThreadHub>>,
     /// Sessions a resume is starting right now (see `StartGuard`).
     starting: std::sync::Mutex<HashSet<String>>,
+    /// Where Claude Code keeps transcripts; a field so tests can point it elsewhere.
+    claude_projects: Option<PathBuf>,
 }
 
 /// Marks a session as starting until dropped (after its `runs` entry exists, or on error).
@@ -289,6 +306,7 @@ impl AgentRunService {
             db,
             thread_hub: std::sync::OnceLock::new(),
             starting: std::sync::Mutex::new(HashSet::new()),
+            claude_projects: transcripts::claude_projects_dir(),
         }
     }
 
@@ -374,6 +392,7 @@ impl AgentRunService {
                 ring: VecDeque::new(),
                 next_seq: if has_prompt { 1 } else { 0 },
                 exited: false,
+                start: None,
             },
         );
 
@@ -447,8 +466,10 @@ impl AgentRunService {
         let imported = transcripts::is_imported(&row);
         let (row, backend_session_id) = match self.thread_hub.get() {
             Some(hub) if imported => {
-                if let Err(e) = transcripts::sync_claude_session(&self.db, session_id).await {
-                    eprintln!("agents: transcript sync before resume failed: {e}");
+                if let Some(root) = &self.claude_projects {
+                    if let Err(e) = transcripts::sync_claude_session(&self.db, root, session_id).await {
+                        eprintln!("agents: transcript sync before resume failed: {e}");
+                    }
                 }
                 if let Err(e) = hub.resync_session(session_id).await {
                     eprintln!("agents: thread resync before resume failed: {e}");
@@ -482,6 +503,7 @@ impl AgentRunService {
             .await
             .map_err(|e| format!("agents: persist resume start failed: {e}"))?
             .into();
+        let began = chrono::Utc::now();
         let control = match backend.start(params, tx).await {
             Ok(c) => c,
             Err(e) => {
@@ -494,13 +516,20 @@ impl AgentRunService {
             }
         };
 
-        // Unknown until the run ends: if the app dies first, a stale mark would append this
-        // run's own turns a second time.
+        let seq = self.next_persisted_seq(session_id).await;
+        let mut start = None;
         if imported {
+            start = self.thread_position(session_id, began).await.map(|(held, messages)| RunStart {
+                held,
+                // The `StartTurn` effect's prompt is already in the thread.
+                messages: messages.saturating_sub(usize::from(by.is_none())),
+                seq,
+            });
+            // Unknown until the run ends: if the app dies first, a stale mark would append
+            // this run's own turns a second time.
             self.mark_transcript(session_id, None).await;
         }
 
-        let seq = self.next_persisted_seq(session_id).await;
         self.runs.lock().await.insert(
             session_id.to_string(),
             RunEntry {
@@ -508,6 +537,7 @@ impl AgentRunService {
                 ring: VecDeque::new(),
                 next_seq: seq + 1,
                 exited: false,
+                start,
             },
         );
 
@@ -570,11 +600,12 @@ impl AgentRunService {
                     // coming through (process crash, app quit mid-run) — the
                     // session would otherwise sit at status "running" forever
                     // with no `ended_at`, since nothing else reconciles it.
-                    svc.persist_session_end(&rid, None, "interrupted").await;
-                    // So a thread left mid-turn does not wait on a process that is gone.
+                    // So a thread left mid-turn does not wait on a process that is gone. First:
+                    // the session end appends to the thread, which an open turn refuses.
                     if let Some(hub) = svc.thread_hub.get() {
                         hub.submit(&rid, ThreadCommand::Provider(AgentEvent::Exited { code: None }));
                     }
+                    svc.persist_session_end(&rid, None, "interrupted").await;
                     // The UI keeps a crashed run as running until it hears this.
                     let seq = svc.runs.lock().await.get_mut(&rid).map(|e| {
                         e.next_seq += 1;
@@ -1197,8 +1228,7 @@ impl AgentRunService {
         let now = chrono::Utc::now();
         // Before the row leaves `running`, so no resync can run against an old mark.
         if transcripts::is_imported(&existing) {
-            let turns = transcripts::session_turns_until(run_id, now).await;
-            self.mark_transcript(run_id, turns).await;
+            self.settle_transcript(run_id, now).await;
         }
         let mut am: agent_session::ActiveModel = existing.into();
         am.status = Set(status.to_string());
@@ -1215,6 +1245,94 @@ impl AgentRunService {
                 eprintln!("agents: mark transcript failed: {e}");
             }
         }
+    }
+
+    /// Transcript turns the thread holds and its message count, read before a run adds any.
+    async fn thread_position(&self, session_id: &str, began: chrono::DateTime<chrono::Utc>) -> Option<(usize, usize)> {
+        let snap = match self.thread_hub.get()?.snapshot(session_id).await {
+            Ok(snap) => snap?,
+            Err(e) => {
+                eprintln!("agents: {session_id}: terminal turns made during this run will be missed: {e}");
+                return None;
+            }
+        };
+        let held = match snap.state.transcript_turns {
+            Some(n) => n as usize,
+            // No mark: what the transcript held before this run is taken as held.
+            None => transcripts::session_turns(self.claude_projects.as_deref()?, session_id, began).await?.len(),
+        };
+        Some((held, snap.messages.len()))
+    }
+
+    /// The run's end mark. A terminal on the same session while the run was open wrote turns
+    /// that the sweep skipped and the stream never carried: they join the thread here
+    /// (QA-198).
+    async fn settle_transcript(&self, run_id: &str, until: chrono::DateTime<chrono::Utc>) {
+        let turns = match &self.claude_projects {
+            Some(root) => transcripts::session_turns(root, run_id, until).await,
+            None => None,
+        };
+        let Some(turns) = turns else {
+            return self.mark_transcript(run_id, None).await;
+        };
+        let start = self.runs.lock().await.get(run_id).and_then(|e| e.start);
+        let added = match start {
+            Some(start) => self.append_others(run_id, start, &turns).await,
+            None => Err("where the thread stood when the run began is unknown".to_string()),
+        };
+        if let Err(why) = added {
+            eprintln!("agents: {run_id}: terminal turns made during this run were not added: {why}");
+            if let Err(e) = self.note_missed(run_id, turns.len()).await {
+                eprintln!("agents: {run_id}: could not say so in the thread: {e}");
+            }
+        }
+        // An append sets it in its own commit; this covers every other path.
+        self.mark_transcript(run_id, Some(turns.len() as i64)).await;
+    }
+
+    /// Shown where the missing turns would have been. An `assistant` message, because the
+    /// feed hides `system` ones; the CLI never reads the thread back.
+    async fn note_missed(&self, run_id: &str, turns: usize) -> Result<(), String> {
+        let note = ChatMessage {
+            role: "assistant".into(),
+            content: Some(format!(
+                "**Portal:** this thread may be missing turns a terminal added while this run was open. \
+                 Run `claude --resume {run_id}` in the project folder to see the whole session."
+            )),
+            tool_calls: None,
+            tool_call_id: None,
+            timestamp: Some(now_iso()),
+        };
+        let cmd = ThreadCommand::Transcript { at: Some(0), earlier: Vec::new(), messages: vec![note], turns: turns as i64 };
+        self.command(run_id, cmd, "system", None).await
+    }
+
+    async fn append_others(&self, run_id: &str, start: RunStart, turns: &[transcripts::ParsedTurn]) -> Result<(), String> {
+        let own = agent_message::Entity::find()
+            .filter(agent_message::Column::SessionId.eq(run_id))
+            .filter(agent_message::Column::Seq.gte(start.seq))
+            .all(self.db.get_connection())
+            .await
+            .map_err(|e| e.to_string())?;
+        let (before, after) = transcripts::others(turns.get(start.held..).unwrap_or_default(), &own)
+            .map_err(|n| format!("{n} new transcript turns cannot be told from the run's own"))?;
+        if before.is_empty() && after.is_empty() {
+            return Ok(());
+        }
+        let message = |t: &transcripts::ParsedTurn| ChatMessage {
+            role: t.role.clone(),
+            content: Some(t.text.clone()),
+            tool_calls: None,
+            tool_call_id: None,
+            timestamp: t.at.clone(),
+        };
+        let cmd = ThreadCommand::Transcript {
+            at: Some(start.messages),
+            earlier: before.into_iter().map(message).collect(),
+            messages: after.into_iter().map(message).collect(),
+            turns: turns.len() as i64,
+        };
+        self.command(run_id, cmd, "system", None).await
     }
 
     async fn persist_message(
@@ -1399,6 +1517,7 @@ mod tests {
                 ring: VecDeque::new(),
                 next_seq: 1,
                 exited: false,
+                start: None,
             },
         );
 
@@ -1592,6 +1711,208 @@ mod tests {
         }
     }
 
+    /// A CLI that answers one turn into `0` (its own transcript) and ends only when killed.
+    struct ReplyBackend(std::path::PathBuf);
+    struct ReplyControl(mpsc::UnboundedSender<AgentEvent>);
+    #[async_trait::async_trait]
+    impl AgentBackend for ReplyBackend {
+        fn id(&self) -> &'static str {
+            "claude-code"
+        }
+        fn display_name(&self) -> &'static str {
+            "reply"
+        }
+        async fn detect(&self) -> bool {
+            true
+        }
+        async fn list_models(&self) -> Vec<BackendModel> {
+            vec![]
+        }
+        async fn start(&self, p: StartParams, tx: mpsc::UnboundedSender<AgentEvent>) -> Result<Box<dyn RunControl>, String> {
+            let reply = format!("{} back", p.prompt);
+            // Prompts that get no reply, while a terminal on the same session writes.
+            let unanswered = match p.prompt.as_str() {
+                // Ended before the CLI wrote anything.
+                "unwritten" => Some(None),
+                // A slash command, kept as tags; and a record nothing here recognises.
+                "/compact now" => Some(Some("<command-name>/compact</command-name>\n<command-args>now</command-args>")),
+                "/odd" => Some(Some("rewritten")),
+                _ => None,
+            };
+            if let Some(record) = unanswered {
+                if let Some(record) = record {
+                    line(&self.0, "user", record);
+                }
+                say(&self.0, "delta", "delta back");
+                return Ok(Box::new(ReplyControl(tx)));
+            }
+            if p.prompt == "epsilon" {
+                // QA-198 step 4: a terminal on the same session answers while this CLI starts.
+                line(&self.0, "user", "delta");
+                line(&self.0, "user", &p.prompt);
+                line(&self.0, "assistant", "delta back");
+                line(&self.0, "assistant", &reply);
+            } else {
+                say(&self.0, &p.prompt, &reply);
+            }
+            let _ = tx.send(AgentEvent::SessionStarted { session_id: p.resume_session_id.unwrap_or_default() });
+            let _ = tx.send(AgentEvent::Message { role: "assistant".into(), text: reply, parent_tool_use_id: None });
+            let _ = tx.send(AgentEvent::TurnDone { final_text: None, is_error: false });
+            Ok(Box::new(ReplyControl(tx)))
+        }
+    }
+    #[async_trait::async_trait]
+    impl RunControl for ReplyControl {
+        async fn send_user(&self, _: String) -> Result<(), String> {
+            Ok(())
+        }
+        async fn decide_permission(&self, _: String, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+        async fn interrupt(&self) -> Result<(), String> {
+            Ok(())
+        }
+        async fn kill(&self) -> Result<(), String> {
+            let _ = self.0.send(AgentEvent::Exited { code: None });
+            Ok(())
+        }
+    }
+
+    /// One turn in a Claude Code transcript, as the CLI writes it.
+    fn line(transcript: &std::path::Path, role: &str, text: &str) {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(transcript).unwrap();
+        let line = serde_json::json!({
+            "type": role, "cwd": "w", "timestamp": now_iso(),
+            "message": { "content": [{ "type": "text", "text": text }] },
+        });
+        writeln!(f, "{line}").unwrap();
+    }
+
+    fn say(transcript: &std::path::Path, user: &str, assistant: &str) {
+        line(transcript, "user", user);
+        line(transcript, "assistant", assistant);
+    }
+
+    /// A terminal session (`alpha`) imported as `qa198`, with `ReplyBackend` as its CLI.
+    struct Imported {
+        svc: Arc<AgentRunService>,
+        hub: Arc<ThreadHub>,
+        transcript: PathBuf,
+        _dirs: [tempfile::TempDir; 2],
+    }
+
+    impl Imported {
+        async fn new() -> Self {
+            let (projects, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let transcript = projects.path().join("p").join("qa198.jsonl");
+            std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+            say(&transcript, "alpha", "alpha back");
+
+            let db = Arc::new(DatabaseManager::new(data.path().to_path_buf()).await.unwrap());
+            let mut svc = AgentRunService::new(db.clone());
+            svc.backends = vec![Arc::new(ReplyBackend(transcript.clone()))];
+            svc.claude_projects = Some(projects.path().to_path_buf());
+            let svc = Arc::new(svc);
+            let hub = ThreadHub::new(db, Arc::new(NullSink));
+            svc.attach_thread_hub(hub.clone());
+            // A known, older row, so the sweep imports at once (a new file waits to settle).
+            seed_session(&svc, "qa198").await;
+            svc.db
+                .get_connection()
+                .execute_unprepared(
+                    "UPDATE agent_sessions SET backend_id = 'claude-code', status = 'exited',                      backend_session_id = id, ended_at = '2026-01-01T00:00:00Z' WHERE id = 'qa198'",
+                )
+                .await
+                .unwrap();
+            let it = Self { svc, hub, transcript, _dirs: [projects, data] };
+            it.sweep().await;
+            it
+        }
+
+        async fn sweep(&self) {
+            let root = self.svc.claude_projects.as_deref().unwrap();
+            transcripts::sync_claude_session(&self.svc.db, root, "qa198").await.unwrap();
+            self.hub.resync_session("qa198").await.unwrap();
+        }
+
+        async fn send(&self, text: &str) {
+            self.svc.resume_session("qa198", text.into(), Some(("ui", None))).await.unwrap();
+        }
+
+        /// "End run", then wait until the session end is written.
+        async fn end_run(&self) {
+            self.svc.cancel("qa198").await.unwrap();
+            let conn = self.svc.db.get_connection();
+            for _ in 0..500 {
+                let row = agent_session::Entity::find_by_id("qa198").one(conn).await.unwrap().unwrap();
+                if row.status == "exited" {
+                    // So the next write is newer than `ended_at`.
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the run did not end");
+        }
+
+        async fn said(&self) -> Vec<String> {
+            let snap = self.hub.snapshot("qa198").await.unwrap().unwrap();
+            snap.messages.into_iter().filter_map(|m| m.content).collect()
+        }
+    }
+
+    /// QA-198: terminal, then Portal (resume, End run), then terminal again.
+    #[tokio::test]
+    async fn terminal_turns_reach_a_thread_resumed_in_portal() {
+        let s = Imported::new().await;
+        // Stands in for a cascade that did not run, as seen in the app. The pool holds one
+        // connection, so the pragma sticks.
+        s.svc.db.get_connection().execute_unprepared("PRAGMA foreign_keys = OFF").await.unwrap();
+        s.send("beta").await;
+        s.end_run().await;
+        say(&s.transcript, "gamma", "gamma back");
+        s.sweep().await;
+        assert_eq!(s.said().await, ["alpha", "alpha back", "beta", "beta back", "gamma", "gamma back"]);
+    }
+
+    /// QA-198 step 4: terminal turns made while the Portal run is open, before it answers
+    /// (above its prompt) and while it sits idle (below).
+    #[tokio::test]
+    async fn terminal_turns_during_a_portal_run_reach_the_thread() {
+        let s = Imported::new().await;
+        s.send("epsilon").await;
+        say(&s.transcript, "zeta", "zeta back");
+        s.end_run().await;
+        let mut want = vec!["alpha", "alpha back", "delta", "delta back", "epsilon", "epsilon back", "zeta", "zeta back"];
+        assert_eq!(s.said().await, want);
+
+        // The end mark covers them: the next sweep adds only what is new.
+        say(&s.transcript, "eta", "eta back");
+        s.sweep().await;
+        want.extend(["eta", "eta back"]);
+        assert_eq!(s.said().await, want);
+    }
+
+    /// QA-198: prompts the transcript does not hold as typed must not cost the terminal's turns.
+    #[tokio::test]
+    async fn terminal_turns_survive_a_prompt_the_cli_did_not_keep_as_typed() {
+        for prompt in ["/compact now", "unwritten"] {
+            let s = Imported::new().await;
+            s.send(prompt).await;
+            s.end_run().await;
+            assert_eq!(s.said().await, ["alpha", "alpha back", "delta", "delta back", prompt]);
+        }
+        // Not recognised: nothing is repeated, and the thread says what may be missing.
+        let s = Imported::new().await;
+        s.send("/odd").await;
+        s.end_run().await;
+        let said = s.said().await;
+        assert_eq!(said.len(), 4, "{said:?}");
+        assert_eq!(said[..3], ["alpha", "alpha back", "/odd"]);
+        assert!(said[3].starts_with("**Portal:**"), "{said:?}");
+    }
+
     /// A service with a hub, CLI effects registered, and one live run `run-1`.
     async fn hub_service() -> (Arc<AgentRunService>, Arc<ThreadHub>, Arc<std::sync::Mutex<Calls>>, tempfile::TempDir) {
         let (svc, dir) = test_service().await;
@@ -1602,7 +1923,7 @@ mod tests {
         let calls = Arc::new(std::sync::Mutex::new(Calls::default()));
         svc.runs.lock().await.insert(
             "run-1".into(),
-            RunEntry { control: Box::new(RecControl(calls.clone())), ring: VecDeque::new(), next_seq: 1, exited: false },
+            RunEntry { control: Box::new(RecControl(calls.clone())), ring: VecDeque::new(), next_seq: 1, exited: false, start: None },
         );
         (svc, hub, calls, dir)
     }

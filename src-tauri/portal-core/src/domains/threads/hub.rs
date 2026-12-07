@@ -335,13 +335,12 @@ impl Actor {
             }
             Resync::Tail { messages, turns } => {
                 let count = messages.len();
-                let cmd = ThreadCommand::Transcript { messages, turns };
+                let cmd = ThreadCommand::Transcript { at: None, earlier: Vec::new(), messages, turns };
                 let ack = self.run(Envelope { cmd, actor: "system".into(), command_id: None }).await;
                 match ack.code.as_deref() {
                     None => Ok(true),
-                    // From a resume whose turn is already open, these are then lost to the
-                    // thread: its end mark passes them. Holding the old mark instead would
-                    // append that run's own turns again if the app quit mid-run.
+                    // From a resume whose turn is already open: the old mark stays, so the
+                    // run's end picks these up.
                     Some("busy") => {
                         eprintln!("threads: {}: {count} transcript turns not appended, a turn is open", self.id);
                         Ok(false)
