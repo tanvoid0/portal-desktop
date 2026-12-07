@@ -16,25 +16,25 @@ export function resolveFrameworkNames(project: Project): string[] {
   return legacy ? [legacy] : [];
 }
 
-/** What detection found (lockfile / tech stack), ignoring the user's pin. */
-export function resolveDetectedPackageManagerName(project: Project): string {
+/**
+ * What detection found (lockfile / tech stack), ignoring the user's pin.
+ * `null`: nothing to name (none detected, or the registry's read ended without it).
+ * `undefined`: the project has a manager and the registry is still reading.
+ */
+export function resolveDetectedPackageManagerName(project: Project): string | null | undefined {
   const fromRegistry = projectIconRegistry.resolvePackageManagers(project);
   if (fromRegistry.length > 0) {
     return fromRegistry[0].name.toLowerCase();
   }
-  return (
-    getProjectPackageManager(project)?.toLowerCase() ??
-    (project as Project & { package_manager?: string }).package_manager?.toLowerCase() ??
-    'npm'
-  );
+  const legacy = getProjectPackageManager(project);
+  if (legacy) return legacy.toLowerCase();
+  return project.package_manager_ids?.length && !projectIconRegistry.settled ? undefined : null;
 }
 
-/** The manager Actions run with: the project's pin, else the detected one. */
+/** The manager Actions run with: the project's pin, else the detected one, else npm. */
 export function resolvePackageManagerName(project: Project): string {
-  return effectivePackageManager(
-    project.package_manager_override,
-    resolveDetectedPackageManagerName(project)
-  );
+  const detected = resolveDetectedPackageManagerName(project) ?? undefined;
+  return effectivePackageManager(project.package_manager_override, detected) ?? 'npm';
 }
 
 export function profileFromProject(project: Project): ProjectAutomationProfile {

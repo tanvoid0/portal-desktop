@@ -155,7 +155,7 @@ export async function resolveProjectCatalog(
   options: ResolveCatalogOptions = {}
 ): Promise<ActionCatalog> {
   await import('$lib/domains/projects/utils/iconRegistry').then((m) =>
-    m.projectIconRegistry.ensureLoaded()
+    m.projectIconRegistry.ensureNames(project)
   );
 
   const profile = profileFromProject(project);

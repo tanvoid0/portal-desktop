@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   PACKAGE_MANAGER_CHOICES,
+  autoPackageManagerLabel,
   effectivePackageManager,
   isJsPackageManager,
   normalizePackageManagerOverride,
@@ -31,6 +32,20 @@ describe('normalizePackageManagerOverride', () => {
   it('rejects managers Actions cannot build commands for', () => {
     expect(normalizePackageManagerOverride('cargo')).toBeNull();
     expect(normalizePackageManagerOverride('pnpm; rm -rf')).toBeNull();
+  });
+});
+
+describe('a project with nothing detected, or not known yet (QA-129)', () => {
+  it('does not claim npm was detected', () => {
+    expect(autoPackageManagerLabel(null)).toBe('Auto (default: npm)');
+    expect(autoPackageManagerLabel(undefined)).toBe('Auto');
+    expect(autoPackageManagerLabel('pnpm')).toBe('Auto (detected: pnpm)');
+  });
+
+  it('takes a pin when nothing was detected, offers none while unknown', () => {
+    expect(showPackageManagerPicker(null, null)).toBe(true);
+    expect(showPackageManagerPicker(undefined, null)).toBe(false);
+    expect(showPackageManagerPicker(undefined, 'npm')).toBe(true);
   });
 });
 

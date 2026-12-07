@@ -36,10 +36,24 @@ export function effectivePackageManager<D extends string | undefined>(
   return normalizePackageManagerOverride(override) ?? detected;
 }
 
-/** The "Runs with" picker: for a JS-family project, or when there is a pin to clear. */
+/**
+ * The "Runs with" picker: for a JS-family project, one where nothing was detected
+ * (`null`), or when there is a pin to clear. Not while `detected` is still unknown
+ * (`undefined`): that project may turn out to be a cargo one.
+ */
 export function showPackageManagerPicker(
-  detected: string | undefined,
+  detected: string | null | undefined,
   pinned: string | null | undefined
 ): boolean {
-  return isJsPackageManager(detected) || normalizePackageManagerOverride(pinned) !== null;
+  return (
+    detected === null ||
+    isJsPackageManager(detected) ||
+    normalizePackageManagerOverride(pinned) !== null
+  );
+}
+
+/** The picker's Auto option: says "detected" only when something was. */
+export function autoPackageManagerLabel(detected: string | null | undefined): string {
+  if (detected === null) return 'Auto (default: npm)';
+  return detected ? `Auto (detected: ${detected})` : 'Auto';
 }

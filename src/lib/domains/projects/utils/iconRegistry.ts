@@ -1,13 +1,16 @@
 /**
  * Icon registry for resolving framework, package manager, and language icons.
  * Each entity type has its own ID namespace in the database.
+ * The tables are reactive: a `$derived` that resolves before they load re-runs when they do.
  */
 
+import { SvelteMap } from 'svelte/reactivity';
 import { ideService } from '$lib/domains/ide';
 import { packageManagerService } from '$lib/domains/package_managers';
 import { languageService } from '$lib/domains/languages';
 import type { Project } from '$lib/domains/projects/types';
 import { getProjectFramework, getProjectPackageManager } from '$lib/domains/projects/utils/display';
+import { toast } from '$lib/utils/toast';
 
 export interface ResolvedTechIcon {
   name: string;
@@ -67,14 +70,22 @@ const FALLBACK_ICONS: Record<string, ResolvedTechIcon> = {
 type EntityKind = 'framework' | 'packageManager' | 'language';
 
 class ProjectIconRegistry {
-  private frameworksById = new Map<number, ResolvedTechIcon>();
-  private frameworksByName = new Map<string, ResolvedTechIcon>();
-  private packageManagersById = new Map<number, ResolvedTechIcon>();
-  private packageManagersByName = new Map<string, ResolvedTechIcon>();
-  private languagesById = new Map<number, ResolvedTechIcon>();
-  private languagesByName = new Map<string, ResolvedTechIcon>();
+  private frameworksById = new SvelteMap<number, ResolvedTechIcon>();
+  private frameworksByName = new SvelteMap<string, ResolvedTechIcon>();
+  private packageManagersById = new SvelteMap<number, ResolvedTechIcon>();
+  private packageManagersByName = new SvelteMap<string, ResolvedTechIcon>();
+  private languagesById = new SvelteMap<number, ResolvedTechIcon>();
+  private languagesByName = new SvelteMap<string, ResolvedTechIcon>();
   private loaded = false;
   private loading: Promise<void> | null = null;
+  private status = new SvelteMap<'settled', boolean>();
+  private failureToast: string | undefined;
+  private rereadFor = new Set<number>();
+
+  /** A read has finished, well or badly, and none is in flight. Reactive. */
+  get settled(): boolean {
+    return this.status.get('settled') ?? false;
+  }
 
   private toResolved(item: {
     name: string;
@@ -156,7 +167,32 @@ class ProjectIconRegistry {
     await this.loading;
   }
 
+  /**
+   * `ensureLoaded`, plus a re-read when the project has a package manager added since: one
+   * per unknown id, so an id that is not in the table does not re-read on every call.
+   */
+  async ensureNames(project: Project): Promise<void> {
+    await this.ensureLoaded();
+    const unnamed = (project.package_manager_ids ?? [])
+      .map(Number)
+      .filter((id) => !this.packageManagersById.has(id) && !this.rereadFor.has(id));
+    // Nothing new, or no good read to go beyond: just wait for any read in flight.
+    if (!unnamed.length || !this.loaded) return void (await this.loading);
+
+    unnamed.forEach((id) => this.rereadFor.add(id));
+    await this.reload();
+    // A failed read says nothing about the id: let a later call try again.
+    if (!this.loaded) unnamed.forEach((id) => this.rereadFor.delete(id));
+  }
+
   private async load(): Promise<void> {
+    this.status.set('settled', false);
+    const failures: unknown[] = [];
+    const orEmpty = (error: unknown): never[] => {
+      failures.push(error);
+      return [];
+    };
+
     try {
       const [
         frameworks,
@@ -166,12 +202,12 @@ class ProjectIconRegistry {
         languages,
         languageGroups,
       ] = await Promise.all([
-        ideService.getAllFrameworks().catch(() => []),
-        ideService.getSuggestedFrameworks().catch(() => []),
-        packageManagerService.getAllPackageManagers().catch(() => []),
-        packageManagerService.getSuggestedPackageManagers().catch(() => []),
-        languageService.getAllLanguages().catch(() => []),
-        languageService.getSuggestedLanguages().catch(() => []),
+        ideService.getAllFrameworks().catch(orEmpty),
+        ideService.getSuggestedFrameworks().catch(orEmpty),
+        packageManagerService.getAllPackageManagers().catch(orEmpty),
+        packageManagerService.getSuggestedPackageManagers().catch(orEmpty),
+        languageService.getAllLanguages().catch(orEmpty),
+        languageService.getSuggestedLanguages().catch(orEmpty),
       ]);
 
       for (const framework of frameworks) {
@@ -201,10 +237,24 @@ class ProjectIconRegistry {
         }
       }
 
-      this.loaded = true;
+      // A failed read is retried by the next `ensureLoaded`.
+      this.loaded = failures.length === 0;
+      this.reportFailures(failures);
     } finally {
       this.loading = null;
+      this.status.set('settled', true);
     }
+  }
+
+  /** One toast at a time (it is also what logs it); a good read takes it down. */
+  private reportFailures([first]: unknown[]): void {
+    if (this.failureToast) toast.dismiss(this.failureToast);
+    this.failureToast = first
+      ? toast.error(
+          'Could not read the tech stack lists',
+          `Actions may fall back to npm. ${first instanceof Error ? first.message : String(first)}`
+        )
+      : undefined;
   }
 
   private resolveByIds(kind: EntityKind, ids: number[] | undefined): ResolvedTechIcon[] {

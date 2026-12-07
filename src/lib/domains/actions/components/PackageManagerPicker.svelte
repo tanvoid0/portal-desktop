@@ -4,6 +4,7 @@
   import Select from '$lib/components/ui/select.svelte';
   import {
     PACKAGE_MANAGER_CHOICES,
+    autoPackageManagerLabel,
     isJsPackageManager,
     normalizePackageManagerOverride,
   } from '$lib/domains/projects/utils/packageManager';
@@ -11,8 +12,8 @@
   interface Props {
     /** The project's pinned manager; null/absent = auto. */
     pinned: string | null | undefined;
-    /** What detection found, shown on the Auto option. */
-    detected: string;
+    /** What detection found, shown on the Auto option; null = nothing, undefined = unknown. */
+    detected: string | null | undefined;
     disabled?: boolean;
     /** Resolves true when the change was saved; false puts the control back. */
     onChange: (packageManager: string | null) => Promise<boolean>;
@@ -23,12 +24,14 @@
   const AUTO = 'auto';
   const value = $derived(normalizePackageManagerOverride(pinned) ?? AUTO);
   const options = $derived.by(() => {
-    const auto = { value: AUTO, label: `Auto (detected: ${detected})` };
-    if (isJsPackageManager(detected)) {
+    const auto = { value: AUTO, label: autoPackageManagerLabel(detected) };
+    if (detected === null || isJsPackageManager(detected)) {
       return [auto, ...PACKAGE_MANAGER_CHOICES.map((pm) => ({ value: pm, label: pm }))];
     }
     // A pin left on a non-JS project does nothing: say so, and only offer to clear it.
-    return value === AUTO ? [auto] : [auto, { value, label: `${value} (not used)` }];
+    // While detection is unknown, offer the same but claim nothing about the pin.
+    if (value === AUTO) return [auto];
+    return [auto, { value, label: detected ? `${value} (not used)` : value }];
   });
 
   // The select keeps what the user picked; remounting it re-reads `value`
