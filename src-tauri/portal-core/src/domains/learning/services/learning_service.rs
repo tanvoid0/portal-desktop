@@ -506,6 +506,20 @@ mod tests {
             "npm config set //registry.npmjs.org/:_authToken notarealvalue0".into(),
             "aws configure set aws_secret_access_key notarealvalue0".into(),
             "ConvertTo-SecureString \"hunter22\" -AsPlainText -Force".into(),
+            "export DB_PASS=hunter22".into(),
+            "export db_pass=hunter22".into(),
+            "PGPASS=hunter22".into(),
+            "$env:DB_PASS = \"hunter22\"".into(),
+            "docker run -e DB_PASS=hunter22 img".into(),
+            "curl -su bob:hunter22".into(),
+            "curl -sSu bob:hunter22".into(),
+            "Connect-Thing -Pass hunter22".into(),
+            "plink -pw hunter22".into(),
+            "7z a -phunter22".into(),
+            "zip -P hunter22".into(),
+            "openssl rsa -passin pass:hunter22".into(),
+            "smbclient -U bob%hunter22".into(),
+            "ssh-keygen -N hunter22".into(),
         ];
         for command in shapes {
             let data = json!({ "command": command });
@@ -556,6 +570,10 @@ mod tests {
             "grep -rn password src",
             "kubectl get secrets -n prod",
             "redis-cli -n 1 ping",
+            "grep -P 'a+' file",
+            "docker run -e PASSTHROUGH=1 img",
+            "unzip -p a.zip readme.txt",
+            "ssh-keygen -t ed25519 -N \"\" -f key",
         ];
         for command in commands {
             let data = json!({ "command": command });

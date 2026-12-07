@@ -96,8 +96,18 @@ fn err<E: std::fmt::Display>(ctx: &'static str) -> impl FnOnce(E) -> String {
     move |e| format!("{ctx}: {e}")
 }
 
+fn has_table(c: &Connection, table: &str) -> bool {
+    c.query_row(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
+        [table],
+        |_| Ok(true),
+    )
+    .unwrap_or(false)
+}
+
 /// VACUUM INTO a temp copy of the live DB, record this device's project paths in the copy,
-/// empty the volatile tables (and learned patterns unless switched on), re-VACUUM, gzip.
+/// empty the volatile tables (and learned patterns unless switched on) and the saved terminal
+/// screens, re-VACUUM, gzip.
 pub fn build_gzipped_copy(live: &Path, device_id: &str) -> Result<Vec<u8>, String> {
     let tmp = live.with_extension(format!("sync-{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| {
@@ -112,17 +122,19 @@ pub fn build_gzipped_copy(live: &Path, device_id: &str) -> Result<Vec<u8>, Strin
         paths::record_device_paths(&copy, device_id).map_err(err("record project paths"))?;
         let learned = (!include_learned_patterns(&copy)).then_some(&LEARNED_TABLE);
         for t in VOLATILE_TABLES.iter().chain(learned) {
-            let exists: bool = copy
-                .query_row(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
-                    [t],
-                    |_| Ok(true),
-                )
-                .unwrap_or(false);
-            if exists {
+            if has_table(&copy, t) {
                 copy.execute(&format!("DELETE FROM \"{t}\""), [])
                     .map_err(err("trim snapshot"))?;
             }
+        }
+        // A saved terminal screen is commands and their output. Only that column goes; the
+        // tab's folder and size stay. `[]` because `load_terminal_session` parses it.
+        if has_table(&copy, "terminal_sessions") {
+            copy.execute(
+                "UPDATE terminal_sessions SET scrollback_buffer_json = '[]'",
+                [],
+            )
+            .map_err(err("trim snapshot"))?;
         }
         copy.execute_batch("VACUUM").map_err(err("compact snapshot"))?;
         copy.close().map_err(|(_, e)| format!("close snapshot copy: {e}"))?;
@@ -196,18 +208,10 @@ pub fn sanity_check(path: &Path) -> Result<(), String> {
     if verdict != "ok" {
         return Err(format!("Snapshot failed integrity check: {verdict}"));
     }
-    let has = |t: &str| -> bool {
-        c.query_row(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
-            [t],
-            |_| Ok(true),
-        )
-        .unwrap_or(false)
-    };
-    if !has("vault") {
+    if !has_table(&c, "vault") {
         return Err("Snapshot has no vault table".into());
     }
-    if !has("seaql_migrations") {
+    if !has_table(&c, "seaql_migrations") {
         return Err("Snapshot has no migrations table".into());
     }
     // A snapshot from a newer app would make boot-time migrations fail on a missing file.
@@ -518,6 +522,56 @@ mod tests {
         let raw = unpack(&build_gzipped_copy(&live, "dev").unwrap(), &out);
         assert_eq!(rows(&out, "learned_patterns"), 0);
         assert!(!leaks(&raw));
+    }
+
+    #[tokio::test]
+    async fn saved_terminal_screens_stay_home_and_the_restore_still_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = DatabaseManager::new(dir.path().to_path_buf())
+            .await
+            .unwrap();
+        let live = db_path(dir.path());
+        let screen = serde_json::json!([format!("PS> {SECRET}"), "ok"]).to_string();
+        Connection::open(&live)
+            .unwrap()
+            .execute(
+                "INSERT INTO terminal_sessions (tab_id, working_directory, environment_json,
+                     scrollback_buffer_json, cursor_x, cursor_y, terminal_cols, terminal_rows,
+                     last_activity)
+                 VALUES ('t1', 'C:/work', '{}', ?1, 0, 0, 80, 24, 'now')",
+                [&screen],
+            )
+            .unwrap();
+        let session = |db: &Path| -> (String, String) {
+            Connection::open(db)
+                .unwrap()
+                .query_row(
+                    "SELECT working_directory, scrollback_buffer_json FROM terminal_sessions",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap()
+        };
+
+        // Learned patterns switched on does not bring the screens along.
+        LearningSettings::set_sync_includes_patterns(mgr.get_connection(), true)
+            .await
+            .unwrap();
+        let gz = build_gzipped_copy(&live, "dev").unwrap();
+        assert!(!leaks(&unpack(&gz, &dir.path().join("out.db"))));
+        assert_eq!(session(&live).1, screen, "the live DB keeps its screen");
+
+        let other = tempfile::tempdir().unwrap();
+        let meta = RestoreMeta {
+            base_version: 1,
+            last_synced_at: None,
+        };
+        let blob = seal(&gz, "pw").unwrap();
+        stage_restore(other.path(), &blob, "pw", "dev-2", &meta).unwrap();
+        assert_eq!(
+            session(&pending_path(other.path())),
+            ("C:/work".to_string(), "[]".to_string())
+        );
     }
 
     /// A backup made before the switch existed carries patterns and no switch row.

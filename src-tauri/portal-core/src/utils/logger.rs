@@ -11,7 +11,7 @@
 //! [`LogRecord`] and the file names are its contract too.
 
 use chrono::{SecondsFormat, Utc};
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fmt;
@@ -334,6 +334,33 @@ fn clean(message: &str) -> String {
     out
 }
 
+/// For the rules below: what may sit between a tool and its flag, which is words and quoted
+/// strings up to the end of that command. `;`, `|`, `&&` and a new line end it; a `;` in quotes
+/// and the `&` of a URL's query do not.
+macro_rules! args {
+    () => {
+        r#"(?:(?:[^|;&\n"']|"(?:\\.|[^"\n])*"|'[^'\n]*'|&[^&|;\s])*?[ \t])?"#
+    };
+}
+
+/// Where a command starts, for tool names that are also ordinary words (`gradle zip -P …`).
+macro_rules! at_command {
+    () => {
+        r#"(?:^|[;&|(\n]|-c[ \t]+["'])[ \t]*(?:(?:sudo|nohup|time|xargs|-exec)[ \t]+)?(?:"[^"\n]*[/\\]|'[^'\n]*[/\\]|[^\s"';&|]*[/\\])?"#
+    };
+}
+
+/// Not a password: a switch (`SKIP_PASS=true`), or where to find one (`-pass env:NAME`).
+fn not_a_password(value: &str) -> bool {
+    let value = value.trim_end_matches(|c| ";&|),".contains(c));
+    ["true", "false", "yes", "no", "on", "off", "stdin"]
+        .iter()
+        .any(|word| value.eq_ignore_ascii_case(word))
+        || ["env:", "file:", "fd:", "pass:"]
+            .iter()
+            .any(|from| value.starts_with(from))
+}
+
 /// `message` with whatever looks like a credential replaced by `[redacted]`. Best effort,
 /// by shape. Also what Learning asks before storing: text this would change is not learned.
 pub(crate) fn redact_credentials(message: &str) -> String {
@@ -394,8 +421,94 @@ pub(crate) fn redact_credentials(message: &str) -> String {
                 r#"\b(redis-cli(?:\.exe)?\s(?:[^|;&\n]*?\s)?(?:-a|--pass)\s+["']?)[^\s"'$\[]{3,}"#,
                 "${1}[redacted]",
             ),
+            // curl's -u, also bundled: -su, -sSu.
             (
-                r#"\b(curl(?:\.exe)?\s(?:[^|\n]*?\s)?(?:-u|--user)[\s=]*["']?[^\s"':\[]+:)[^\s"'$\[]{3,}"#,
+                concat!(
+                    r#"\b(curl(?:\.exe)?["']?[ \t]"#,
+                    args!(),
+                    r#"(?:-[a-zA-Z0-9]*u|--user)[ \t=]*["']?[^\s"':\[]+:)[^\s"'$\[]{3,}"#
+                ),
+                "${1}[redacted]",
+            ),
+            // PuTTY's tools. Their `-P` is the port.
+            (
+                concat!(
+                    r#"\b((?:plink|pscp|psftp|putty)(?:\.exe)?["']?[ \t]"#,
+                    args!(),
+                    r#"-pw[ \t]+["']?)[^\s"'$\[-][^\s"']*"#
+                ),
+                "${1}[redacted]",
+            ),
+            // 7-Zip and RAR attach it; `-p` alone asks, `-p-` never does.
+            (
+                concat!(
+                    r"(",
+                    at_command!(),
+                    r#"(?:7z|7za|7zz|7zr|rar|unrar)(?:\.exe)?["']?[ \t]"#,
+                    args!(),
+                    r#"-p["']?)[^\s"'$\[-][^\s"']*"#
+                ),
+                "${1}[redacted]",
+            ),
+            // zip -P. Lower case `-p` is unzip's "to stdout".
+            (
+                concat!(
+                    r"(",
+                    at_command!(),
+                    r#"(?:zip|unzip)(?:\.exe)?["']?[ \t]"#,
+                    args!(),
+                    r#"-[a-zA-Z0-9]*P[ \t]+["']?)[^\s"'$\[-][^\s"']*"#
+                ),
+                "${1}[redacted]",
+            ),
+            // openssl -pass / -passin / -passout pass:…
+            (
+                r#"(-pass(?:in|out)?[ \t]+["']?pass:)[^\s"'$\[]+"#,
+                "${1}[redacted]",
+            ),
+            // openssl enc's -k (password) and -K (key)
+            (
+                concat!(
+                    r#"\b(openssl(?:\.exe)?["']?[ \t]"#,
+                    args!(),
+                    r#"-[kK][ \t]+["']?)[^\s"'$\[-][^\s"']*"#
+                ),
+                "${1}[redacted]",
+            ),
+            // Samba's -U user%password
+            (
+                concat!(
+                    r#"\b((?:smbclient|smbget|smbtree|smbcacls|rpcclient)(?:\.exe)?["']?[ \t]"#,
+                    args!(),
+                    r#"(?:-U|--user)[ \t=]*["']?[^\s"'%$\[]+%)[^\s"'$\[]+"#
+                ),
+                "${1}[redacted]",
+            ),
+            // OpenLDAP's -w. `-W` asks.
+            (
+                concat!(
+                    r#"\b(ldap(?:search|add|modify|delete|passwd|whoami|compare|modrdn|exop)(?:\.exe)?["']?[ \t]"#,
+                    args!(),
+                    r#"-[xLZv]*w[ \t]*["']?)[^\s"'$\[-][^\s"']*"#
+                ),
+                "${1}[redacted]",
+            ),
+            // Mosquitto's -P. `-p` is the port.
+            (
+                concat!(
+                    r#"\b(mosquitto_(?:pub|sub|rr)(?:\.exe)?["']?[ \t]"#,
+                    args!(),
+                    r#"-P[ \t]*["']?)[^\s"'$\[-][^\s"']*"#
+                ),
+                "${1}[redacted]",
+            ),
+            // ssh-keygen's new (-N) and old (-P) passphrase; -N "" is none.
+            (
+                concat!(
+                    r#"\b(ssh-keygen(?:\.exe)?["']?[ \t]"#,
+                    args!(),
+                    r#"-q?[NP][ \t]*["']?)[^\s"'$\[-][^\s"']*"#
+                ),
                 "${1}[redacted]",
             ),
             // https://<token>@host
@@ -419,6 +532,31 @@ pub(crate) fn redact_credentials(message: &str) -> String {
     for (pattern, with) in RULES.iter() {
         if pattern.is_match(&out) {
             out = pattern.replace_all(&out, *with).into_owned();
+        }
+    }
+
+    // Apart from the table: here the value decides, and a pattern cannot say "unless it is".
+    static BY_VALUE: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        [
+            // db_pass=…, PGPASS=…, $env:DB_PASS = "…", BORG_PASSPHRASE=…. The name has to end
+            // there, so PASSTHROUGH=, DB_PASS_FILE= and BYPASS= are not it.
+            r#"\b((?:(?i:[a-z0-9_]*(?:_pass|passphrase)|pgpass|sshpass|dbpass)|PASS)[ \t]*=[ \t]*["']?)([^\s"'$&;|<>(){}\[\]][^\s"']{2,})"#,
+            // -Pass …, --passphrase=…. Three characters at least, so ffmpeg's `-pass 1` stays.
+            r#"(?i)((?:^|\s)--?pass(?:phrase)?(?:[ \t]+|=)["']?)([^\s"'$\[(<>|&;-][^\s"']{2,})"#,
+        ]
+        .map(|pattern| Regex::new(pattern).expect("redaction pattern"))
+    });
+    for pattern in BY_VALUE.iter() {
+        if pattern.is_match(&out) {
+            out = pattern
+                .replace_all(&out, |found: &Captures| {
+                    if not_a_password(&found[2]) {
+                        found[0].to_string()
+                    } else {
+                        format!("{}[redacted]", &found[1])
+                    }
+                })
+                .into_owned();
         }
     }
     out
@@ -535,10 +673,18 @@ mod tests {
 
     #[test]
     fn a_panic_is_recorded_and_never_waits_for_the_lock() {
-        record_panic("boom");
-        assert!(snapshot(0).entries.iter().any(|r| r.message == "boom"
-            && r.level == LogLevel::Error
-            && r.context.as_deref() == Some("panic")));
+        // Other tests log meanwhile, and a panic that finds the log busy goes to the file
+        // only (there is none here), so ask until it finds it free.
+        let recorded = (0..500).any(|_| {
+            record_panic("boom");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            snapshot(0).entries.iter().any(|r| {
+                r.message == "boom"
+                    && r.level == LogLevel::Error
+                    && r.context.as_deref() == Some("panic")
+            })
+        });
+        assert!(recorded);
         // As when the panicking thread is the one holding the log.
         let _held = store();
         record_panic("while locked");
@@ -580,6 +726,148 @@ mod tests {
             "http://127.0.0.1:18420/health",
         ] {
             assert_eq!(clean(plain), plain);
+        }
+    }
+
+    // Command-line password forms, a block per rule: what it catches, then the ordinary
+    // commands next to it that it must leave alone. None of these values is real.
+    #[test]
+    fn command_line_passwords_are_redacted_and_their_neighbours_are_not() {
+        for command in [
+            // …_PASS and friends
+            "export DB_PASS=hunter22",
+            "export db_pass=hunter22",
+            "PGPASS=hunter22 psql -h db",
+            "SSHPASS=hunter22 sshpass -e ssh host",
+            "PASS=hunter22 ./deploy.sh",
+            r#"$env:DB_PASS = "hunter22""#,
+            "docker run -e DB_PASS=hunter22 img",
+            // curl
+            "curl -su bob:hunter22 https://example.com",
+            "curl -sSu bob:hunter22 https://example.com",
+            "curl -uubuntu:hunter22 https://example.com",
+            // -pass
+            "Connect-Thing -Pass hunter22",
+            r#"Connect-Thing -Pass "hunter:22""#,
+            "tool --pass=hunter22",
+            // PuTTY
+            "plink -pw hunter22 me@host",
+            "pscp -P 22 -pw hunter22 a me@host:",
+            // 7-Zip, RAR
+            "7z a -phunter22 out.7z src",
+            r#"& "C:\Program Files\7-Zip\7z.exe" x a.7z -phunter22"#,
+            "unrar x -phunter22 a.rar",
+            // zip
+            "zip -P hunter22 out.zip a",
+            "zip -rP hunter22 out.zip src",
+            "unzip -P hunter22 a.zip",
+            // openssl
+            "openssl rsa -in k.pem -passin pass:hunter22",
+            "openssl pkcs12 -export -out a.p12 -passout pass:hunter22",
+            "openssl enc -aes-256-cbc -pass pass:hunter22 -in a",
+            // Samba
+            "smbclient //srv/share -U bob%hunter22",
+            r"rpcclient -U 'CORP\bob%hunter22' srv",
+            // ssh-keygen
+            "ssh-keygen -t ed25519 -N hunter22 -f key",
+            "ssh-keygen -p -P hunter22 -f key",
+            r#"ssh-keygen -N "hunter22" -f key"#,
+            // passphrases
+            "BORG_PASSPHRASE=hunter22 borg list repo",
+            "gpg --batch --passphrase hunter22 -d f.gpg",
+            // openssl enc, OpenLDAP, Mosquitto
+            "openssl enc -aes-256-cbc -k hunter22 -in a",
+            "ldapsearch -x -D cn=admin -w hunter22 -b dc=example",
+            "mosquitto_pub -h broker -u bob -P hunter22 -t a -m b",
+            // a quoted `;` or a query's `&` does not end the command
+            r#"curl -H "Content-Type: text/html; charset=utf-8" -u bob:hunter22 https://x"#,
+            "curl https://example.com/?a=1&b=2 -u bob:hunter22",
+            // zip where a command starts
+            "cd out && zip -P hunter22 a.zip f",
+            "sudo /usr/bin/zip -P hunter22 a.zip f",
+            r#"bash -c "zip -P hunter22 a.zip f""#,
+        ] {
+            let out = redact_credentials(command);
+            assert!(!out.contains("hunter"), "{command} -> {out}");
+            assert!(out.contains("[redacted]"), "{command} -> {out}");
+        }
+
+        for command in [
+            // …_PASS and friends
+            "docker run -e PASSTHROUGH=1 img",
+            "docker run -e PASSTHROUGH=true img",
+            "export BYPASS=true",
+            "COMPASS=north ./run",
+            "export DB_PASS_FILE=/run/secrets/db",
+            "export PGPASSFILE=~/.pgpass",
+            "export DB_PASS=$1",
+            "DB_PASS=$(pass show db) ./run",
+            "$env:DB_PASS = $secret",
+            r#"export DB_PASS="""#,
+            // curl
+            "curl -su bob https://example.com:8443/v1",
+            "curl --url https://example.com:8443/v1",
+            r#"curl -su "$USER:$PW" https://example.com"#,
+            "sudo -u postgres psql",
+            "docker run -u 1000:1000 img",
+            // -pass
+            "ffmpeg -i in.mp4 -pass 1 -an -f null NUL",
+            "Start-Process app -PassThru",
+            "Copy-Item a b -PassThru -Force",
+            "Connect-Thing -Pass $secret",
+            "Connect-Thing -Pass (Read-Host)",
+            // PuTTY
+            "plink -P 22 me@host",
+            "pscp -P 22 a me@host:",
+            // 7-Zip, RAR
+            "7z a out.7z src",
+            "7z x a.7z -p",
+            "unrar x -p- a.rar",
+            "7z x a.7z -p$env:PW",
+            "scp backup.rar -p host:",
+            // zip
+            "zip -r out.zip src",
+            "unzip -p a.zip readme.txt",
+            "gzip -P 4 file",
+            "./gradlew zip -Pversion=1.2",
+            "mvn assembly:zip -P release",
+            "grep -P 'a+' file",
+            // openssl
+            "openssl enc -d -in a -pass env:BACKUP_PW",
+            "openssl enc -d -in a -pass file:pw.txt",
+            "openssl enc -d -in a -pass stdin",
+            "openssl rsa -in k.pem -passin file:pw.txt",
+            "openssl rsa -in k.pem -passin pass:$PW",
+            // Samba
+            "smbclient //srv/share -U bob",
+            "smbclient -L host -N",
+            "smbclient //srv/share -U %USERNAME%",
+            // ssh-keygen
+            r#"ssh-keygen -t ed25519 -N "" -f key"#,
+            "ssh-keygen -t ed25519 -N '' -f key",
+            r#"ssh-keygen -t ed25519 -N '""' -f key"#,
+            "ssh-keygen -p -f key",
+            "ssh-keygen -s ca -I id -n bob key.pub",
+            "ssh -N -L 8080:localhost:80 host",
+            "ssh -p 22 host",
+            "mkdir -p x",
+            // switches that end in _PASS
+            "make SKIP_PASS=true",
+            "ENABLE_FIRST_PASS=true make",
+            "docker run -e NO_PASS=true img",
+            // another tool's -P, another line, another command
+            "./gradlew zip -P release=1",
+            "tool --pass\nnpm install",
+            "curl -fsS https://x && docker run -u 1000:1000 img",
+            "curl -s https://x; docker run -u 1000:1000 img",
+            // neighbours of the added rules
+            "BORG_PASSPHRASE=$PW borg list repo",
+            "gpg --passphrase-file pw.txt -d f.gpg",
+            "openssl enc -d -kfile pw.txt -in a",
+            "ldapsearch -x -W -D cn=admin",
+            "mosquitto_pub -h broker -p 1883 -t a -m b",
+        ] {
+            assert_eq!(redact_credentials(command), command);
         }
     }
 
