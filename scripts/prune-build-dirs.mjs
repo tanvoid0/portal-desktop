@@ -14,7 +14,7 @@
 //   pnpm prune:build --dry-run  list only
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, parse, resolve } from 'node:path';
 
 const dry = process.argv.includes('--dry-run');
 const HOUR = 3600e3;
@@ -26,6 +26,29 @@ const checkouts = execFileSync('git', ['worktree', 'list', '--porcelain'], { enc
   .filter((l) => l.startsWith('worktree '))
   .map((l) => l.slice(9).trim());
 
+// The config's drive may not exist on this machine: same fallback as release-install.mjs.
+const env = { ...process.env };
+const missing = (p) => !existsSync(parse(p).root);
+const cargoMetadata = (cwd) => {
+  // cwd matters: .cargo/config.toml is found from the working dir, not the manifest.
+  const read = () =>
+    JSON.parse(
+      execFileSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], {
+        cwd,
+        env,
+        encoding: 'utf8',
+      })
+    );
+  const meta = read();
+  if (!meta.build_directory || !missing(meta.build_directory)) return meta;
+  if (!env.CARGO_TARGET_DIR || missing(env.CARGO_TARGET_DIR)) {
+    env.CARGO_TARGET_DIR =
+      env.PORTAL_BUILD_ROOT ?? join(parse(checkouts[0]).root, 'build', 'cargo', 'portal-desktop');
+  }
+  env.CARGO_BUILD_BUILD_DIR = join(env.CARGO_TARGET_DIR, 'build', '{workspace-path-hash}');
+  return read();
+};
+
 const live = new Set();
 let root;
 for (const co of checkouts) {
@@ -35,13 +58,7 @@ for (const co of checkouts) {
     existsSync(join(d, 'Cargo.toml'))
   );
   for (const cwd of crates) {
-    // cwd matters: .cargo/config.toml is found from the working dir, not the manifest.
-    const meta = JSON.parse(
-      execFileSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], {
-        cwd,
-        encoding: 'utf8',
-      })
-    );
+    const meta = cargoMetadata(cwd);
     if (!meta.build_directory || key(meta.build_directory) === key(meta.target_directory)) continue;
     live.add(key(meta.build_directory));
     root ??= dirname(dirname(resolve(meta.build_directory)));
@@ -55,8 +72,12 @@ const gone = (p, why) => {
   if (!dry) rmSync(p, { recursive: true, force: true, maxRetries: 3 });
 };
 
-for (const a of readdirSync(root)) {
-  for (const b of readdirSync(join(root, a))) {
+// Only ever touch cargo's own <2 hex>/<14 hex> layout, whatever the root turns out to be.
+const hashed = (dir, length) =>
+  readdirSync(dir).filter((n) => n.length === length && /^[0-9a-f]+$/.test(n));
+
+for (const a of hashed(root, 2)) {
+  for (const b of hashed(join(root, a), 14)) {
     const dir = join(root, a, b);
     if (live.has(key(dir))) {
       for (const profile of ['debug', 'release']) {
