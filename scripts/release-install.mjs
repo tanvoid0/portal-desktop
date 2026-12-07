@@ -226,10 +226,28 @@ const devSidecars = () =>
     ) || 0
   );
 
-/** Asks the installed Portal to exit (it cleans up its own sidecar). True once it is gone. */
+/**
+ * Asks the installed Portal to exit (it cleans up its own sidecar). True once it is gone.
+ * Sends WM_CLOSE to the app windows by class, like clicking X: `Process.CloseMainWindow()`
+ * can pick Tao's untitled helper window, which ignores it. The app may still refuse (a
+ * project move is running).
+ */
 function closePortal() {
   ps(
-    `Get-Process portal_desktop -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:ARG } | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(30000) }`,
+    `$u = Add-Type -Name User32 -Namespace Portal -PassThru -MemberDefinition '
+      [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, IntPtr title);
+      [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+      [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);'
+    $apps = @(Get-Process portal_desktop -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:ARG })
+    $windows = @()
+    $h = [IntPtr]::Zero
+    while (($h = $u::FindWindowEx([IntPtr]::Zero, $h, 'Tauri Window', [IntPtr]::Zero)) -ne [IntPtr]::Zero) { $windows += $h }
+    foreach ($window in $windows) {
+      $owner = [uint32]0
+      [void]$u::GetWindowThreadProcessId($window, [ref]$owner)
+      if ($apps.Id -contains $owner) { [void]$u::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
+    }
+    $apps | ForEach-Object { [void]$_.WaitForExit(30000) }`,
     EXE
   );
   return !portalRunning();
