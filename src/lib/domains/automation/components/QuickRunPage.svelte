@@ -18,8 +18,7 @@
   } from '$lib/domains/automation';
   import { projectService } from '$lib/domains/projects/services/projectService';
   import type { Project } from '$lib/domains/projects/types';
-  import { getProjectPackageManager } from '$lib/domains/projects/utils/display';
-  import { effectivePackageManager } from '$lib/domains/projects/utils/packageManager';
+  import { quickRunPackageManager } from '../utils/quickRunPackageManager';
   import { toast } from '$lib/utils/toast';
   import { invokeClient } from '$lib/utils/invokeClient';
   import { setBreadcrumbs } from '$lib/domains/shared/stores/breadcrumbStore';
@@ -113,17 +112,17 @@
     previewSteps = [];
   }
 
-  function handleProjectSelect(projectId: string) {
+  async function handleProjectSelect(projectId: string) {
     selectedProjectId = projectId;
     if (!projectId) return;
     const project = projects.find((p) => p.id === projectId);
     if (project?.path) {
       cwd = project.path;
-      const pm = effectivePackageManager(
-        project.package_manager_override,
-        getProjectPackageManager(project)
-      );
-      if (pm) packageManager = pm.toLowerCase();
+      previewSteps = [];
+      runResult = null;
+      const pm = await quickRunPackageManager(project);
+      // A later pick or a typed path wins over a slow registry read.
+      if (selectedProjectId === projectId) packageManager = pm;
     }
   }
 

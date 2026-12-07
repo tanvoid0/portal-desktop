@@ -1,7 +1,7 @@
 ---
 id: QA-371
 title: "Quick Run ignores a project's detected package manager: a pnpm project previews and runs npm, or keeps the previous project's choice"
-status: open
+status: fixed
 severity: major
 kind: bug
 area: automation/run
@@ -48,7 +48,29 @@ your instance's CDP port). Prints `REPRODUCED: unpinned pnpm project shows "npm"
 
 ## Fix
 
-<!-- coder -->
+2026-12-07.
+
+**Root cause.** As filed: `handleProjectSelect` read the legacy `package_manager` name, which a
+normalized project does not have, and assigned only when it got something.
+
+**Change.**
+
+- New `automation/utils/quickRunPackageManager.ts`: waits for `projectIconRegistry.ensureNames`,
+  then takes `resolvePackageManagerName` (pin, else detected), the same path Actions uses. It always
+  returns one of npm / pnpm / yarn / bun; a cargo or pip project reads npm.
+- `QuickRunPage.svelte`: every project pick assigns the result (a later pick or a typed path wins
+  over a slow read), and now clears the old preview and run result, as typing a path already did.
+
+**Checks.** `quickRunPackageManager.test.ts` (4 tests) fails 4/4 with the old logic in the helper
+and passes with the fix; it covers the helper, not the page's wiring. `pnpm check` and `pnpm lint`
+0 errors; automation, actions and projects/utils tests 247 pass.
+
+**Repro.** `CDP_PORT=9222 node .claude/qa/scripts/QA-371.mjs` on dev instance 1 (debug exe built
+2026-12-07 17:18, frontend served from this tree): pnpm, `pnpm install`, yarn for the pinned
+project, pnpm again, "not reproduced". The two fixture projects were created for the run and
+deleted after it. Not driven live: a non-JS project, and a failed registry read.
+
+No MCP impact (frontend only).
 
 ## Verification
 
