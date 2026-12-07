@@ -263,13 +263,27 @@ impl CoderService {
     }
 
     /// Tool specs offered to the model, including platform delegation when
-    /// configured.
+    /// configured. All of them pass the mode filter, the same rule
+    /// `permissions::decide` enforces when the call comes back, so no mode is
+    /// offered a tool it would refuse (a coordinator in Ask or Plan mode gets no
+    /// `spawn_parallel_tasks`).
     fn tool_specs_for_request(
         &self,
         thread_kind: CoderThreadKind,
         mode: CoderAgentMode,
     ) -> Vec<Value> {
-        let mut specs: Vec<Value> = tools::tool_specs()
+        let mut specs = tools::tool_specs();
+        if matches!(thread_kind, CoderThreadKind::Coordinator) || mode == CoderAgentMode::Multitask
+        {
+            specs.extend(tools::multitask_tool_specs());
+        }
+        // Needs no team template, only a reachable platform — which every turn
+        // already needs. `is_read_only` lists it, so Ask mode keeps it.
+        specs.extend(tools::web_search_tool_specs());
+        if self.delegation_team_template_id.is_some() {
+            specs.extend(tools::platform_tool_specs());
+        }
+        specs
             .into_iter()
             .filter(|spec| {
                 spec.get("function")
@@ -278,31 +292,7 @@ impl CoderService {
                     .map(|name| agent_mode::includes_tool(mode, name))
                     .unwrap_or(false)
             })
-            .collect();
-        if matches!(thread_kind, CoderThreadKind::Coordinator) || mode == CoderAgentMode::Multitask
-        {
-            specs.extend(tools::multitask_tool_specs());
-        }
-        // Needs no team template, only a reachable platform — which every turn
-        // already needs. Mode-filtered like the rest, and `is_read_only` lists
-        // it, so Ask mode keeps it.
-        specs.extend(tools::web_search_tool_specs().into_iter().filter(|spec| {
-            spec.get("function")
-                .and_then(|f| f.get("name"))
-                .and_then(Value::as_str)
-                .map(|name| agent_mode::includes_tool(mode, name))
-                .unwrap_or(false)
-        }));
-        if self.delegation_team_template_id.is_some() && mode != CoderAgentMode::Ask {
-            specs.extend(tools::platform_tool_specs().into_iter().filter(|spec| {
-                spec.get("function")
-                    .and_then(|f| f.get("name"))
-                    .and_then(Value::as_str)
-                    .map(|name| agent_mode::includes_tool(mode, name))
-                    .unwrap_or(false)
-            }));
-        }
-        specs
+            .collect()
     }
 
     /// Execute a platform-delegated tool over HTTP: `delegate_task` starts a
@@ -478,6 +468,48 @@ impl CoderService {
         tool: &str,
         args: &Value,
     ) -> Result<String, String> {
+        let result = self
+            .run_delegated_tool(local_thread_id, workspace_root, call_id, tool, args)
+            .await?;
+
+        let cfg = self.platform_config();
+        let base = cfg.base_url.trim_end_matches('/');
+        let body = json!({
+            "thread_id": platform_thread_id,
+            "call_id": call_id,
+            "result": result,
+        });
+        self.platform_post(&format!("{base}/api/v1/coder/chat/tool-result"), body)
+            .await?;
+        Ok(result)
+    }
+
+    /// Check one delegated call against the agent mode and the rules, then run it.
+    ///
+    /// The platform pauses only `run_command`, and not even that under
+    /// auto-accept, so every other call reaches Portal unchecked: this is the one
+    /// place a mode or a deny rule can stop it. A refusal goes back to the model
+    /// as the tool's result. `Prompt` runs: the platform already paused
+    /// `run_command` for the user, and file writes stay reviewable as changes.
+    async fn run_delegated_tool(
+        &self,
+        local_thread_id: &str,
+        workspace_root: &str,
+        call_id: &str,
+        tool: &str,
+        args: &Value,
+    ) -> Result<String, String> {
+        if let Decision::Deny(reason) = permissions::decide(
+            self.get_agent_mode().await,
+            self.get_permission_mode().await,
+            &self.list_rules().await,
+            tool,
+            args,
+        ) {
+            eprintln!("coder: refusing {tool} call {call_id} ({reason})");
+            return Ok(format!("Error: {reason}"));
+        }
+
         let mutated = tools::mutated_path(tool, args);
         let before = mutated
             .as_ref()
@@ -518,6 +550,11 @@ impl CoderService {
                 Ok(list) => list,
                 Err(_) => "[]".to_string(),
             }
+        } else if tools::is_platform_tool(tool) {
+            match self.execute_platform_tool(tool, args).await {
+                Ok(output) => output,
+                Err(e) => format!("Error: {e}"),
+            }
         } else {
             match tools::execute(workspace_root, tool, args) {
                 Ok(output) => output,
@@ -531,16 +568,6 @@ impl CoderService {
                     .await;
             }
         }
-
-        let cfg = self.platform_config();
-        let base = cfg.base_url.trim_end_matches('/');
-        let body = json!({
-            "thread_id": platform_thread_id,
-            "call_id": call_id,
-            "result": result,
-        });
-        self.platform_post(&format!("{base}/api/v1/coder/chat/tool-result"), body)
-            .await?;
         Ok(result)
     }
 
@@ -4231,5 +4258,73 @@ mod hub_tests {
             settle(&svc, &c).await;
             assert_eq!(status_of(&svc, sa).await, status);
         }
+    }
+
+    /// The platform never pauses a write, so Plan mode's limit is Portal's to enforce.
+    #[tokio::test]
+    async fn plan_mode_refuses_writes_outside_plan_files() {
+        let (svc, _hub, _db, id, _dir) = setup().await;
+        let ws = tempfile::tempdir().unwrap();
+        let root = ws.path().to_str().unwrap();
+        svc.set_agent_mode(CoderAgentMode::Plan).await;
+
+        let args = json!({ "path": "src/a.rs", "content": "x" });
+        let out = svc.run_delegated_tool(&id, root, "c1", "write_file", &args).await.unwrap();
+        assert!(out.starts_with("Error: plan mode"), "{out}");
+        assert!(!ws.path().join("src/a.rs").exists());
+
+        let plan = ".cursor/plans/next.plan.md";
+        let args = json!({ "path": plan, "content": "x" });
+        let out = svc.run_delegated_tool(&id, root, "c2", "write_file", &args).await.unwrap();
+        assert!(!out.starts_with("Error: "), "{out}");
+        assert!(ws.path().join(plan).exists());
+    }
+
+    /// Under auto-accept the platform pauses nothing, and a deny rule still wins.
+    #[tokio::test]
+    async fn deny_rules_beat_auto_accept() {
+        let (svc, _hub, _db, id, _dir) = setup().await;
+        let ws = tempfile::tempdir().unwrap();
+        let root = ws.path().to_str().unwrap();
+        std::fs::write(ws.path().join(".env"), "KEY=1").unwrap();
+        svc.set_agent_mode(CoderAgentMode::Auto).await;
+        svc.set_permission_mode(PermissionMode::AutoAcceptAll).await;
+        for (tool, pattern) in [("edit_file", ".env"), ("run_command", "echo")] {
+            svc.add_rule(PermissionRule { tool: tool.into(), pattern: pattern.into(), allow: false })
+                .await;
+        }
+
+        let edit = json!({ "path": ".env", "old_string": "KEY=1", "new_string": "KEY=2" });
+        let out = svc.run_delegated_tool(&id, root, "c1", "edit_file", &edit).await.unwrap();
+        assert!(out.starts_with("Error: blocked by deny rule"), "{out}");
+        assert_eq!(std::fs::read_to_string(ws.path().join(".env")).unwrap(), "KEY=1");
+
+        let run = json!({ "command": "echo hi" });
+        let out = svc.run_delegated_tool(&id, root, "c2", "run_command", &run).await.unwrap();
+        assert!(out.starts_with("Error: blocked by deny rule"), "{out}");
+    }
+
+    /// `web_search` goes to the platform route, not the local executor that answered
+    /// "unknown tool". With no query the route's own check answers, before any request.
+    #[tokio::test]
+    async fn web_search_is_routed_to_the_platform() {
+        let (svc, _hub, _db, id, _dir) = setup().await;
+        let out = svc.run_delegated_tool(&id, "/w", "c1", "web_search", &json!({})).await.unwrap();
+        assert_eq!(out, "Error: missing arg: query");
+    }
+
+    /// Ask and Plan refuse `spawn_parallel_tasks`, so a coordinator there is not offered it.
+    #[tokio::test]
+    async fn coordinator_is_offered_spawn_only_where_it_may_run() {
+        let (svc, ..) = setup().await;
+        let offers = |mode| {
+            svc.tool_specs_for_request(CoderThreadKind::Coordinator, mode)
+                .iter()
+                .any(|s| s["function"]["name"] == "spawn_parallel_tasks")
+        };
+        assert!(!offers(CoderAgentMode::Ask));
+        assert!(!offers(CoderAgentMode::Plan));
+        assert!(offers(CoderAgentMode::Auto));
+        assert!(offers(CoderAgentMode::Multitask));
     }
 }
