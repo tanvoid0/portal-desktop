@@ -44,8 +44,6 @@
   let versions = $state<VersionInfo[]>([]);
   let loadingVersions = $state(false);
   let installingVersion = $state<string | null>(null);
-  let switchingVersion = $state<string | null>(null);
-  let uninstallingVersion = $state<string | null>(null);
 
   // Initialize data
   $effect(() => {
@@ -203,8 +201,6 @@
       return;
     }
 
-    switchingVersion = version.version;
-
     try {
       await invokeClient.post<string>('switch_version_via_manager', {
         managerName: manager.id,
@@ -216,8 +212,6 @@
     } catch (err) {
       error = err instanceof Error ? err.message : 'Failed to switch version';
       console.error('Failed to switch version:', err);
-    } finally {
-      switchingVersion = null;
     }
   }
 
@@ -236,8 +230,6 @@
     );
     if (!confirmed) return;
 
-    uninstallingVersion = version.version;
-
     try {
       await invokeClient.post<string>('uninstall_version_via_manager', {
         managerName: manager.id,
@@ -249,8 +241,6 @@
     } catch (err) {
       error = err instanceof Error ? err.message : 'Failed to uninstall version';
       console.error('Failed to uninstall version:', err);
-    } finally {
-      uninstallingVersion = null;
     }
   }
 </script>

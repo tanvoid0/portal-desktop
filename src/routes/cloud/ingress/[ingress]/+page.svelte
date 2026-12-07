@@ -3,20 +3,28 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { ResourceDetail } from '$lib/domains/cloud/state/resourceDetail.svelte';
-  import { ResourceType } from '$lib/domains/cloud/core/types';
+  import { ResourceType, type ICloudResource } from '$lib/domains/cloud/core/types';
   import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Badge } from '$lib/components/ui/badge';
-  import Loading from '$lib/components/ui/loading.svelte';
   import { PageLoading, PageError } from '$lib/components/shell';
   import InfoCard from '$lib/domains/cloud/components/InfoCard.svelte';
   import ResourceYamlTab from '$lib/domains/cloud/components/ResourceYamlTab.svelte';
   import ResourceDetailHeader from '$lib/domains/cloud/components/ResourceDetailHeader.svelte';
   import LabelsCard from '$lib/domains/cloud/components/LabelsCard.svelte';
-  import { k8sResourceService } from '$lib/domains/cloud/services/k8sResourceService';
+
+  type IngressResource = ICloudResource & {
+    metadata: {
+      class?: string;
+      addresses?: string[];
+      ports?: (string | number)[];
+      age?: string;
+      labels?: Record<string, string>;
+    };
+  };
 
   const r = new ResourceDetail(ResourceType.INGRESS, 'Ingress', () => page.params.ingress);
-  const ingress = $derived(r.resource);
+  const ingress = $derived(r.resource as IngressResource | null);
 
   onMount(r.load);
 

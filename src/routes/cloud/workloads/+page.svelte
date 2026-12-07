@@ -1,20 +1,24 @@
 <!-- Cloud Overview Dashboard -->
 <script lang="ts">
   import { cloudStore, loadResources } from '$lib/domains/cloud/stores';
-  import { ResourceType } from '$lib/domains/cloud/core/types';
+  import { ResourceStatus, ResourceType } from '$lib/domains/cloud/core/types';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
   import { PageError, PageLoading, PageStats } from '$lib/components/shell';
-  import MetricsDisplay from '$lib/domains/cloud/components/MetricsDisplay.svelte';
-  import { k8sResourceService } from '$lib/domains/cloud/services/k8sResourceService';
+  import MetricsDisplay, {
+    type Metrics,
+  } from '$lib/domains/cloud/components/MetricsDisplay.svelte';
+  import {
+    k8sResourceService,
+    type PodMetrics,
+  } from '$lib/domains/cloud/services/k8sResourceService';
   import { toast } from '$lib/utils/toast';
 
   let isLoadingData = $state(false);
   let loadError = $state<string | null>(null);
   let hasLoadedOnce = $state(false);
-  let clusterMetrics = $state<Record<string, any> | null>(null);
-  let metricsLoading = $state(false);
+  let clusterMetrics = $state<PodMetrics | null>(null);
   let metricsError = $state<string | null>(null);
   let wasConnected = $state(false);
 
@@ -66,7 +70,6 @@
     if (!$cloudStore.connection.isConnected) return;
 
     try {
-      metricsLoading = true;
       metricsError = null;
       const namespace = $cloudStore.selectedNamespace || undefined;
       const metrics = await k8sResourceService.getAllPodsMetrics(namespace || null);
@@ -74,34 +77,7 @@
     } catch (error) {
       console.error('Failed to load metrics:', error);
       metricsError = error instanceof Error ? error.message : String(error);
-    } finally {
-      metricsLoading = false;
     }
-  }
-
-  function formatCPU(millicores: number | null): string {
-    if (millicores === null || millicores === undefined) return 'N/A';
-    if (millicores >= 1000) {
-      return `${(millicores / 1000).toFixed(2)} cores`;
-    }
-    return `${millicores.toFixed(0)}m`;
-  }
-
-  function formatMemory(bytes: number | null): string {
-    if (bytes === null || bytes === undefined) return 'N/A';
-    const gb = bytes / (1024 * 1024 * 1024);
-    if (gb >= 1) {
-      return `${gb.toFixed(2)} Gi`;
-    }
-    const mb = bytes / (1024 * 1024);
-    if (mb >= 1) {
-      return `${mb.toFixed(2)} Mi`;
-    }
-    const kb = bytes / 1024;
-    if (kb >= 1) {
-      return `${kb.toFixed(2)} Ki`;
-    }
-    return `${bytes.toFixed(0)} B`;
   }
 
   // Statistics
@@ -121,24 +97,24 @@
     return {
       pods: {
         total: pods.length,
-        running: pods.filter((p: any) => p.status === 'running').length,
-        pending: pods.filter((p: any) => p.status === 'pending').length,
-        failed: pods.filter((p: any) => p.status === 'failed').length,
+        running: pods.filter((p) => p.status === ResourceStatus.RUNNING).length,
+        pending: pods.filter((p) => p.status === ResourceStatus.PENDING).length,
+        failed: pods.filter((p) => p.status === ResourceStatus.FAILED).length,
       },
       services: {
         total: services.length,
       },
       deployments: {
         total: deployments.length,
-        running: deployments.filter((d: any) => d.status === 'running').length,
+        running: deployments.filter((d) => d.status === ResourceStatus.RUNNING).length,
       },
       statefulsets: {
         total: statefulsets.length,
-        running: statefulsets.filter((ss: any) => ss.status === 'running').length,
+        running: statefulsets.filter((ss) => ss.status === ResourceStatus.RUNNING).length,
       },
       daemonsets: {
         total: daemonsets.length,
-        running: daemonsets.filter((ds: any) => ds.status === 'running').length,
+        running: daemonsets.filter((ds) => ds.status === ResourceStatus.RUNNING).length,
       },
       jobs: {
         total: jobs.length,
@@ -169,13 +145,14 @@
     let totalMemory = 0;
     let podCount = 0;
 
-    for (const [podName, metrics] of Object.entries(clusterMetrics)) {
+    for (const metrics of Object.values(clusterMetrics)) {
       if (!metrics || typeof metrics !== 'object') continue;
-      if (metrics.cpu_usage !== null && metrics.cpu_usage !== undefined) {
-        totalCPU += metrics.cpu_usage;
+      const { cpu_usage, memory_usage } = metrics as Metrics;
+      if (cpu_usage !== null && cpu_usage !== undefined) {
+        totalCPU += cpu_usage;
       }
-      if (metrics.memory_usage !== null && metrics.memory_usage !== undefined) {
-        totalMemory += metrics.memory_usage;
+      if (memory_usage !== null && memory_usage !== undefined) {
+        totalMemory += memory_usage;
       }
       podCount++;
     }

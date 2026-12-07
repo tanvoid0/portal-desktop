@@ -9,7 +9,7 @@ Tauri 2 desktop app.
 ## Commands
 
 ```bash
-pnpm check        # svelte-check (type + a11y) — the pre-push gate
+pnpm check        # svelte-check (type + a11y) — part of the pre-push gate
 pnpm lint         # prettier --check + eslint + shadcn-ui check
 pnpm format       # prettier --write
 pnpm tauri:dev    # run the full app (Rust + webview)
@@ -20,6 +20,17 @@ pnpm release:install  # build the release and install it over the per-user insta
 Rust: `cargo check` / `cargo test` / `cargo clippy` from `src-tauri/`.
 
 **Before calling frontend work done: `pnpm check && pnpm lint`.** Both must pass.
+
+## Zero warnings
+
+A warning fails the gate: `pnpm check`, `pnpm lint`, and on push `cargo clippy --all-targets -- -D warnings` (`src-tauri/` and `portal-core/`, which is not a workspace member). Write it clean the first time:
+
+- **Reading a prop or state once, at init** (form draft, one-off setup): `untrack(() => prop)`. A value that should follow it: `$derived`. Never bare `let x = $state(prop)`.
+- **No `any`:** the domain's type, or `unknown` and narrow.
+- **No unused imports, variables or Rust items** kept "for later". `_name` for one that must exist; `catch {` when the error is unused.
+- **Clickable means `Button`**, not a `div` with `onclick`.
+- **Rust:** don't `&` something that is already a reference; snake_case fields, with `#[serde(rename)]` for the wire name.
+- **Silencing** (`eslint-disable`, `svelte-ignore`, `#[allow]`) only where the rule is wrong, with the reason beside it.
 
 ---
 
@@ -75,7 +86,7 @@ Interactive controls come from `$lib/components/ui/*`. **Raw `<button>` / `<inpu
 
 Rules:
 
-- **Do not edit files under `src/lib/components/ui/`** — those are vendored shadcn-svelte primitives (`pnpm lint` checks them). Compose on top instead.
+- **Compose on top of `src/lib/components/ui/`** rather than changing it — those are mostly vendored shadcn-svelte primitives. Editing one to fix a warning or bug is fine; `shadcn add` output has to pass the gates too.
 - Imports use `$lib/...`, never `@/...`.
 - Icons: FontAwesome via unplugin-icons, `import X from '~icons/fa6-solid/<name>'` (see `shell/nav-icon.svelte`); no lucide in app code. Tech/brand logos: `TechIcon` / `devicon`.
 - Toasts: `import { toast } from '$lib/utils/toast'`.

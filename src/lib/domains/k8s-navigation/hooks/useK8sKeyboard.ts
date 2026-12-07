@@ -6,8 +6,7 @@ import { useTableNavigation, type TableNavigationOptions } from './useTableNavig
 import { useResourceActions, type UseResourceActionsOptions } from './useResourceActions';
 import { useCommandPalette, type UseCommandPaletteOptions } from './useCommandPalette';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
-import { NAVIGATION_SHORTCUTS } from '../utils/keyboardConstants';
-import type { Command, KeyboardShortcut } from '../types';
+import type { KeyboardShortcut } from '../types';
 
 export interface K8sKeyboardConfig {
   // Table navigation
@@ -67,7 +66,6 @@ export function useK8sKeyboard(config: K8sKeyboardConfig): K8sKeyboardReturn {
     customShortcuts: customShortcutsConfig,
     globalShortcuts: globalShortcutsConfig,
     enabled = true,
-    context,
   } = config;
 
   // Initialize hooks - support both direct values and getter functions for reactivity
@@ -150,7 +148,7 @@ export function useK8sKeyboard(config: K8sKeyboardConfig): K8sKeyboardReturn {
       // Note: actions is a store, so we need to get its value
       // For display purposes, we'll get the current value
       const currentActions = get(resourceActionsHook.actions);
-      currentActions.forEach((action: any) => {
+      currentActions.forEach((action) => {
         shortcuts.push({
           key: action.shortcut,
           description: action.label,

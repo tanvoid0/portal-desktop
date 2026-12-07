@@ -74,6 +74,8 @@
 </script>
 
 <!-- One flat line per session: title left, metric right, actions on hover. -->
+<!-- A focusable group around a real button: an interactive role here would nest controls. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
   {...rest}
   role="group"

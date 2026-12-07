@@ -6,13 +6,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import {
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
-  } from '$lib/components/ui/dialog';
+  import { Dialog, DialogContent, DialogHeader, DialogTitle } from '$lib/components/ui/dialog';
   import ServiceConfigFilesTab from './ServiceConfigFilesTab.svelte';
   import ServiceConfigEnvTab from './ServiceConfigEnvTab.svelte';
   import type { ConfigFile, EnvironmentVariable } from './serviceConfigTypes';
@@ -181,7 +175,7 @@
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    } catch (err) {
+    } catch {
       error = 'Failed to download configuration file';
     }
   }

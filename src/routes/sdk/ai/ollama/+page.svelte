@@ -4,10 +4,10 @@
 -->
 
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type ComponentProps } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { ollamaApi } from '$lib/domains/sdk/api/ollamaApi';
+  import { ollamaApi, type OllamaServiceStatus } from '$lib/domains/sdk/api/ollamaApi';
   import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
   import { logger } from '$lib/domains/shared';
   import { toast } from '$lib/utils/toast';
@@ -25,12 +25,15 @@
   const activeTab = $derived(resolveUrlTab(page.url.searchParams, OLLAMA_TABS, 'service'));
 
   const log = logger.createScoped('OllamaService');
-  let serviceInfo = $state<any>(null);
+  // get_service_status also reports a status text, which the API type omits.
+  type ServiceInfo = OllamaServiceStatus & { status?: string };
+  let serviceInfo = $state<ServiceInfo | null>(null);
   let serviceLoading = $state(true);
   let serviceError = $state<string | null>(null);
 
   // Version management
-  let versions = $state<any[]>([]);
+  type Versions = ComponentProps<typeof OllamaVersionsTab>['versions'];
+  let versions = $state<Versions>([]);
   let versionsLoading = $state(false);
   let versionsError = $state<string | null>(null);
 
@@ -51,7 +54,7 @@
       serviceLoading = true;
       serviceError = null;
 
-      const info = (await ollamaApi.getServiceStatus()) as any;
+      const info = await ollamaApi.getServiceStatus();
       serviceInfo = info;
 
       log.info('Ollama service info loaded', info);
@@ -81,7 +84,8 @@
       versionsError = null;
 
       // Get real Ollama versions from GitHub API
-      const versionsData = (await ollamaApi.getVersions()) as any[];
+      // The command returns version objects; the API type still says string[].
+      const versionsData = (await ollamaApi.getVersions()) as unknown as Versions;
       versions = versionsData;
 
       log.info('Ollama versions loaded', versionsData);

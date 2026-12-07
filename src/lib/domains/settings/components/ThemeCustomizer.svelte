@@ -14,12 +14,9 @@
   import { Input } from '$lib/components/ui/input';
   import Select from '$lib/components/ui/select.svelte';
   import { Button } from '$lib/components/ui/button';
-  import { Separator } from '$lib/components/ui/separator';
   import Palette from '~icons/fa6-solid/palette';
   import Download from '~icons/fa6-solid/download';
-  import Upload from '~icons/fa6-solid/upload';
   import RotateCcw from '~icons/fa6-solid/rotate-left';
-  import { settingsService } from '../services/settingsService';
   import type { ThemeSettings, CustomTheme } from '../types';
 
   interface Props {
@@ -27,10 +24,10 @@
     onUpdate: (updates: Partial<ThemeSettings>) => void;
   }
 
-  let { settings, onUpdate }: Props = $props();
+  let { settings: provided, onUpdate }: Props = $props();
 
-  if (!settings) {
-    settings = {
+  const settings = $derived<ThemeSettings>(
+    provided ?? {
       primaryColor: '#3b82f6',
       secondaryColor: '#64748b',
       accentColor: '#f59e0b',
@@ -42,8 +39,8 @@
       animationSpeed: 'normal',
       customThemes: [],
       activeTheme: 'default',
-    };
-  }
+    }
+  );
 
   function handleColorChange(field: string, value: string) {
     onUpdate({ [field]: value } as Partial<ThemeSettings>);

@@ -286,15 +286,15 @@ export interface SettingsField {
   name: string;
   description: string;
   type: 'text' | 'number' | 'boolean' | 'select' | 'color' | 'file' | 'keybinding';
-  value: any;
-  defaultValue: any;
-  options?: { value: any; label: string }[];
+  value: unknown;
+  defaultValue: unknown;
+  options?: { value: unknown; label: string }[];
   validation?: {
     required?: boolean;
     min?: number;
     max?: number;
     pattern?: string;
-    custom?: (value: any) => string | null;
+    custom?: (value: unknown) => string | null;
   };
   dependsOn?: string[];
   visible?: boolean;

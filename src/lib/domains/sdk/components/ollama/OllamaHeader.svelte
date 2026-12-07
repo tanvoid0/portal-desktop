@@ -1,8 +1,10 @@
 <!-- Ollama page header: back link, title, running/port badges. -->
 <script lang="ts">
+  import type { OllamaServiceStatus } from '$lib/domains/sdk/api/ollamaApi';
   import { Badge } from '$lib/components/ui/badge';
 
-  let { serviceInfo }: { serviceInfo: any } = $props();
+  let { serviceInfo }: { serviceInfo: (OllamaServiceStatus & { status?: string }) | null } =
+    $props();
 </script>
 
 <div

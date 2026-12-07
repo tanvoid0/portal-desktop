@@ -10,7 +10,6 @@
   } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
-  import { Separator } from '$lib/components/ui/separator';
   import { createDashboardOverviewQuery } from '$lib/domains/dashboard/queries/dashboardQueries';
   import { PageHeader, PageLoading, PageStats } from '$lib/components/shell';
 

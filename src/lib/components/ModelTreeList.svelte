@@ -1,3 +1,11 @@
+<script lang="ts" module>
+  export interface LibraryModel {
+    name: string;
+    size?: string | number;
+    family?: string;
+  }
+</script>
+
 <script lang="ts">
   import LoadingSpinner from '$lib/components/ui/loading-spinner.svelte';
   import { Progress } from '$lib/components/ui/progress';
@@ -18,7 +26,7 @@
     onRetry = undefined,
     onCancel = undefined,
   }: {
-    models?: Record<string, any[]>;
+    models?: Record<string, LibraryModel[]>;
     loading?: boolean;
     error?: string | null;
     installingModel?: string | null;
@@ -37,7 +45,7 @@
   let expandedFamilies = $state<string[]>([]);
 
   // Filter models based on search
-  let filteredModels = $state<Record<string, any[]>>({});
+  let filteredModels = $state<Record<string, LibraryModel[]>>({});
 
   // Update filtered models when models or search query changes
   $effect(() => {
@@ -50,7 +58,7 @@
     }
 
     const query = searchQuery.toLowerCase();
-    const filtered: Record<string, any[]> = {};
+    const filtered: Record<string, LibraryModel[]> = {};
 
     for (const [family, modelList] of Object.entries(models)) {
       const matchingModels = modelList.filter(
@@ -75,17 +83,9 @@
     }
   }
 
-  function isInstalled(modelName: string): boolean {
+  function isInstalled(_modelName: string): boolean {
     // This would need to be passed from parent or checked against local models
     return false; // Placeholder - would need actual implementation
-  }
-
-  function handleModelAction(model: any) {
-    if (isInstalled(model.name) && onRemove) {
-      onRemove(model.name);
-    } else if (!isInstalled(model.name) && onInstall) {
-      onInstall(model.name);
-    }
   }
 </script>
 

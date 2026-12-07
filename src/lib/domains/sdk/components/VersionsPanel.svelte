@@ -84,7 +84,7 @@
     busy?: 'install' | 'uninstall' | 'activate';
     error?: string;
   }
-  let actions = $state<Record<string, ActionState>>({});
+  const actions = $state<Record<string, ActionState>>({});
 
   const rowKey = (v: SDKVersionRow) => `${v.sdkType}@${v.version}`;
 

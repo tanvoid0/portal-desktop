@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import FaWandMagicSparkles from '~icons/fa6-solid/wand-magic-sparkles';
   import FaFloppyDisk from '~icons/fa6-solid/floppy-disk';
 
@@ -22,10 +23,8 @@
   } from '../services/aiDocumentService';
   import { documentActions } from '../stores/documentStore';
   import { toastActions } from '$lib/utils/toast';
-  import type { Document } from '../types';
   import AIChatPanel from '$lib/domains/ai/components/chat/AIChatPanel.svelte';
   import type { ChatMessage } from '$lib/domains/ai/types';
-  import LoadingSpinner from '$lib/components/ui/loading-spinner.svelte';
   import ChatMarkdown from '$lib/components/ui/chat-markdown/ChatMarkdown.svelte';
   import { goto } from '$app/navigation';
 
@@ -37,12 +36,12 @@
 
   let { taskId, taskTitle, taskDescription }: Props = $props();
 
-  let prompt = $state(taskDescription || '');
+  let prompt = $state(untrack(() => taskDescription) || '');
   let customInstruction = $state('');
   let isGenerating = $state(false);
   let generatedData = $state<GeneratedDocumentStructure | null>(null);
   let chatMessages = $state<ChatMessage[]>([]);
-  let documentContext = $state<DocumentContext | undefined>(
+  const documentContext = $derived<DocumentContext | undefined>(
     taskId && taskTitle
       ? {
           linkedTask: {

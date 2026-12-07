@@ -60,7 +60,7 @@ function loadStateFromStorage(): TerminalState {
 
     // Restore state with proper date objects
     const restoredState: TerminalState = {
-      tabs: parsed.tabs.map((tab: any) => ({
+      tabs: parsed.tabs.map((tab: TerminalTab) => ({
         ...tab,
         createdAt: new Date(tab.createdAt),
         lastActivity: tab.lastActivity ? new Date(tab.lastActivity) : undefined,

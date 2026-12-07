@@ -13,6 +13,59 @@ import type {
   NamespaceInfo,
 } from './GCPTypes';
 
+// Rows of the list commands that GCPTypes has no shape for yet
+// (portal-core/src/domains/kubernetes/types.rs).
+interface WorkloadRow {
+  name: string;
+  namespace: string;
+  age: string;
+  labels: Record<string, string>;
+}
+interface StatefulSetRow extends WorkloadRow {
+  desired: number;
+  current: number;
+  ready: number;
+}
+interface DaemonSetRow extends StatefulSetRow {
+  up_to_date: number;
+  available: number;
+}
+interface JobRow {
+  name: string;
+  namespace: string;
+  status: string;
+  completions: number;
+  succeeded: number;
+  failed: number;
+  active: number;
+  parallelism: number | null;
+  backoff_limit: number | null;
+  age: string;
+  image: string | null;
+}
+interface CronJobRow {
+  name: string;
+  namespace: string;
+  schedule: string;
+  suspend: boolean;
+  active: number;
+  last_schedule_time: string | null;
+  last_successful_time: string | null;
+  age: string;
+  image: string | null;
+}
+interface IngressRow extends WorkloadRow {
+  class: string | null;
+  addresses: string[];
+  ports: string[];
+}
+interface ConfigMapRow extends WorkloadRow {
+  data: Record<string, string>;
+}
+interface SecretRow extends ConfigMapRow {
+  secret_type: string | null;
+}
+
 export class GCPProvider extends BaseProvider {
   readonly name = 'Google Cloud Platform';
   readonly type = CloudProviderType.GCP;
@@ -103,45 +156,51 @@ export class GCPProvider extends BaseProvider {
           return deployments.map((d) => this.mapToDeployment(d));
 
         case ResourceType.STATEFULSET:
-          const statefulsets = await invokeClient.post<any[]>('k8s_list_statefulsets', {
+          const statefulsets = await invokeClient.post<StatefulSetRow[]>('k8s_list_statefulsets', {
             namespace,
           });
           if (!statefulsets || !Array.isArray(statefulsets)) return [];
           return statefulsets.map((ss) => this.mapToStatefulSet(ss));
 
         case ResourceType.DAEMONSET:
-          const daemonsets = await invokeClient.post<any[]>('k8s_list_daemonsets', { namespace });
+          const daemonsets = await invokeClient.post<DaemonSetRow[]>('k8s_list_daemonsets', {
+            namespace,
+          });
           if (!daemonsets || !Array.isArray(daemonsets)) return [];
           return daemonsets.map((ds) => this.mapToDaemonSet(ds));
 
         case ResourceType.JOB:
-          const jobs = await invokeClient.post<any[]>('k8s_list_jobs', {
+          const jobs = await invokeClient.post<JobRow[]>('k8s_list_jobs', {
             namespace,
           });
           if (!jobs || !Array.isArray(jobs)) return [];
           return jobs.map((j) => this.mapToJob(j));
 
         case ResourceType.CRONJOB:
-          const cronjobs = await invokeClient.post<any[]>('k8s_list_cronjobs', {
+          const cronjobs = await invokeClient.post<CronJobRow[]>('k8s_list_cronjobs', {
             namespace,
           });
           if (!cronjobs || !Array.isArray(cronjobs)) return [];
           return cronjobs.map((cj) => this.mapToCronJob(cj));
 
         case ResourceType.CONFIGMAP:
-          const configmaps = await invokeClient.post<any[]>('k8s_list_configmaps', { namespace });
+          const configmaps = await invokeClient.post<ConfigMapRow[]>('k8s_list_configmaps', {
+            namespace,
+          });
           if (!configmaps || !Array.isArray(configmaps)) return [];
           return configmaps.map((cm) => this.mapToConfigMap(cm));
 
         case ResourceType.SECRET:
-          const secrets = await invokeClient.post<any[]>('k8s_list_secrets', {
+          const secrets = await invokeClient.post<SecretRow[]>('k8s_list_secrets', {
             namespace,
           });
           if (!secrets || !Array.isArray(secrets)) return [];
           return secrets.map((s) => this.mapToSecret(s));
 
         case ResourceType.INGRESS:
-          const ingresses = await invokeClient.post<any[]>('k8s_list_ingresses', { namespace });
+          const ingresses = await invokeClient.post<IngressRow[]>('k8s_list_ingresses', {
+            namespace,
+          });
           if (!ingresses || !Array.isArray(ingresses)) return [];
           return ingresses.map((i) => this.mapToIngress(i));
 
@@ -168,7 +227,7 @@ export class GCPProvider extends BaseProvider {
     return resources.find((r) => r.id === id || r.name === id) || null;
   }
 
-  async *watchResources(type: ResourceType, namespace?: string): AsyncIterable<ResourceEvent> {
+  async *watchResources(_type: ResourceType, _namespace?: string): AsyncIterable<ResourceEvent> {
     // Note: Real-time updates are handled via Tauri events in the cloudStore
     // This async iterator pattern is kept for interface compliance but watch is managed
     // at the store level via startWatchingResources() which uses Tauri events
@@ -280,7 +339,7 @@ export class GCPProvider extends BaseProvider {
 
     // Add method for streaming logs (using type assertion since it's not in the interface)
     // TODO: Add getLogsStream to ICloudResource interface when streaming is fully implemented
-    (resource as any).getLogsStream = async (
+    (resource as ICloudResource & { getLogsStream?: unknown }).getLogsStream = async (
       onData: (data: string) => void,
       onError?: (error: Error) => void,
       container?: string,
@@ -387,7 +446,7 @@ export class GCPProvider extends BaseProvider {
     return resource;
   }
 
-  mapToStatefulSet(data: any): ICloudResource {
+  mapToStatefulSet(data: StatefulSetRow): ICloudResource {
     const resource: ICloudResource = {
       id: data.name,
       name: data.name,
@@ -409,7 +468,7 @@ export class GCPProvider extends BaseProvider {
     return resource;
   }
 
-  mapToDaemonSet(data: any): ICloudResource {
+  mapToDaemonSet(data: DaemonSetRow): ICloudResource {
     const resource: ICloudResource = {
       id: data.name,
       name: data.name,
@@ -433,7 +492,7 @@ export class GCPProvider extends BaseProvider {
     return resource;
   }
 
-  mapToJob(data: any): ICloudResource {
+  mapToJob(data: JobRow): ICloudResource {
     return {
       id: data.name,
       name: data.name,
@@ -455,7 +514,7 @@ export class GCPProvider extends BaseProvider {
     };
   }
 
-  mapToConfigMap(data: any): ICloudResource {
+  mapToConfigMap(data: ConfigMapRow): ICloudResource {
     return {
       id: data.name,
       name: data.name,
@@ -473,7 +532,7 @@ export class GCPProvider extends BaseProvider {
     };
   }
 
-  mapToSecret(data: any): ICloudResource {
+  mapToSecret(data: SecretRow): ICloudResource {
     return {
       id: data.name,
       name: data.name,
@@ -492,7 +551,7 @@ export class GCPProvider extends BaseProvider {
     };
   }
 
-  mapToCronJob(data: any): ICloudResource {
+  mapToCronJob(data: CronJobRow): ICloudResource {
     return {
       id: data.name,
       name: data.name,
@@ -512,7 +571,7 @@ export class GCPProvider extends BaseProvider {
     };
   }
 
-  mapToIngress(data: any): ICloudResource {
+  mapToIngress(data: IngressRow): ICloudResource {
     return {
       id: data.name,
       name: data.name,

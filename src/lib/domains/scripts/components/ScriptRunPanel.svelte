@@ -3,7 +3,7 @@
 	the embedded terminal and the non-interactive execution output.
 -->
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import {
     Card,
@@ -45,7 +45,7 @@
   let unsubscribe: (() => void) | null = null;
 
   // Parameter values for execution, seeded from defaults
-  let parameterValues = $state<Record<string, string>>(seedParameterValues(script));
+  let parameterValues = $state<Record<string, string>>(untrack(() => seedParameterValues(script)));
 
   function seedParameterValues(block: Block): Record<string, string> {
     const values: Record<string, string> = {};

@@ -1,8 +1,8 @@
 // Generic keyboard hook - reusable anywhere
 // This is the base hook that can be customized for different domains
 
-import { writable, derived, get, type Readable, type Writable } from 'svelte/store';
-import { onMount, onDestroy } from 'svelte';
+import { writable, get, type Readable } from 'svelte/store';
+import { onMount } from 'svelte';
 
 export interface KeyboardShortcut {
   key: string;

@@ -5,6 +5,8 @@
  * This avoids build-time errors when Tauri APIs are not available.
  */
 
+import type { InvokeArgs } from '@tauri-apps/api/core';
+
 /**
  * Check if running in a Tauri environment
  */
@@ -12,6 +14,9 @@ export function isTauriEnvironment(): boolean {
   if (typeof window === 'undefined') {
     return false;
   }
+
+  // A plain browser carries stand-in internals (see browserShim.ts): not Tauri.
+  if ('__PORTAL_NO_BACKEND__' in window) return false;
 
   // Check for Tauri internals (handle both possible property names)
   return '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
@@ -21,7 +26,9 @@ export function isTauriEnvironment(): boolean {
  * Lazy-loaded Tauri invoke function
  * Cached after first load to avoid repeated imports
  */
-let invokeFn: ((cmd: string, args?: any) => Promise<any>) | null = null;
+type Invoke = (cmd: string, args?: InvokeArgs) => Promise<unknown>;
+
+let invokeFn: Invoke | null = null;
 
 /**
  * Get the Tauri invoke function (SSR-safe)
@@ -38,7 +45,7 @@ let invokeFn: ((cmd: string, args?: any) => Promise<any>) | null = null;
  * const result = await invoke('my_command', { arg: 'value' });
  * ```
  */
-export async function getInvoke(): Promise<(cmd: string, args?: any) => Promise<any>> {
+export async function getInvoke(): Promise<Invoke> {
   if (!isTauriEnvironment()) {
     throw new Error('Tauri environment required');
   }
@@ -59,7 +66,7 @@ export async function getInvoke(): Promise<(cmd: string, args?: any) => Promise<
  * const result = await tauriInvoke<string>('my_command', { arg: 'value' });
  * ```
  */
-export async function tauriInvoke<T = any>(cmd: string, args?: any): Promise<T> {
+export async function tauriInvoke<T = unknown>(cmd: string, args?: InvokeArgs): Promise<T> {
   if (typeof window === 'undefined') {
     throw new Error('Tauri environment required');
   }

@@ -93,7 +93,7 @@ export class AIChatService {
     let fullResponse = '';
     let isComplete = false;
     let completePayload: StreamCompletePayload | undefined;
-    let streamError: Error | null = null;
+    const streamError: Error | null = null;
 
     const chunkUnlisten = await listen<string>(chunkEventName, (event) => {
       const chunk = event.payload;

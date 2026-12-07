@@ -35,7 +35,6 @@
 
   let {
     resources = [],
-    resourceType,
     columns = [],
     onResourceClick,
     onViewLogs,
@@ -92,7 +91,10 @@
       const ports = resource.metadata.ports;
       if (Array.isArray(ports) && ports.length > 0) {
         return ports
-          .map((p: any) => `${p.port}${p.targetPort ? `:${p.targetPort}` : ''}`)
+          .map(
+            (p: { port: number; targetPort?: string }) =>
+              `${p.port}${p.targetPort ? `:${p.targetPort}` : ''}`
+          )
           .join(', ');
       }
       return resource.metadata.ports || 'N/A';

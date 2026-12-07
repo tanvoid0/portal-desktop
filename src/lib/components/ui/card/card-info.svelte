@@ -1,6 +1,7 @@
 <script lang="ts">
+  import type { Component, Snippet } from 'svelte';
   import type { HTMLAttributes } from 'svelte/elements';
-  import { cn, type WithElementRef } from '$lib/utils.js';
+  import { cn } from '$lib/utils.js';
   import Card from './card.svelte';
   import CardHeader from './card-header.svelte';
   import CardTitle from './card-title.svelte';
@@ -10,11 +11,11 @@
   interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'onclick'> {
     ref?: HTMLDivElement | null;
     class?: string;
-    children?: any;
+    children?: Snippet;
     title?: string;
     description?: string;
     value?: string | number;
-    icon?: any;
+    icon?: Component<{ class?: string }>;
     trend?: 'up' | 'down' | 'neutral';
     trendValue?: string;
     onclick?: () => void;
@@ -51,7 +52,7 @@
     },
   };
 
-  const trendStyles = trend ? trendConfig[trend] : null;
+  const trendStyles = $derived(trend ? trendConfig[trend] : null);
 </script>
 
 <Card

@@ -94,7 +94,7 @@
         onChanged();
         onDeleted();
       }
-    } catch (error: any) {
+    } catch (error) {
       toast.error('Failed to delete IDE', error);
     }
   }
@@ -106,7 +106,7 @@
         toast.success('Default IDE updated');
         onChanged();
       }
-    } catch (error: any) {
+    } catch (error) {
       toast.error('Failed to set default IDE', error);
     }
   }

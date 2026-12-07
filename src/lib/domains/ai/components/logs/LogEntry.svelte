@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
+  import { Card, CardContent, CardHeader } from '$lib/components/ui/card';
   import { Badge } from '$lib/components/ui/badge';
   import {
     Collapsible,

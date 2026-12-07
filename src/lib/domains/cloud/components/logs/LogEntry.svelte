@@ -70,7 +70,7 @@
     try {
       await navigator.clipboard.writeText(text);
       toastActions.success('Copied to clipboard');
-    } catch (err) {
+    } catch {
       toastActions.error('Failed to copy');
     }
   }

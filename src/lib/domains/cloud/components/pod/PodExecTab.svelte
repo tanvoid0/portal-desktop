@@ -2,17 +2,18 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import type { ICloudResource } from '$lib/domains/cloud/core/types';
+  import type { ContainerInfo } from '$lib/domains/cloud/providers/gcp/GCPTypes';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
   import Terminal from '~icons/fa6-solid/terminal';
 
   interface Props {
     pod: ICloudResource;
-    containers: any[];
+    containers: Partial<ContainerInfo>[];
   }
   let { pod, containers }: Props = $props();
 
-  function exec(container: any) {
+  function exec(container: Partial<ContainerInfo>) {
     const containerFlag = container.name ? `-c ${container.name}` : '';
     const execCommand = `kubectl exec -it ${pod.name} ${containerFlag} -n ${pod.namespace} -- sh`;
     goto(`/terminal?command=${encodeURIComponent(execCommand)}`);

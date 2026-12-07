@@ -37,7 +37,7 @@ export function extractCommandOutput(
   if (!rawOutput) return '';
 
   // First, clean ANSI codes and control sequences
-  let cleaned = cleanRawOutput(rawOutput);
+  const cleaned = cleanRawOutput(rawOutput);
 
   // Try to detect shell type if not provided
   if (!shellType) {
@@ -131,7 +131,6 @@ function extractOutputBetweenPrompts(
   let outputLines: string[] = [];
 
   let foundCommandStart = false;
-  let collectingOutput = false;
   const commandTrimmed = command.trim();
   const commandWords = commandTrimmed.split(/\s+/);
   const firstCommandWord = commandWords[0] || '';
@@ -221,7 +220,6 @@ function extractOutputBetweenPrompts(
       }
 
       // This looks like actual output
-      collectingOutput = true;
       outputLines.push(line);
     }
   }
@@ -304,7 +302,6 @@ function extractOutputBetweenPrompts(
 
     for (const line of outputLines) {
       const trimmed = line.trim();
-      const originalLine = line;
 
       // Skip completely empty lines
       if (!trimmed) continue;
@@ -392,13 +389,13 @@ function extractOutputBetweenPrompts(
     outputLines = filtered;
   }
 
-  let output = outputLines.join('\n');
+  const output = outputLines.join('\n');
 
   // Remove duplicate consecutive lines (terminal redraws)
   const deduplicated = removeDuplicateLines(output);
 
   // Final cleanup - normalize whitespace and remove trailing prompts
-  let final = deduplicated.trim();
+  const final = deduplicated.trim();
 
   // Split into lines for final filtering
   const finalLines = final.split('\n');

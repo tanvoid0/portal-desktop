@@ -4,7 +4,6 @@
 	Supports inline AI mode with /ai prefix or Ctrl+Space toggle
 -->
 <script lang="ts">
-  import { onMount } from 'svelte';
   import Sparkles from '~icons/fa6-solid/wand-magic-sparkles';
   import { Input } from '$lib/components/ui/input';
   import { Button } from '$lib/components/ui/button';
@@ -169,12 +168,6 @@
   function selectSuggestion(suggestion: string) {
     inputValue = suggestion;
     showSuggestions = false;
-    if (inputRef) {
-      inputRef.focus();
-    }
-  }
-
-  function focusInput() {
     if (inputRef) {
       inputRef.focus();
     }

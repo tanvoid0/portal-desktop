@@ -23,7 +23,7 @@
     '4xl': 'text-4xl',
   };
 
-  const sizeClass = sizeClasses[size];
+  const sizeClass = $derived(sizeClasses[size]);
 </script>
 
 <i

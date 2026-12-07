@@ -9,7 +9,7 @@ export interface LogEntry {
   level?: string;
   pod?: string;
   container?: string;
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 /**
@@ -101,7 +101,7 @@ export function highlightSearchMatches(text: string, searchQuery: string): strin
  */
 export function parseStructuredLog(log: string): {
   isStructured: boolean;
-  data: Record<string, any> | null;
+  data: Record<string, unknown> | null;
   rawMessage: string;
 } {
   try {

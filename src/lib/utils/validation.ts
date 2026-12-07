@@ -105,7 +105,7 @@ export function validateForm<T extends Record<string, unknown>>(
 /**
  * Check if form is valid
  */
-export function isFormValid<T extends Record<string, any>>(
+export function isFormValid<T extends Record<string, unknown>>(
   validationResults: Record<keyof T, ValidationResult>
 ): boolean {
   return Object.values(validationResults).every((result) => result.isValid);
@@ -114,7 +114,7 @@ export function isFormValid<T extends Record<string, any>>(
 /**
  * Get all form errors
  */
-export function getFormErrors<T extends Record<string, any>>(
+export function getFormErrors<T extends Record<string, unknown>>(
   validationResults: Record<keyof T, ValidationResult>
 ): Record<keyof T, string[]> {
   const errors = {} as Record<keyof T, string[]>;
@@ -195,7 +195,7 @@ export function createValidation<T extends Record<string, unknown>>(
 
   // Update field value and validate
   function updateField(field: keyof T, value: unknown) {
-    (data as any)[field] = value;
+    (data as Record<keyof T, unknown>)[field] = value;
     isDirty = true;
     validateField(field);
   }

@@ -1,5 +1,13 @@
 import { invokeClient } from '$lib/utils/invokeClient';
-import type { Task, CreateTaskRequest, UpdateTaskRequest, TaskFilters } from '../types';
+import type {
+  Task,
+  CreateTaskRequest,
+  UpdateTaskRequest,
+  TaskFilters,
+  TaskStatus,
+  TaskPriority,
+  RecurringTask,
+} from '../types';
 
 export interface TauriTaskResponse {
   id: number;
@@ -91,8 +99,8 @@ function convertTauriTaskToTask(tauriTask: TauriTaskResponse): Task {
     id: tauriTask.id.toString(),
     title: tauriTask.title,
     description: tauriTask.description || undefined,
-    status: tauriTask.status as any,
-    priority: tauriTask.priority as any,
+    status: tauriTask.status as TaskStatus,
+    priority: tauriTask.priority as TaskPriority,
     type: tauriTask.type_ || undefined,
     parentId: tauriTask.parent_id?.toString(),
     resourceId: tauriTask.resource_id || undefined,
@@ -108,7 +116,7 @@ function convertTauriTaskToTask(tauriTask: TauriTaskResponse): Task {
     assignee: tauriTask.assignee || undefined,
     recurring: tauriTask.recurring_pattern
       ? {
-          pattern: tauriTask.recurring_pattern as any,
+          pattern: tauriTask.recurring_pattern as RecurringTask['pattern'],
           interval: tauriTask.recurring_interval || 1,
           endDate: tauriTask.recurring_end_date
             ? new Date(tauriTask.recurring_end_date)

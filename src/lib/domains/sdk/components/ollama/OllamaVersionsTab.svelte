@@ -12,7 +12,7 @@
   import OllamaRefreshIcon from './OllamaRefreshIcon.svelte';
 
   interface Props {
-    versions: any[];
+    versions: { version: string; installed: boolean; active: boolean; size?: string | null }[];
     loading: boolean;
     error: string | null;
     onload: () => void;

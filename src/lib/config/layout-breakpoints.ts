@@ -46,6 +46,6 @@ export function isShellSidebarRoute(pathname: string): boolean {
 }
 
 /** Main app sidebar is hidden only for routes that still use a standalone shell. */
-export function isMainSidebarHidden(pathname: string): boolean {
+export function isMainSidebarHidden(_pathname: string): boolean {
   return false;
 }

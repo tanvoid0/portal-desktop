@@ -3,19 +3,29 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { ResourceDetail } from '$lib/domains/cloud/state/resourceDetail.svelte';
-  import { ResourceType } from '$lib/domains/cloud/core/types';
+  import { ResourceType, type ICloudResource } from '$lib/domains/cloud/core/types';
   import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
-  import { Badge } from '$lib/components/ui/badge';
-  import { k8sResourceService } from '$lib/domains/cloud/services/k8sResourceService';
-  import Loading from '$lib/components/ui/loading.svelte';
   import { PageLoading, PageError } from '$lib/components/shell';
   import InfoCard from '$lib/domains/cloud/components/InfoCard.svelte';
   import ResourceYamlTab from '$lib/domains/cloud/components/ResourceYamlTab.svelte';
   import ResourceDetailHeader from '$lib/domains/cloud/components/ResourceDetailHeader.svelte';
 
+  type JobResource = ICloudResource & {
+    metadata: {
+      completions?: number;
+      succeeded?: number;
+      failed?: number;
+      active?: number;
+      parallelism?: number;
+      backoff_limit?: number;
+      image?: string;
+      age?: string;
+    };
+  };
+
   const r = new ResourceDetail(ResourceType.JOB, 'Job', () => page.params.job);
-  const job = $derived(r.resource);
+  const job = $derived(r.resource as JobResource | null);
 
   onMount(r.load);
 </script>

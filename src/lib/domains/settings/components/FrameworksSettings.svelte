@@ -7,7 +7,7 @@
   import { patternCollector } from '$lib/domains/learning';
   import ItemSettings from './shared/ItemSettings.svelte';
   import { frameworkServiceAdapter } from './shared/serviceAdapters';
-  import type { Framework, SuggestedFramework } from '$lib/domains/ide/services/ideService';
+  import type { Framework } from '$lib/domains/ide/services/ideService';
 
   const config = {
     itemName: 'Framework',

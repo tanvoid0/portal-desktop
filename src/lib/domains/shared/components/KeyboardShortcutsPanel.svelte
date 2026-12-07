@@ -2,6 +2,7 @@
 <!-- Can be customized per page/domain to show relevant shortcuts -->
 
 <script lang="ts">
+  import { untrack } from 'svelte';
   import * as Dialog from '$lib/components/ui/dialog';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
@@ -22,7 +23,6 @@
     showCategoryHeaders?: boolean;
     collapsible?: boolean;
     maxHeight?: string;
-    position?: 'top' | 'bottom' | 'left' | 'right';
   }
 
   let {
@@ -33,10 +33,9 @@
     showCategoryHeaders = true,
     collapsible = false,
     maxHeight = '400px',
-    position = 'bottom',
   }: Props = $props();
 
-  let isExpanded = $state(!collapsible);
+  let isExpanded = $state(untrack(() => !collapsible));
   let isOpen = $state(false);
 
   // Normalize shortcuts to groups
@@ -76,10 +75,6 @@
 
   function openModal() {
     isOpen = true;
-  }
-
-  function closeModal() {
-    isOpen = false;
   }
 </script>
 

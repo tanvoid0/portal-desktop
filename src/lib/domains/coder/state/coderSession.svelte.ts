@@ -18,7 +18,6 @@ import type {
   PermissionRule,
   CoderAgentMode,
   PermissionMode,
-  ThreadTitleEvent,
 } from '../types.js';
 import { summaryToThread } from '../types.js';
 import type { ContextUsage, LlmUsage, ProviderType } from '$lib/domains/ai/types/index.js';

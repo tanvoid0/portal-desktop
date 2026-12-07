@@ -14,6 +14,49 @@ import type {
 } from '../types';
 import { DeploymentStatus } from '../types';
 
+/**
+ * The command payloads before conversion (Rust `Deployment` and `DockerContainer`,
+ * snake_case). Only the fields the converters read; the rest passes through.
+ */
+interface BackendDeployment extends Partial<Deployment> {
+  deployment_type: string;
+  created_at: string;
+  updated_at: string;
+  started_at?: string | null;
+  stopped_at?: string | null;
+  container_id?: string;
+  docker_image_name?: string;
+  dockerfile_path?: string;
+  working_directory?: string;
+  process_id?: number;
+  exposed_port?: number;
+  container_port?: number;
+  host?: string;
+  url?: string;
+}
+
+interface BackendContainer {
+  status: string;
+  ports?: string[] | string | null;
+  created_at?: string;
+  resource_stats?: {
+    cpu_percent?: number;
+    memory_bytes?: number;
+    memory_limit_bytes?: number;
+    memory_percent?: number;
+    network_rx_bytes?: number;
+    network_tx_bytes?: number;
+    block_read_bytes?: number;
+    block_write_bytes?: number;
+  } | null;
+  compose_project?: string | null;
+  compose_service?: string | null;
+  networks?: string[] | null;
+  labels?: Record<string, string> | null;
+  volumes?: DockerContainer['volumes'];
+  environment?: DockerContainer['environment'];
+}
+
 export class DeploymentService {
   private static instance: DeploymentService;
 
@@ -52,7 +95,7 @@ export class DeploymentService {
         working_directory: request.workingDirectory,
       };
 
-      const backendDeployment = await invoke<any>('create_deployment_command', {
+      const backendDeployment = await invoke<BackendDeployment>('create_deployment_command', {
         request: backendRequest,
       });
 
@@ -77,7 +120,7 @@ export class DeploymentService {
   /**
    * Convert backend deployment to frontend format
    */
-  private convertBackendDeployment(backendDeployment: any): Deployment {
+  private convertBackendDeployment(backendDeployment: BackendDeployment): Deployment {
     return {
       ...backendDeployment,
       type: backendDeployment.deployment_type === 'Docker' ? 'docker' : 'cli',
@@ -123,7 +166,7 @@ export class DeploymentService {
     try {
       logger.info('Getting deployments', { context: 'DeploymentService' });
 
-      const backendDeployments = await invoke<any[]>('get_deployments_command');
+      const backendDeployments = await invoke<BackendDeployment[]>('get_deployments_command');
       const deployments = backendDeployments.map((d) => this.convertBackendDeployment(d));
 
       logger.info('Deployments retrieved', {
@@ -151,7 +194,7 @@ export class DeploymentService {
         data: { deploymentId },
       });
 
-      const backendDeployment = await invoke<any>('get_deployment_command', {
+      const backendDeployment = await invoke<BackendDeployment>('get_deployment_command', {
         deploymentId,
       });
 
@@ -187,7 +230,7 @@ export class DeploymentService {
         data: { deploymentId },
       });
 
-      const backendDeployment = await invoke<any>('start_deployment_command', {
+      const backendDeployment = await invoke<BackendDeployment>('start_deployment_command', {
         deploymentId,
       });
 
@@ -219,7 +262,7 @@ export class DeploymentService {
         data: { deploymentId },
       });
 
-      const backendDeployment = await invoke<any>('stop_deployment_command', {
+      const backendDeployment = await invoke<BackendDeployment>('stop_deployment_command', {
         deploymentId,
       });
 
@@ -280,7 +323,7 @@ export class DeploymentService {
         data: { deploymentId },
       });
 
-      const backendDeployment = await invoke<any>('update_deployment_command', {
+      const backendDeployment = await invoke<BackendDeployment>('update_deployment_command', {
         deploymentId,
         request,
       });
@@ -343,7 +386,9 @@ export class DeploymentService {
         context: 'DeploymentService',
       });
 
-      const backendDeployments = await invoke<any[]>('refresh_deployment_statuses_command');
+      const backendDeployments = await invoke<BackendDeployment[]>(
+        'refresh_deployment_statuses_command'
+      );
       const deployments = backendDeployments.map((d) => this.convertBackendDeployment(d));
 
       logger.info('Deployment statuses refreshed', {
@@ -364,7 +409,7 @@ export class DeploymentService {
   /**
    * Convert backend container to frontend format
    */
-  private convertBackendContainer(backendContainer: any): DockerContainer {
+  private convertBackendContainer(backendContainer: BackendContainer): DockerContainer {
     const resourceStats = backendContainer.resource_stats
       ? {
           cpuPercent: backendContainer.resource_stats.cpu_percent ?? 0,
@@ -473,7 +518,7 @@ export class DeploymentService {
     try {
       logger.info('Listing containers', { context: 'DeploymentService' });
 
-      const backendContainers = await invoke<any[]>('list_containers_command');
+      const backendContainers = await invoke<BackendContainer[]>('list_containers_command');
       const containers = backendContainers.map((c) => this.convertBackendContainer(c));
 
       logger.info('Containers retrieved', {

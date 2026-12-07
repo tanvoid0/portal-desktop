@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { OllamaServiceStatus } from '$lib/domains/sdk/api/ollamaApi';
   import {
     Card,
     CardContent,
@@ -10,7 +11,7 @@
   import OllamaPanelState from './OllamaPanelState.svelte';
 
   interface Props {
-    serviceInfo: any;
+    serviceInfo: (OllamaServiceStatus & { status?: string }) | null;
     loading: boolean;
     error: string | null;
     onretry: () => void;

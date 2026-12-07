@@ -4,7 +4,6 @@
  */
 
 import { invokeClient } from '$lib/utils/invokeClient';
-import { isTauriEnvironment } from '$lib/utils/tauri';
 import type { TerminalProcess, TerminalOutput, CreateProcessRequest } from '../types';
 import { commandHistoryStore, type CommandResult } from '../stores/commandHistoryStore';
 import { patternCollector } from '$lib/domains/learning';
@@ -63,7 +62,7 @@ export class TerminalService {
   /**
    * Send input directly to backend
    */
-  static async sendInput(processId: string, input: string, tabId?: string): Promise<void> {
+  static async sendInput(processId: string, input: string, _tabId?: string): Promise<void> {
     try {
       // Track command line for history (but don't intercept)
       if (input === '\r\n' || input === '\n' || input === '\r') {
@@ -178,7 +177,7 @@ export class TerminalService {
     shell: string;
     workingDirectory: string;
     availableShells: string[];
-    terminalProfiles: any;
+    terminalProfiles: unknown;
   }> {
     try {
       return await invokeClient.request('get_system_info');

@@ -5,10 +5,10 @@ import { writable, derived, get } from 'svelte/store';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import type { ICluster, ICloudResource } from '../core/types';
-import { CloudProviderType, ResourceType, ClusterStatus } from '../core/types';
+import { CloudProviderType, ResourceType } from '../core/types';
 import { CloudServiceFactory } from '../services/cloudServiceFactory';
 import { toastActions } from '$lib/utils/toast';
-import type { PodInfo } from '../providers/gcp/GCPTypes';
+import type { PodInfo, ServiceInfo, DeploymentInfo } from '../providers/gcp/GCPTypes';
 import { GCPProvider } from '../providers/gcp/GCPProvider';
 
 // Storage keys
@@ -174,8 +174,6 @@ export async function connectToCluster(
   providerType: CloudProviderType,
   clusterId: string
 ): Promise<void> {
-  const state = get(cloudStore);
-
   // Update connecting state
   cloudStore.update((s) => ({
     ...s,
@@ -504,7 +502,7 @@ export async function startWatchingResources(namespace?: string): Promise<void> 
     });
 
     // Set up event listeners for services
-    const serviceUpdatedUnlisten = await listen<any>('k8s:service-updated', (event) => {
+    const serviceUpdatedUnlisten = await listen<ServiceInfo>('k8s:service-updated', (event) => {
       const serviceInfo = event.payload;
       const provider = new GCPProvider();
       const serviceResource = provider.mapToService(serviceInfo);
@@ -531,7 +529,7 @@ export async function startWatchingResources(namespace?: string): Promise<void> 
       });
     });
 
-    const serviceDeletedUnlisten = await listen<any>('k8s:service-deleted', (event) => {
+    const serviceDeletedUnlisten = await listen<ServiceInfo>('k8s:service-deleted', (event) => {
       const serviceInfo = event.payload;
 
       cloudStore.update((s) => {
@@ -577,50 +575,56 @@ export async function startWatchingResources(namespace?: string): Promise<void> 
     });
 
     // Set up event listeners for deployments
-    const deploymentUpdatedUnlisten = await listen<any>('k8s:deployment-updated', (event) => {
-      const deploymentInfo = event.payload;
-      const provider = new GCPProvider();
-      const deploymentResource = provider.mapToDeployment(deploymentInfo);
+    const deploymentUpdatedUnlisten = await listen<DeploymentInfo>(
+      'k8s:deployment-updated',
+      (event) => {
+        const deploymentInfo = event.payload;
+        const provider = new GCPProvider();
+        const deploymentResource = provider.mapToDeployment(deploymentInfo);
 
-      cloudStore.update((s) => {
-        const deployments = s.resources[ResourceType.DEPLOYMENT];
-        const index = deployments.findIndex(
-          (d) => d.id === deploymentResource.id || d.name === deploymentResource.name
-        );
+        cloudStore.update((s) => {
+          const deployments = s.resources[ResourceType.DEPLOYMENT];
+          const index = deployments.findIndex(
+            (d) => d.id === deploymentResource.id || d.name === deploymentResource.name
+          );
 
-        if (index >= 0) {
-          deployments[index] = deploymentResource;
-        } else {
-          deployments.push(deploymentResource);
-        }
+          if (index >= 0) {
+            deployments[index] = deploymentResource;
+          } else {
+            deployments.push(deploymentResource);
+          }
 
-        return {
-          ...s,
-          resources: {
-            ...s.resources,
-            [ResourceType.DEPLOYMENT]: [...deployments],
-          },
-        };
-      });
-    });
+          return {
+            ...s,
+            resources: {
+              ...s.resources,
+              [ResourceType.DEPLOYMENT]: [...deployments],
+            },
+          };
+        });
+      }
+    );
 
-    const deploymentDeletedUnlisten = await listen<any>('k8s:deployment-deleted', (event) => {
-      const deploymentInfo = event.payload;
+    const deploymentDeletedUnlisten = await listen<DeploymentInfo>(
+      'k8s:deployment-deleted',
+      (event) => {
+        const deploymentInfo = event.payload;
 
-      cloudStore.update((s) => {
-        const deployments = s.resources[ResourceType.DEPLOYMENT].filter(
-          (d) => d.id !== deploymentInfo.name && d.name !== deploymentInfo.name
-        );
+        cloudStore.update((s) => {
+          const deployments = s.resources[ResourceType.DEPLOYMENT].filter(
+            (d) => d.id !== deploymentInfo.name && d.name !== deploymentInfo.name
+          );
 
-        return {
-          ...s,
-          resources: {
-            ...s.resources,
-            [ResourceType.DEPLOYMENT]: deployments,
-          },
-        };
-      });
-    });
+          return {
+            ...s,
+            resources: {
+              ...s.resources,
+              [ResourceType.DEPLOYMENT]: deployments,
+            },
+          };
+        });
+      }
+    );
 
     watchListeners.push(
       podUpdatedUnlisten,

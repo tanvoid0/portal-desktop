@@ -1,11 +1,8 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import FaChevronUp from '~icons/fa6-solid/chevron-up';
   import FaChevronDown from '~icons/fa6-solid/chevron-down';
-  import {
-    Collapsible,
-    CollapsibleContent,
-    CollapsibleTrigger,
-  } from '$lib/components/ui/collapsible';
+  import { Collapsible, CollapsibleTrigger } from '$lib/components/ui/collapsible';
   import { Button } from '$lib/components/ui/button';
   import ChatMarkdown from '$lib/components/ui/chat-markdown/ChatMarkdown.svelte';
 
@@ -26,7 +23,7 @@
     class: className = '',
   }: Props = $props();
 
-  let isExpanded = $state(defaultExpanded);
+  let isExpanded = $state(untrack(() => defaultExpanded));
   let shouldTruncate = $derived(content.length > truncateAt);
 
   const truncatedContent = $derived(

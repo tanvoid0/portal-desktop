@@ -3,26 +3,46 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { ResourceDetail } from '$lib/domains/cloud/state/resourceDetail.svelte';
-  import { ResourceType } from '$lib/domains/cloud/core/types';
+  import { ResourceType, type ICloudResource } from '$lib/domains/cloud/core/types';
   import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
-  import { k8sResourceService } from '$lib/domains/cloud/services/k8sResourceService';
-  import Loading from '$lib/components/ui/loading.svelte';
   import { PageLoading, PageError } from '$lib/components/shell';
   import InfoCard from '$lib/domains/cloud/components/InfoCard.svelte';
   import LabelsCard from '$lib/domains/cloud/components/LabelsCard.svelte';
   import ResourceYamlTab from '$lib/domains/cloud/components/ResourceYamlTab.svelte';
   import ResourceDetailHeader from '$lib/domains/cloud/components/ResourceDetailHeader.svelte';
 
+  /** A service port as the manifest carries it: a bare number or an object. */
+  type RawPort =
+    | number
+    | {
+        name?: string;
+        port?: number;
+        hostPort?: number;
+        targetPort?: number | string;
+        containerPort?: number;
+        protocol?: string;
+      };
+
+  type ServiceResource = ICloudResource & {
+    metadata: {
+      cluster_ip?: string;
+      external_ip?: string;
+      ports?: RawPort[];
+      selector?: Record<string, string>;
+      age?: string;
+    };
+  };
+
   const r = new ResourceDetail(ResourceType.SERVICE, 'Service', () => page.params.service);
-  const service = $derived(r.resource);
+  const service = $derived(r.resource as ServiceResource | null);
 
   onMount(r.load);
 
   const ports = $derived.by(() => {
     if (!service || !service.metadata?.ports) return [];
     const portArray = Array.isArray(service.metadata.ports) ? service.metadata.ports : [];
-    return portArray.map((p: any) => ({
+    return portArray.map((p) => ({
       name: typeof p === 'object' ? p.name || 'Unnamed' : 'Unnamed',
       port: typeof p === 'object' ? p.port || p.hostPort || 0 : p,
       targetPort: typeof p === 'object' ? p.targetPort || p.containerPort || p.port || 0 : p,

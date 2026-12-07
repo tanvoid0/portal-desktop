@@ -6,10 +6,7 @@
 
   import { Button } from '$lib/components/ui/button';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
-  import { Badge } from '$lib/components/ui/badge';
-  import { Progress } from '$lib/components/ui/progress';
   import { taskUi } from '../state/taskUi.svelte';
-  import type { Task } from '../types';
 
   interface Props {
     onStartTracking?: (taskId: string) => void;

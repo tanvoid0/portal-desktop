@@ -17,10 +17,10 @@
     onUpdate: (updates: Partial<EditorSettings>) => void;
   }
 
-  let { settings, onUpdate }: Props = $props();
+  let { settings: provided, onUpdate }: Props = $props();
 
-  if (!settings) {
-    settings = {
+  const settings = $derived<EditorSettings>(
+    provided ?? {
       fontFamily: 'monaco',
       fontSize: 14,
       lineHeight: 1.5,
@@ -39,8 +39,8 @@
       editorTheme: 'default',
       terminalTheme: 'default',
       keybindings: {},
-    };
-  }
+    }
+  );
 
   const availableFonts = settingsService.getAvailableFonts();
 </script>

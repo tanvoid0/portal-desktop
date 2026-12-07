@@ -16,8 +16,10 @@ export function parseImportJson(
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { error: 'Expected a JSON object with "name" and "command"' };
   }
-  const p = parsed as Record<string, any>;
-  const missing = ['name', 'command'].filter((k) => typeof p[k] !== 'string' || !p[k].trim());
+  const p = parsed as Partial<CreateBlockRequest>;
+  const missing = (['name', 'command'] as const).filter(
+    (k) => typeof p[k] !== 'string' || !p[k].trim()
+  );
   if (missing.length) {
     return {
       error: `Missing required field${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`,
@@ -25,11 +27,11 @@ export function parseImportJson(
   }
   return {
     data: {
-      name: p.name,
+      name: p.name as string,
       description: p.description || '',
       category: p.category || 'utility',
       parameters: Array.isArray(p.parameters) ? p.parameters : [],
-      command: p.command,
+      command: p.command as string,
       executionType: p.executionType || defaultExecutionType,
       defaultConfig: p.defaultConfig || {},
       tags: Array.isArray(p.tags) ? p.tags : [],

@@ -10,9 +10,7 @@
     GitHubError,
     githubService,
   } from '$lib/domains/github';
-  import type { GitHubDeviceFlowStart } from '$lib/domains/github';
   import { isTokenUnreadableError } from '$lib/domains/github/utils/tokenError';
-  import { openExternalUrl } from '$lib/utils/tauri';
   import { toast } from '$lib/utils/toast';
   import FolderGit2 from '~icons/fa6-solid/folder-tree';
   import Bug from '~icons/fa6-solid/bug';
@@ -31,8 +29,6 @@
 
   let connecting = $state(false);
   let disconnecting = $state(false);
-  let deviceFlow = $state<GitHubDeviceFlowStart | null>(null);
-  let flowMessage = $state<string | null>(null);
 
   async function handleConnect() {
     try {
@@ -41,17 +37,7 @@
         return;
       }
       connecting = true;
-      deviceFlow = null;
-      flowMessage = null;
-      await githubService.connectWithDeviceFlow(undefined, {
-        onStarted: (start) => {
-          deviceFlow = start;
-          flowMessage = 'Authorize GitHub in your browser. If nothing opened, use the code below.';
-        },
-        onPolling: () => {
-          flowMessage = 'Waiting for you to authorize on GitHub...';
-        },
-      });
+      await githubService.connectWithDeviceFlow();
       toast.success('GitHub connected');
       await statusQuery.refetch();
     } catch (error) {
@@ -59,20 +45,6 @@
       toast.error(message);
     } finally {
       connecting = false;
-      deviceFlow = null;
-      flowMessage = null;
-    }
-  }
-
-  async function handleOpenGitHub() {
-    if (!deviceFlow) return;
-    const target = deviceFlow.verificationUriComplete || deviceFlow.verificationUri;
-    try {
-      await openExternalUrl(target);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to open GitHub authorization page'
-      );
     }
   }
 

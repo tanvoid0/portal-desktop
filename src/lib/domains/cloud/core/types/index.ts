@@ -49,7 +49,7 @@ export interface ICluster {
   namespace?: string;
   server?: string;
   version?: string;
-  metadata: Record<string, any>;
+  metadata: Record<string, unknown>;
 }
 
 export interface ICloudResource {
@@ -58,6 +58,9 @@ export interface ICloudResource {
   namespace: string;
   type: ResourceType;
   status: ResourceStatus;
+  // `any`: each kind fills its own keys with its own types (`ready` is "1/2" on a pod, a
+  // number on a StatefulSet) and the .svelte views read them as whatever their kind has.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   metadata: Record<string, any>;
   provider: CloudProviderType;
 

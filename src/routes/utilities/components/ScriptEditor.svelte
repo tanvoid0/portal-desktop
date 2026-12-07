@@ -4,6 +4,7 @@
 -->
 
 <script lang="ts">
+  import { untrack } from 'svelte';
   import * as Dialog from '$lib/components/ui/dialog';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
@@ -12,17 +13,9 @@
   import { Switch } from '$lib/components/ui/switch';
   import { Checkbox } from '$lib/components/ui/checkbox';
   import Select from '$lib/components/ui/select.svelte';
-  import {
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-  } from '$lib/components/ui/card';
-  import { Badge } from '$lib/components/ui/badge';
+  import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import Plus from '~icons/fa6-solid/plus';
   import X from '~icons/fa6-solid/xmark';
-  import Trash2 from '~icons/fa6-solid/trash';
   import {
     CustomScriptService,
     type CustomScript,
@@ -38,16 +31,17 @@
 
   let { script, onClose, onSaved }: Props = $props();
 
-  // Form state
-  let name = $state(script?.name || '');
-  let description = $state(script?.description || '');
-  let command = $state(script?.command || '');
-  let category = $state(script?.category || '');
-  let icon = $state(script?.icon || '');
-  let requiresSudo = $state(script?.requires_sudo || false);
-  let isInteractive = $state(script?.is_interactive || false);
+  // Form state: a draft seeded once from the script being edited.
+  const initial = untrack(() => script);
+  let name = $state(initial?.name || '');
+  let description = $state(initial?.description || '');
+  let command = $state(initial?.command || '');
+  let category = $state(initial?.category || '');
+  let icon = $state(initial?.icon || '');
+  let requiresSudo = $state(initial?.requires_sudo || false);
+  let isInteractive = $state(initial?.is_interactive || false);
   let parameters = $state<ScriptParameter[]>(
-    script ? CustomScriptService.parseParameters(script.parameters_json) : []
+    initial ? CustomScriptService.parseParameters(initial.parameters_json) : []
   );
 
   let saving = $state(false);
@@ -85,7 +79,6 @@
     error = null;
 
     try {
-      const parametersJson = JSON.stringify(parameters);
       if (script) {
         await CustomScriptService.updateScript(script.id, {
           name,

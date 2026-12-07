@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import FaPlus from '~icons/fa6-solid/plus';
   import FaTrash from '~icons/fa6-solid/trash';
   import { Button } from '$lib/components/ui/button';
@@ -26,7 +27,7 @@
     showAddButton = true,
   }: Props = $props();
 
-  let subtask = $state<GeneratedSubtask>({ ...initialSubtask });
+  let subtask = $state<GeneratedSubtask>(untrack(() => ({ ...initialSubtask })));
   let isAdding = $state(false);
 
   // Sync with external updates

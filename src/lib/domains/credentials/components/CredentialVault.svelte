@@ -43,7 +43,6 @@
 
   let searchQuery = $state('');
   let selectedType = $state<CredentialType | null>(null);
-  let selectedTags = $state<string[]>([]);
   let showForm = $state(false);
   let editingCredential = $state<Credential | null>(null);
 
@@ -100,11 +99,6 @@
   function handleTypeFilter(type: CredentialType | null) {
     selectedType = type;
     credentialActions.setSelectedType(type);
-  }
-
-  function handleTagFilter(tags: string[]) {
-    selectedTags = tags;
-    credentialActions.setSelectedTags(tags);
   }
 
   function handleCreateCredential() {

@@ -6,8 +6,7 @@
   import { Input } from '$lib/components/ui/input';
   import { Button } from '$lib/components/ui/button';
   import { ScrollArea } from '$lib/components/ui/scroll-area';
-  import { onMount } from 'svelte';
-  import { get } from 'svelte/store';
+  import { onMount, untrack } from 'svelte';
 
   interface Props {
     commands: Command[];
@@ -16,7 +15,8 @@
 
   let { commands, onClose }: Props = $props();
 
-  const palette = useCommandPalette({ commands });
+  // The hook copies the list once, so later changes to `commands` are not picked up.
+  const palette = useCommandPalette({ commands: untrack(() => commands) });
 
   // Extract stores for easier access
   const isOpenStore = palette.isOpen;
@@ -24,7 +24,7 @@
   const selectedIndexStore = palette.selectedIndex;
   const filteredCommandsStore = palette.filteredCommands;
 
-  let inputElement: HTMLInputElement | null = null;
+  let inputElement = $state<HTMLInputElement | null>(null);
 
   // Handle keyboard events
   function handleKeydown(event: KeyboardEvent) {

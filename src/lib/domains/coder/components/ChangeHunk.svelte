@@ -42,6 +42,8 @@
   landed on the focus handler and silently did nothing (QA-083).
   `aria-label` keeps the name off the children either way.
 -->
+<!-- A focusable group around real buttons: an interactive role here would nest controls (QA-083). -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
   data-hunk-id="{changeId}:{h.index}"
   role="group"

@@ -71,7 +71,7 @@
   let taskUi = $derived(ui);
 
   // Drag and drop state
-  let dragDropState = $state(createDragDropState());
+  const dragDropState = $state(createDragDropState());
 
   function getTaskSubtasks(taskId: string): Task[] {
     return taskUi.tasks.filter((task) => task.parentId === taskId);
@@ -83,7 +83,7 @@
       return;
     }
     try {
-      await taskActions.updateTask(taskId, { status: newStatus as any });
+      await taskActions.updateTask(taskId, { status: newStatus as TaskStatus });
     } catch (error) {
       console.error('Failed to move task:', error);
       toastActions.error(

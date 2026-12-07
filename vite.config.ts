@@ -52,15 +52,11 @@ export default defineConfig({
         pages: process.env.VITE_BUILD_OUT_DIR,
         assets: process.env.VITE_BUILD_OUT_DIR,
       }),
-      // Kit writes these into its generated tsconfig, which is what gives
-      // svelte-check the same `@` / `$lib` resolution Vite has below.
-      alias: { '@': 'src', $lib: 'src/lib' },
     }),
   ],
 
   resolve: {
     alias: {
-      '@': resolve(__dirname, 'src'),
       $lib: resolve(__dirname, 'src/lib'),
     },
   },

@@ -21,7 +21,6 @@
   import { taskActions } from '../stores/taskStore';
   import { taskUi } from '../state/taskUi.svelte';
   import type { TaskFilters, SavedView } from '../types';
-  import Icon from '@iconify/svelte';
 
   interface Props {
     onViewChange?: (filters: TaskFilters) => void;

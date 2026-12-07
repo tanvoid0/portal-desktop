@@ -481,16 +481,38 @@ async function local(bridge: Bridge, cmd: string, args: Record<string, unknown>)
  * (no CORS layer on the daemon, so any other origin's `fetch` fails before it leaves). */
 export let isBrowserClient = false;
 
-/** Installs `window.__TAURI_INTERNALS__` when this is the thin-client build and nothing
- * is there already — i.e. never on the real Android Tauri runtime. Call once, as early
- * as possible (before any `invoke()`/`listen()` can fire). */
+/** The desktop build opened in a plain browser (`pnpm dev`): there is no Rust behind it,
+ * but `@tauri-apps/api` reads `__TAURI_INTERNALS__` unchecked. This stands in just enough
+ * for listeners to subscribe to nothing and `invoke()` to reject with the reason.
+ * `__PORTAL_NO_BACKEND__` keeps `isTauriEnvironment()` false. */
+function installNoBackendStub(): void {
+  let id = 0;
+  Object.assign(window, {
+    __PORTAL_NO_BACKEND__: true,
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+    __TAURI_INTERNALS__: {
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+      transformCallback: () => ++id,
+      unregisterCallback: () => {},
+      invoke: (cmd: string) =>
+        /^plugin:(event\||[\w-]+\|(register|remove)_?[lL]istener)/.test(cmd)
+          ? Promise.resolve(++id)
+          : Promise.reject(new Error(`"${cmd}" needs the desktop app (pnpm tauri:dev)`)),
+    },
+  });
+}
+
+/** Installs `window.__TAURI_INTERNALS__` when nothing is there already — i.e. never on a
+ * real Tauri runtime: the full shim in the thin-client build, the no-backend stub
+ * otherwise. Call once, as early as possible (before any `invoke()`/`listen()` can fire). */
 export function installBrowserShim(): void {
-  if (!isMobileShell) return;
+  if (typeof window === 'undefined') return;
   const w = window as unknown as {
     __TAURI_INTERNALS__?: unknown;
     __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown;
   };
   if (w.__TAURI_INTERNALS__) return;
+  if (!isMobileShell) return installNoBackendStub();
   isBrowserClient = true;
 
   const bridge = new Bridge();

@@ -29,15 +29,18 @@ export default defineConfig(
       // see: https://typescript-eslint.io/troubleshooting/faqs/eslint/#i-get-errors-from-the-no-undef-rule-about-global-variables-not-being-defined-even-though-there-are-no-typescript-errors
       'no-undef': 'off',
       // Rules from logs-explorer project for better code quality
+      // `pnpm lint` runs with --max-warnings 0, so a warning fails it too.
+      // A leading `_` marks a binding that has to exist but is never read.
       '@typescript-eslint/no-unused-vars': [
-        // This repo has a lot of intentionally unused imports/vars in router
-        // pages/components. Treat as warnings so lint remains actionable.
         'warn',
-        { argsIgnorePattern: '^_' },
+        {
+          argsIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+          ignoreRestSiblings: true,
+        },
       ],
       '@typescript-eslint/no-explicit-any': 'warn',
-      // This repo has many patterns where values are conditionally re-assigned.
-      // Downgrade to warning so eslint stays useful without forcing massive refactors.
       'prefer-const': 'warn',
       'no-var': 'error',
 
@@ -75,6 +78,14 @@ export default defineConfig(
         extraFileExtensions: ['.svelte'],
         parser: ts.parser,
       },
+    },
+  },
+  {
+    // The core rule reports `let { a, b } = $props()`; the Svelte one knows runes.
+    files: ['**/*.svelte', '**/*.svelte.ts', '**/*.svelte.js'],
+    rules: {
+      'prefer-const': 'off',
+      'svelte/prefer-const': 'warn',
     },
   },
   {

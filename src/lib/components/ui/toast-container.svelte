@@ -26,7 +26,7 @@
     'bottom-right': 'bottom-4 right-4',
   };
 
-  const positionClasses = positionConfig[position];
+  const positionClasses = $derived(positionConfig[position]);
 </script>
 
 <!-- Toast Container -->

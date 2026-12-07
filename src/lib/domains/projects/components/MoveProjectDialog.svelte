@@ -31,7 +31,6 @@
     cancelProjectMoveMutation,
     removeMovedSourceMutation,
   } from '../queries/projectMoveQueries';
-  import { fmtBytes } from '$lib/domains/disk/utils';
   import { confirmAction } from '$lib/utils/confirm';
   import { toast } from '$lib/utils/toast';
 

@@ -1,14 +1,17 @@
 <!-- Pod overview: metrics, info, containers, raw metadata -->
 <script lang="ts">
   import type { ICloudResource } from '$lib/domains/cloud/core/types';
+  import type { ContainerInfo } from '$lib/domains/cloud/providers/gcp/GCPTypes';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Badge } from '$lib/components/ui/badge';
-  import MetricsDisplay from '$lib/domains/cloud/components/MetricsDisplay.svelte';
+  import MetricsDisplay, {
+    type Metrics,
+  } from '$lib/domains/cloud/components/MetricsDisplay.svelte';
 
   interface Props {
     pod: ICloudResource;
-    containers: any[];
-    podMetrics: any | null;
+    containers: (Partial<ContainerInfo> & { restartCount?: number })[];
+    podMetrics: Metrics | null;
     metricsLoading: boolean;
   }
   let { pod, containers, podMetrics, metricsLoading }: Props = $props();

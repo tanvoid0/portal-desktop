@@ -3,7 +3,6 @@
   import { automationStore } from '../stores/automationStore';
   import type { AvailableWorkflow, WorkflowResult } from '../types';
   import { Button } from '$lib/components/ui/button';
-  import { Badge } from '$lib/components/ui/badge';
   import { Alert, AlertDescription } from '$lib/components/ui/alert';
   import Play from '~icons/fa6-solid/play';
   import Loader2 from '~icons/fa6-solid/spinner';

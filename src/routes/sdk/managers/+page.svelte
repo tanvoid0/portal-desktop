@@ -46,7 +46,7 @@
 
   let installingManager = $state<string | null>(null);
   let uninstallingManager = $state<string | null>(null);
-  let installError = $state<Record<string, string>>({});
+  const installError = $state<Record<string, string>>({});
 
   async function installManager(manager: SDKManagerInfo) {
     if (!manager.install_available) {

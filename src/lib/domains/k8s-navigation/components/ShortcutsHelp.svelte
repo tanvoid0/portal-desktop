@@ -6,7 +6,7 @@
     ACTION_SHORTCUTS,
     RESOURCE_TYPE_SHORTCUTS,
   } from '../utils/keyboardConstants';
-  import { formatShortcut, parseShortcut } from '../utils/shortcutParser';
+  import { formatShortcut } from '../utils/shortcutParser';
 
   interface ShortcutGroup {
     title: string;

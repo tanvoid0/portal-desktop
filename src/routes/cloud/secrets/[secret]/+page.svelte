@@ -4,7 +4,7 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { ResourceDetail } from '$lib/domains/cloud/state/resourceDetail.svelte';
-  import { ResourceType } from '$lib/domains/cloud/core/types';
+  import { ResourceType, type ICloudResource } from '$lib/domains/cloud/core/types';
   import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
@@ -13,7 +13,6 @@
   import Eye from '~icons/fa6-solid/eye';
   import EyeOff from '~icons/fa6-solid/eye-slash';
   import { k8sResourceService } from '$lib/domains/cloud/services/k8sResourceService';
-  import Loading from '$lib/components/ui/loading.svelte';
   import { PageLoading, PageError } from '$lib/components/shell';
   import { toastActions } from '$lib/utils/toast';
   import { confirmAction } from '$lib/utils/confirm';
@@ -21,8 +20,18 @@
   import ResourceDetailHeader from '$lib/domains/cloud/components/ResourceDetailHeader.svelte';
   import LabelsCard from '$lib/domains/cloud/components/LabelsCard.svelte';
 
+  type SecretResource = ICloudResource & {
+    metadata: {
+      type?: string;
+      data?: Record<string, string>;
+      dataCount?: number;
+      age?: string;
+      labels?: Record<string, string>;
+    };
+  };
+
   const r = new ResourceDetail(ResourceType.SECRET, 'Secret', () => page.params.secret);
-  const secret = $derived(r.resource);
+  const secret = $derived(r.resource as SecretResource | null);
   let showSecretValues = $state<Record<string, boolean>>({});
 
   onMount(r.load);
@@ -57,7 +66,7 @@
       // We need to decode it to show the actual value
       const decoded = atob(base64);
       return decoded;
-    } catch (error) {
+    } catch {
       return '[Decode Error]';
     }
   }

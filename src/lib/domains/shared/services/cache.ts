@@ -3,7 +3,7 @@
  * Provides TTL-based caching with automatic cleanup
  */
 
-export interface CacheEntry<T = any> {
+export interface CacheEntry<T = unknown> {
   value: T;
   expiresAt: number;
   createdAt: number;

@@ -48,9 +48,9 @@ export interface ProcessedSDKConfig {
     path_patterns: string[];
     version_file_patterns: string[];
   };
-  category_features: any;
-  environment_variables: any;
-  service_config: any;
+  category_features: Record<string, unknown> | null;
+  environment_variables: Record<string, unknown> | null;
+  service_config: Record<string, unknown> | null;
   sdk_installed: boolean;
   sdk_version: string | null;
   service_running: boolean | null;

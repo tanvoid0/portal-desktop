@@ -7,11 +7,9 @@
   import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Badge } from '$lib/components/ui/badge';
-  import Loading from '$lib/components/ui/loading.svelte';
   import { PageLoading, PageError } from '$lib/components/shell';
   import ResourceYamlTab from '$lib/domains/cloud/components/ResourceYamlTab.svelte';
   import ResourceDetailHeader from '$lib/domains/cloud/components/ResourceDetailHeader.svelte';
-  import { k8sResourceService } from '$lib/domains/cloud/services/k8sResourceService';
 
   const r = new ResourceDetail(ResourceType.CRONJOB, 'CronJob', () => page.params.cronjob);
   const cronJob = $derived(r.resource);

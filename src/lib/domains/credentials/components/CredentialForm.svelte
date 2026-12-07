@@ -3,6 +3,7 @@
 -->
 
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { credentialService } from '../services/credentialService';
   import { logger } from '$lib/domains/shared';
   import { toast } from '$lib/utils/toast';
@@ -47,12 +48,13 @@
   let error = $state<string | null>(null);
   let validationErrors = $state<string[]>([]);
 
-  // Form state
-  let name = $state(credential?.name || initialName);
-  let type = $state<CredentialType>(credential?.type || CredentialType.OTHER);
-  let description = $state(credential?.description || '');
-  let value = $state(initialValue);
-  let tags = $state<string[]>(credential?.tags || []);
+  // Form drafts, seeded once from the props; the effect below re-seeds on a new credential.
+  const initial = untrack(() => credential);
+  let name = $state(initial?.name || untrack(() => initialName));
+  let type = $state<CredentialType>(initial?.type || CredentialType.OTHER);
+  let description = $state(initial?.description || '');
+  let value = $state(untrack(() => initialValue));
+  let tags = $state<string[]>(initial?.tags || []);
   let expiresAt = $state<string>('');
   let metadata = $state<Partial<CredentialMetadata>>({});
 

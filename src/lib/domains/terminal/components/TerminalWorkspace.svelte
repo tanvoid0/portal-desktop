@@ -66,13 +66,13 @@
   const tabs = $derived($terminalStore.tabs.filter(tabFilter));
   const activeTabId = $derived($terminalStore.activeTabId);
 
-  const widgetToggles: Array<{ id: WidgetId; label: string; icon: typeof Blocks }> = [
+  const widgetToggles: Array<{ id: WidgetId; label: string; icon: typeof Blocks }> = $derived([
     { id: 'blocks', label: 'Blocks', icon: Blocks },
     { id: 'ai', label: 'AI', icon: Bot },
     { id: 'notes', label: 'Notes', icon: StickyNote },
     ...(showLauncher ? [{ id: 'launcher' as WidgetId, label: 'Launcher', icon: Rocket }] : []),
     ...(showHistory ? [{ id: 'history' as WidgetId, label: 'History', icon: History }] : []),
-  ];
+  ]);
 
   function createNewTerminalTab(shellCommand?: string) {
     if (onNewTabOverride) {
@@ -140,7 +140,7 @@
   // Mount a tab's session on first activation only. Restored background tabs sit
   // in display:none (0x0), so xterm/PTY would start at 80x24 and ConPTY reflows
   // garbage into the prompt when the tab is first shown and resized.
-  let visited = $state<Record<string, boolean>>({});
+  const visited = $state<Record<string, boolean>>({});
   $effect(() => {
     if (activeTabId && !visited[activeTabId]) visited[activeTabId] = true;
   });
@@ -148,7 +148,7 @@
   let pendingCommand = $state<string | null>(null);
   /** Only this tab gets `pendingCommand`, or any tab first shown later would re-run it. */
   let pendingCommandTabId = $state<string | null>(null);
-  let sessionRefs = $state<Record<string, ReturnType<typeof TerminalSession> | null>>({});
+  const sessionRefs = $state<Record<string, ReturnType<typeof TerminalSession> | null>>({});
 
   onMount(() => {
     commandBlockStore.startShellIntegrationListener();

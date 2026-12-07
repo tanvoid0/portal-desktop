@@ -43,7 +43,7 @@ function fromInvokeSession(raw: Record<string, unknown>): TerminalSession {
 }
 
 function createSessionStore() {
-  const { subscribe, set, update } = writable<SessionState>(initialState);
+  const { subscribe, update } = writable<SessionState>(initialState);
 
   return {
     subscribe,

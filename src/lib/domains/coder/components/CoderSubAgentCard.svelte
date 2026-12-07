@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
   import ChevronRight from '~icons/fa6-solid/chevron-right';
   import FolderGit2 from '~icons/fa6-solid/folder-tree';

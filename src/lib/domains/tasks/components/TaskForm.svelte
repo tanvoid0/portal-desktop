@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import { Card, CardContent } from '$lib/components/ui/card';
@@ -12,6 +13,7 @@
     UpdateTaskRequest,
     TaskStatus,
     TaskPriority,
+    RecurringTask,
   } from '../types';
   import { TASK_STATUS_OPTIONS, TASK_PRIORITY_OPTIONS, TASK_TYPE_OPTIONS } from '../types';
   import { ResourceType } from '$lib/domains/shared/types/resourceType';
@@ -35,32 +37,35 @@
 
   let { task, onSave, onCancel, parentId, defaultProjectId }: Props = $props();
 
-  // Form state
-  let title = $state(task?.title || '');
-  let description = $state(task?.description || '');
-  let status = $state<TaskStatus>(task?.status || 'pending');
-  let priority = $state<TaskPriority>(task?.priority || 'medium');
-  let type = $state(task?.type || '');
-  let dueDate = $state(task?.dueDate ? task.dueDate.toISOString().split('T')[0] : '');
+  // Form drafts, seeded once: a refetch of the task must not overwrite what is being typed.
+  const initial = untrack(() => task);
+  let title = $state(initial?.title || '');
+  let description = $state(initial?.description || '');
+  let status = $state<TaskStatus>(initial?.status || 'pending');
+  let priority = $state<TaskPriority>(initial?.priority || 'medium');
+  let type = $state(initial?.type || '');
+  let dueDate = $state(initial?.dueDate ? initial.dueDate.toISOString().split('T')[0] : '');
 
   // New advanced fields
-  let estimatedTime = $state(task?.estimatedTime || 0);
-  let actualTime = $state(task?.actualTime || 0);
-  let tags = $state<string[]>(task?.tags || []);
-  let assignee = $state(task?.assignee || '');
-  let recurringPattern = $state(task?.recurring?.pattern || '');
-  let recurringInterval = $state(task?.recurring?.interval || 1);
+  let estimatedTime = $state(initial?.estimatedTime || 0);
+  let actualTime = $state(initial?.actualTime || 0);
+  let tags = $state<string[]>(initial?.tags || []);
+  let assignee = $state(initial?.assignee || '');
+  let recurringPattern = $state(initial?.recurring?.pattern || '');
+  let recurringInterval = $state(initial?.recurring?.interval || 1);
   let recurringEndDate = $state(
-    task?.recurring?.endDate ? task.recurring.endDate.toISOString().split('T')[0] : ''
+    initial?.recurring?.endDate ? initial.recurring.endDate.toISOString().split('T')[0] : ''
   );
-  let blockedBy = $state<string[]>(task?.blockedBy || []);
-  let blocks = $state<string[]>(task?.blocks || []);
+  let blockedBy = $state<string[]>(initial?.blockedBy || []);
+  let blocks = $state<string[]>(initial?.blocks || []);
 
   // The task's one link slot holds a project or a document, so choosing one drops the other.
-  let projectId = $state(task ? linkedProjectId(task) : (defaultProjectId ?? ''));
+  let projectId = $state(
+    initial ? linkedProjectId(initial) : (untrack(() => defaultProjectId) ?? '')
+  );
   let linkedDocumentId = $state<number | null>(
-    task?.resourceType === ResourceType.DOCUMENT && task?.resourceId
-      ? parseInt(task.resourceId)
+    initial?.resourceType === ResourceType.DOCUMENT && initial?.resourceId
+      ? parseInt(initial.resourceId)
       : null
   );
 
@@ -130,7 +135,7 @@
         assignee: assignee.trim() || undefined,
         recurring: recurringPattern
           ? {
-              pattern: recurringPattern as any,
+              pattern: recurringPattern as RecurringTask['pattern'],
               interval: recurringInterval,
               endDate: recurringEndDate ? new Date(recurringEndDate) : undefined,
             }

@@ -3,10 +3,7 @@
 
 import type { ICloudProvider } from '../core/types';
 import { CloudProviderType } from '../core/types';
-import { BaseProvider } from '../providers/base/BaseProvider';
-
-// Lazy import providers to avoid circular dependencies
-let GCPProvider: typeof import('../providers/gcp/GCPProvider').GCPProvider;
+import { GCPProvider } from '../providers/gcp/GCPProvider';
 
 export class CloudServiceFactory {
   private static providers = new Map<CloudProviderType, ICloudProvider>();
@@ -29,11 +26,6 @@ export class CloudServiceFactory {
   private static async createProvider(type: CloudProviderType): Promise<ICloudProvider> {
     switch (type) {
       case CloudProviderType.GCP:
-        // Lazy load GCP provider
-        if (!GCPProvider) {
-          const module = await import('../providers/gcp/GCPProvider');
-          GCPProvider = module.GCPProvider;
-        }
         return new GCPProvider();
 
       case CloudProviderType.AWS:

@@ -41,7 +41,7 @@ export function createSvelteTable<TData extends RowData>(
     ...options,
   } as TableOptions<StockFeatures, TData>);
 
-  let state = $state<Partial<TableState<StockFeatures>>>(table.initialState);
+  const state = $state<Partial<TableState<StockFeatures>>>(table.initialState);
 
   function updateOptions() {
     table.setOptions((prev) => {
@@ -98,7 +98,6 @@ export function mergeObjects<Sources extends readonly MaybeThunk<any>[]>(
     },
 
     ownKeys(): (string | symbol)[] {
-      // eslint-disable-next-line svelte/prefer-svelte-reactivity
       const all = new Set<string | symbol>();
       for (const s of sources) {
         const obj = resolve(s);

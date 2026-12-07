@@ -51,7 +51,7 @@
       toast.success(mapping ? 'Mapping updated successfully' : 'Mapping created successfully');
       onSaved();
       open = false;
-    } catch (error: any) {
+    } catch (error) {
       toast.error('Failed to save mapping', error);
     }
   }

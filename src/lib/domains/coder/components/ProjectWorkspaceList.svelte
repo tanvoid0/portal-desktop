@@ -223,7 +223,7 @@
       ...filters,
       project: 'all' as const,
     };
-    let scoped = filterAndSortSessions(raw, scopedFilters, runningThreadIds, queuedCountFor);
+    const scoped = filterAndSortSessions(raw, scopedFilters, runningThreadIds, queuedCountFor);
     // Stable sort: starred sessions float up, the chosen order holds within each half.
     return sortThreadsForWorkspace(scoped, filters.sort as SessionSortKey, runningThreadIds).sort(
       (a, b) => Number(ui.starred.includes(b.id)) - Number(ui.starred.includes(a.id))

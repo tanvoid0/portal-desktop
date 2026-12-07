@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     Collapsible,
     CollapsibleContent,
@@ -39,7 +40,7 @@
     onStopDeployment,
   }: Props = $props();
 
-  let open = $state(defaultOpen);
+  let open = $state(untrack(() => defaultOpen));
 
   const rollup = $derived(computeGroupRollup(group.containers));
   const hasRunning = $derived(rollup.running > 0);

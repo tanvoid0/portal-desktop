@@ -7,7 +7,7 @@
   import { patternCollector } from '$lib/domains/learning';
   import ItemSettings from './shared/ItemSettings.svelte';
   import { languageServiceAdapter } from './shared/serviceAdapters';
-  import type { Language, SuggestedLanguage } from '$lib/domains/languages/types';
+  import type { Language } from '$lib/domains/languages/types';
 
   const config = {
     itemName: 'Language',

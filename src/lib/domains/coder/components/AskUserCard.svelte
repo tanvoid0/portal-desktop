@@ -22,8 +22,8 @@
   const questions = $derived(parseQuestions(call.function.arguments));
 
   let step = $state(0);
-  let picked = $state<string[][]>([]);
-  let other = $state<string[]>([]);
+  const picked = $state<string[][]>([]);
+  const other = $state<string[]>([]);
   let sent = $state<string | null>(null);
 
   const q = $derived(questions[step]);

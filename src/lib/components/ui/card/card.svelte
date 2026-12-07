@@ -1,11 +1,12 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import type { HTMLAttributes } from 'svelte/elements';
-  import { cn, type WithElementRef } from '$lib/utils.js';
+  import { cn } from '$lib/utils.js';
 
   interface Props extends HTMLAttributes<HTMLDivElement> {
     ref?: HTMLDivElement | null;
     class?: string;
-    children?: any;
+    children?: Snippet;
     variant?: 'default' | 'elevated' | 'surface' | 'flat';
     elevation?: 'flat' | 'raised' | 'elevated';
     borderAccent?: 'none' | 'left' | 'top' | 'full';

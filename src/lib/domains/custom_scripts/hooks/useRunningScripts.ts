@@ -3,7 +3,6 @@
  * Supports the same script running multiple times or different scripts running simultaneously
  */
 
-import { TerminalService, type TerminalProcess } from '$lib/domains/terminal';
 import type { CustomScript } from '../services/customScriptService';
 
 export interface RunningScript {

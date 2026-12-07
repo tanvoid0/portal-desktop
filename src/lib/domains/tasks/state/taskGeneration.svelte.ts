@@ -8,6 +8,8 @@ import { goto } from '$app/navigation';
 import {
   aiTaskService,
   type GeneratedTaskStructure,
+  type GeneratedTask,
+  type GeneratedSubtask,
   type ConversationMessage,
   type TaskContext,
 } from '../services/aiTaskService';
@@ -256,7 +258,7 @@ export class TaskGenerationState {
     }
   };
 
-  handleAddTask = async (task: any): Promise<void> => {
+  handleAddTask = async (task: GeneratedTask): Promise<void> => {
     try {
       // If updating existing task, use update instead of create
       if (this.taskId && this.existingTask) {
@@ -308,7 +310,7 @@ export class TaskGenerationState {
     }
   };
 
-  handleAddSubtask = async (index: number, subtask: any) => {
+  handleAddSubtask = async (index: number, subtask: GeneratedSubtask) => {
     if (!this.generatedData) return;
 
     try {
@@ -392,7 +394,6 @@ export class TaskGenerationState {
         }
       }
 
-      const action = this.taskId ? 'Updated' : 'Created';
       const message = this.taskId
         ? `Updated task with ${updatedCount} updated and ${createdCount} new subtask(s)`
         : `Created task with ${this.generatedData.subtasks.length} subtask(s)`;
@@ -414,7 +415,7 @@ export class TaskGenerationState {
     this.customInstruction = instruction;
   };
 
-  handleUpdateMainTask = (task: any) => {
+  handleUpdateMainTask = (task: GeneratedTask) => {
     if (this.generatedData) {
       this.generatedData = {
         ...this.generatedData,
@@ -423,7 +424,7 @@ export class TaskGenerationState {
     }
   };
 
-  handleUpdateSubtask = (index: number, subtask: any) => {
+  handleUpdateSubtask = (index: number, subtask: GeneratedSubtask) => {
     if (this.generatedData) {
       this.generatedData = {
         ...this.generatedData,

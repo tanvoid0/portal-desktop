@@ -31,10 +31,14 @@ export class NetworkService {
   private static getLocalIPFallback(): Promise<string> {
     return new Promise((resolve) => {
       // Try WebRTC method
+      const legacyWindow = window as typeof window & {
+        webkitRTCPeerConnection?: typeof window.RTCPeerConnection;
+        mozRTCPeerConnection?: typeof window.RTCPeerConnection;
+      };
       const RTCPeerConnection =
         window.RTCPeerConnection ||
-        (window as any).webkitRTCPeerConnection ||
-        (window as any).mozRTCPeerConnection;
+        legacyWindow.webkitRTCPeerConnection ||
+        legacyWindow.mozRTCPeerConnection;
 
       if (!RTCPeerConnection) {
         // Fallback to localhost

@@ -1,6 +1,6 @@
 // Hook for table row navigation with keyboard
 
-import { writable, derived, get, type Readable, type Writable } from 'svelte/store';
+import { writable, derived, get, type Readable } from 'svelte/store';
 import { KEY_CODES, VIM_KEYS } from '../utils/keyboardConstants';
 import type { NavigationState } from '../types';
 

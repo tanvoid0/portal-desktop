@@ -271,6 +271,7 @@
                 <!-- Command Preview -->
                 <div
                   class="group relative rounded-md bg-muted p-2"
+                  role="presentation"
                   onclick={(e) => e.stopPropagation()}
                 >
                   <code class="line-clamp-2 font-mono text-xs text-muted-foreground"
@@ -317,6 +318,7 @@
                 <!-- Actions -->
                 <div
                   class="divider-edge-t divider-edge-full flex flex-wrap gap-2 pt-2"
+                  role="presentation"
                   onclick={(e) => e.stopPropagation()}
                 >
                   <Button

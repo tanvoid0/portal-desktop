@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import ChatMarkdown from './ChatMarkdown.svelte';
   import { Button } from '../button';
 
@@ -11,7 +12,7 @@
 
   let { content, defaultView = 'rendered', class: className = '' }: Props = $props();
 
-  let view = $state<'rendered' | 'source'>(defaultView);
+  let view = $state<'rendered' | 'source'>(untrack(() => defaultView));
 </script>
 
 <div class="space-y-2 {className}">

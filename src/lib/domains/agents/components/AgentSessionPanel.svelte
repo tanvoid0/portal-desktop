@@ -3,6 +3,7 @@
      Coder's feed/approval leaves, fed by the thread store (the Timeline tab
      still reads the raw `agent_events`). -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { createQuery } from '@tanstack/svelte-query';
   import { goto } from '$app/navigation';
   import { ScrollArea } from '$lib/components/ui/scroll-area/index.js';
@@ -59,7 +60,7 @@
   let starting = $state(false);
   let draft = $state('');
   // Launch settings for a new run; the model is fixed once the run starts (QA-085).
-  let cwd = $state(initialCwd ?? '');
+  let cwd = $state(untrack(() => initialCwd) ?? '');
   let modelName = $state('');
   let scrollViewport = $state<HTMLElement | null>(null);
   let pinnedToBottom = $state(true);

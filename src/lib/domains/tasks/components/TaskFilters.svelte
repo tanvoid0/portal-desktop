@@ -4,7 +4,6 @@
   import { Card, CardContent } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
-  import Select from '$lib/components/ui/select.svelte';
   import { taskActions } from '../stores/taskStore';
   import { taskUi } from '../state/taskUi.svelte';
   import { taskStatusLabel, type TaskStatus, type TaskPriority } from '../types';

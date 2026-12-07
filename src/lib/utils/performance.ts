@@ -22,7 +22,7 @@ class PerformanceMonitor {
   /**
    * Start timing a performance metric
    */
-  start(name: string, metadata?: Record<string, any>): void {
+  start(name: string, metadata?: Record<string, unknown>): void {
     this.metrics.set(name, {
       name,
       startTime: performance.now(),
@@ -83,7 +83,7 @@ class PerformanceMonitor {
         });
         longTaskObserver.observe({ entryTypes: ['longtask'] });
         this.observers.push(longTaskObserver);
-      } catch (e) {
+      } catch {
         // Long task observer not supported
       }
 
@@ -106,7 +106,7 @@ class PerformanceMonitor {
         });
         layoutShiftObserver.observe({ entryTypes: ['layout-shift'] });
         this.observers.push(layoutShiftObserver);
-      } catch (e) {
+      } catch {
         // Layout shift observer not supported
       }
     }
@@ -176,7 +176,10 @@ export function getMemoryUsage(): {
     return null;
   }
 
-  const memory = (performance as any).memory;
+  // `memory` is Chromium-only and missing from the DOM typings.
+  const { memory } = performance as Performance & {
+    memory: { usedJSHeapSize: number; totalJSHeapSize: number };
+  };
   return {
     used: memory.usedJSHeapSize,
     total: memory.totalJSHeapSize,
@@ -196,7 +199,10 @@ export function getNetworkInfo(): {
     return null;
   }
 
-  const connection = (navigator as any).connection;
+  // The Network Information API is missing from the DOM typings.
+  const { connection } = navigator as Navigator & {
+    connection: { effectiveType: string; downlink: number; rtt: number };
+  };
   return {
     effectiveType: connection.effectiveType,
     downlink: connection.downlink,

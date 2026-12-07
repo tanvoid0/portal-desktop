@@ -11,7 +11,6 @@
   } from '$lib/domains/sdk/services/sdkConfigService';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
-  import { Badge } from '$lib/components/ui/badge';
   import CheckCircle from '~icons/fa6-solid/circle-check';
   import XCircle from '~icons/fa6-solid/circle-xmark';
   import ArrowLeft from '~icons/fa6-solid/arrow-left';

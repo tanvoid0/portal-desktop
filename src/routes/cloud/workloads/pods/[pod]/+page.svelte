@@ -24,17 +24,17 @@
   import PodPortForwardsTab from '$lib/domains/cloud/components/pod/PodPortForwardsTab.svelte';
   import PodExecTab from '$lib/domains/cloud/components/pod/PodExecTab.svelte';
   import PodPortForwardDialog from '$lib/domains/cloud/components/pod/PodPortForwardDialog.svelte';
+  import type { Metrics } from '$lib/domains/cloud/components/MetricsDisplay.svelte';
 
   const r = new ResourceDetail(ResourceType.POD, 'Pod', () => page.params.pod);
   const pod = $derived(r.resource);
 
   let showPortForwardDialog = $state(false);
-  let activePortForwards = $state<any[]>([]);
+  let activePortForwards = $state<PortForwardInfo[]>([]);
   let loadingPortForwards = $state(false);
 
-  let podMetrics = $state<any | null>(null);
+  let podMetrics = $state<Metrics | null>(null);
   let metricsLoading = $state(false);
-  let metricsError = $state<string | null>(null);
 
   onMount(async () => {
     await r.load();
@@ -101,11 +101,8 @@
 
     try {
       metricsLoading = true;
-      metricsError = null;
-      const metrics = await podApi.getMetrics(pod.namespace, pod.name);
-      podMetrics = metrics;
+      podMetrics = (await podApi.getMetrics(pod.namespace, pod.name)) as Metrics;
     } catch (err) {
-      metricsError = err instanceof Error ? err.message : 'Failed to load metrics';
       console.error('Failed to load metrics:', err);
       podMetrics = null;
     } finally {

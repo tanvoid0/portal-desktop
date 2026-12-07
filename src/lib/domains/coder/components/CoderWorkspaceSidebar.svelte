@@ -24,7 +24,6 @@
   let {
     threadId,
     workspaceRoot,
-    workspaceName,
     gitStats = null,
     pendingChangeCount = 0,
     agentChanges = true,

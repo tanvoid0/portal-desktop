@@ -40,7 +40,7 @@
     });
   }
 
-  function splitPane(paneId: string, splitDirection: 'horizontal' | 'vertical') {
+  function splitPane(paneId: string) {
     const paneIndex = panes.findIndex((p) => p.id === paneId);
     if (paneIndex === -1) return;
 
@@ -111,7 +111,7 @@
     </div>
   {:else}
     <!-- Split view -->
-    {#each panes as pane, index (pane.id)}
+    {#each panes as pane (pane.id)}
       <ResizablePane
         {direction}
         initialSize={pane.size}
@@ -127,8 +127,7 @@
             <Button
               variant="ghost"
               size="sm"
-              onclick={() =>
-                splitPane(pane.id, direction === 'horizontal' ? 'vertical' : 'horizontal')}
+              onclick={() => splitPane(pane.id)}
               class="h-6 w-6 p-0"
               title="Split pane"
             >

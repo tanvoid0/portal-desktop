@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
+  import { onMount, type Snippet, untrack } from 'svelte';
   import type { TerminalConfig, TerminalProcess } from '../../types';
   import Terminal from './Terminal.svelte';
   import BlocksView from './BlocksView.svelte';
@@ -37,7 +37,9 @@
   }: Props = $props();
 
   let view = $state<SessionView>(
-    defaultView ?? (shellSupportsIntegration(settings.defaultShell) ? 'blocks' : 'terminal')
+    untrack(
+      () => defaultView ?? (shellSupportsIntegration(settings.defaultShell) ? 'blocks' : 'terminal')
+    )
   );
 
   let terminal = $state<ReturnType<typeof Terminal> | null>(null);

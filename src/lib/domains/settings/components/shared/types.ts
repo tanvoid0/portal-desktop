@@ -2,6 +2,7 @@
  * Shared types for settings components (Languages, Package Managers, Frameworks)
  */
 
+import type { Component } from 'svelte';
 import type { PatternType } from '$lib/domains/learning/types';
 
 /**
@@ -61,7 +62,7 @@ export interface SettingsComponentConfig<T extends BaseItem, TSuggested extends 
   // Display labels
   itemName: string; // e.g., "Language", "Package Manager", "Framework"
   itemNamePlural: string; // e.g., "Languages", "Package Managers", "Frameworks"
-  emptyIcon: any; // Lucide icon component
+  emptyIcon: Component; // Icon component
   emptyMessage: string;
   emptySearchMessage: string;
 

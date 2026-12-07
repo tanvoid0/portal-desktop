@@ -6,7 +6,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { page } from '$app/state';
-  import { invoke } from '@tauri-apps/api/core';
   import { goto } from '$app/navigation';
 
   import {
@@ -24,7 +23,6 @@
   import AlertCircle from '~icons/fa6-solid/circle-exclamation';
   import ArrowLeft from '~icons/fa6-solid/arrow-left';
   import Play from '~icons/fa6-solid/play';
-  import Square from '~icons/fa6-solid/square';
 
   import {
     sdkConfigService,
@@ -33,7 +31,7 @@
 
   import { invokeClient } from '$lib/utils/invokeClient';
   import ModelList from '$lib/components/ModelList.svelte';
-  import ModelTreeList from '$lib/components/ModelTreeList.svelte';
+  import ModelTreeList, { type LibraryModel } from '$lib/components/ModelTreeList.svelte';
   import { PageError, PageHeader, PageLoading } from '$lib/components/shell';
   import { buildTabUrl, resolveUrlTab } from '$lib/utils/url-tabs';
 
@@ -69,11 +67,11 @@
   // Models
   let modelsLoading = $state(false);
   let modelsError = $state<string | null>(null);
-  let models = $state<any[]>([]);
+  let models = $state<unknown[]>([]);
 
   let availableModelsLoading = $state(false);
   let availableModelsError = $state<string | null>(null);
-  let availableModels = $state<Record<string, any[]>>({});
+  let availableModels = $state<Record<string, LibraryModel[]>>({});
 
   // Install progress (UI-side simulation)
   let installingModel = $state<string | null>(null);
@@ -131,7 +129,7 @@
         return;
       }
 
-      const result = await invokeClient.post<any[]>('get_runtime_models', {
+      const result = await invokeClient.post<unknown[]>('get_runtime_models', {
         sdkType: sdkId,
       });
       models = result || [];
@@ -146,7 +144,7 @@
     availableModelsLoading = true;
     availableModelsError = null;
     try {
-      const result = await invokeClient.post<Record<string, any[]>>(
+      const result = await invokeClient.post<Record<string, LibraryModel[]>>(
         'get_runtime_available_models',
         { sdkType: sdkId }
       );

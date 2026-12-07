@@ -31,7 +31,6 @@ import type {
   PipelineExecution,
 } from '$lib/domains/projects/pipelines/types';
 import type {
-  AutomationStepInput,
   ResolveContext,
   ResolvePlanResult,
   ResolvedExecutionStep,

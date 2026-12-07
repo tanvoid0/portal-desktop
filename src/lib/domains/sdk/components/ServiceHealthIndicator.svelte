@@ -11,9 +11,7 @@
   import { Badge } from '$lib/components/ui/badge';
   import { Progress } from '$lib/components/ui/progress';
   import { Button } from '$lib/components/ui/button';
-  import Heart from '~icons/fa6-solid/heart';
   import HeartOff from '~icons/fa6-solid/heart-crack';
-  import Activity from '~icons/fa6-solid/wave-square';
   import MemoryStick from '~icons/fa6-solid/memory';
   import Cpu from '~icons/fa6-solid/microchip';
   import Wifi from '~icons/fa6-solid/wifi';
@@ -34,12 +32,11 @@
 
   interface Props {
     serviceId: string;
-    serviceName: string;
     showDetails?: boolean;
     refreshInterval?: number; // in seconds
   }
 
-  let { serviceId, serviceName, showDetails = false, refreshInterval = 30 }: Props = $props();
+  let { serviceId, showDetails = false, refreshInterval = 30 }: Props = $props();
 
   // State
   let health = $state<HealthData | null>(null);

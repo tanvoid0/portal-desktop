@@ -3,7 +3,7 @@
  * Provides utilities for creating theme-aware component variants
  */
 
-import { tv, type VariantProps } from 'tailwind-variants';
+import { tv } from 'tailwind-variants';
 
 /**
  * Base component styles that all themed components should inherit
@@ -58,7 +58,10 @@ export const sizeVariants = {
 /**
  * Create a themed component variant
  */
-export function createThemedVariant(baseStyles: string, variants: Record<string, any>) {
+export function createThemedVariant(
+  baseStyles: string,
+  variants: Record<string, Record<string, string>>
+) {
   return tv({
     base: `${baseStyles} ${baseComponentStyles.transition}`,
     variants,

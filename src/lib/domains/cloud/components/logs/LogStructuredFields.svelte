@@ -1,7 +1,7 @@
 <!-- Logger / request / HTTP fields extracted from a structured (JSON) log line -->
 <script lang="ts">
   interface Props {
-    fields: Record<string, any>;
+    fields: Record<string, unknown>;
   }
   let { fields }: Props = $props();
 

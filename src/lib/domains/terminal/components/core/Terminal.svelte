@@ -13,7 +13,7 @@
 -->
 <script lang="ts">
   import { generateId } from '$lib/domains/shared/utils';
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import '@xterm/xterm/css/xterm.css';
   import type { ITheme } from '@xterm/xterm';
   import type { TerminalConfig, TerminalProcess } from '../../types';
@@ -64,7 +64,7 @@
     onExit,
   }: Props = $props();
 
-  const resolvedTabId = tabId ?? generateId();
+  const resolvedTabId = untrack(() => tabId) ?? generateId();
 
   let containerEl = $state<HTMLDivElement | null>(null);
   let session = $state<XtermSession | null>(null);

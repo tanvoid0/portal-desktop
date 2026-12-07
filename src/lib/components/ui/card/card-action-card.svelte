@@ -1,6 +1,7 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import type { HTMLAttributes } from 'svelte/elements';
-  import { cn, type WithElementRef } from '$lib/utils.js';
+  import { cn } from '$lib/utils.js';
   import Card from './card.svelte';
   import CardHeader from './card-header.svelte';
   import CardTitle from './card-title.svelte';
@@ -12,7 +13,7 @@
   interface Props extends HTMLAttributes<HTMLDivElement> {
     ref?: HTMLDivElement | null;
     class?: string;
-    children?: any;
+    children?: Snippet;
     title?: string;
     description?: string;
     ctaLabel?: string;

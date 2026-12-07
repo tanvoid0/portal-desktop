@@ -12,7 +12,6 @@
   } from '$lib/domains/sdk/services/sdkConfigService';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
-  import { Badge } from '$lib/components/ui/badge';
   import { Alert, AlertDescription } from '$lib/components/ui/alert';
   import AlertCircle from '~icons/fa6-solid/circle-exclamation';
   import RefreshCw from '~icons/fa6-solid/rotate';

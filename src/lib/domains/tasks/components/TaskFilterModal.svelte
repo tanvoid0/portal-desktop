@@ -1,13 +1,12 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import FaMagnifyingGlass from '~icons/fa6-solid/magnifying-glass';
   import FaFilterCircleXmark from '~icons/fa6-solid/filter-circle-xmark';
   import * as Dialog from '$lib/components/ui/dialog';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import { Label } from '$lib/components/ui/label';
-  import { Badge } from '$lib/components/ui/badge';
   import { Checkbox } from '$lib/components/ui/checkbox';
-  import Select from '$lib/components/ui/select.svelte';
   import Icon from '@iconify/svelte';
   import type { TaskStatus, TaskPriority } from '../types';
 
@@ -37,10 +36,11 @@
     onClearAll,
   }: Props = $props();
 
-  let localSearchQuery = $state(searchQuery);
-  let localStatusFilters = $state([...statusFilters]);
-  let localPriorityFilters = $state([...priorityFilters]);
-  let localTypeFilters = $state([...typeFilters]);
+  // Drafts, seeded once: the parent mounts this modal anew each time it opens.
+  let localSearchQuery = $state(untrack(() => searchQuery));
+  let localStatusFilters = $state(untrack(() => [...statusFilters]));
+  let localPriorityFilters = $state(untrack(() => [...priorityFilters]));
+  let localTypeFilters = $state(untrack(() => [...typeFilters]));
 
   // Available filter options
   const statusOptions: { value: TaskStatus; label: string; icon: string }[] = [

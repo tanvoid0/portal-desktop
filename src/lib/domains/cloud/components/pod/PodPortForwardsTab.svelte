@@ -5,9 +5,10 @@
   import { Badge } from '$lib/components/ui/badge';
   import Network from '~icons/fa6-solid/network-wired';
   import Loading from '$lib/components/ui/loading.svelte';
+  import type { PortForwardInfo } from '$lib/domains/cloud/providers/gcp/GCPTypes';
 
   interface Props {
-    forwards: any[];
+    forwards: PortForwardInfo[];
     loading: boolean;
     onNew: () => void;
     onStop: (id: string) => void;

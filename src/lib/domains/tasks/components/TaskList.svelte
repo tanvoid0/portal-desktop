@@ -69,6 +69,8 @@
   <CardContent class="p-0">
     <div class="divide-y divide-border">
       {#each taskUi.boardTasks as task (task.id)}
+        <!-- A focusable group around real buttons: an interactive role here would nest controls. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
         <div
           onclick={() =>
             taskUi.isMultiSelectMode ? handleTaskSelection(task.id) : handleTaskSelect(task)}
@@ -216,6 +218,8 @@
           {#if getTaskSubtasks(task.id).length > 0}
             <div class="ml-6 space-y-1">
               {#each getTaskSubtasks(task.id) as subtask}
+                <!-- Same as the task row above: a focusable group around a real button. -->
+                <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
                 <div
                   onclick={(e) => {
                     e.stopPropagation();

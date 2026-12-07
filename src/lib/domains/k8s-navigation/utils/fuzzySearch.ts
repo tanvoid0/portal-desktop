@@ -13,7 +13,7 @@ export function fuzzySearch<T>(
   getKeywords?: (item: T) => string[]
 ): SearchResult<T>[] {
   if (!query.trim()) {
-    return items.map((item, index) => ({
+    return items.map((item) => ({
       item,
       score: 1,
       matches: [],

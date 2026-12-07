@@ -3,8 +3,6 @@
 -->
 
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { logger } from '$lib/domains/shared';
   import { DeploymentDashboard } from '$lib/domains/deployments';
 </script>
 

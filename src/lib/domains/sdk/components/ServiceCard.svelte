@@ -15,9 +15,7 @@
   import Settings from '~icons/fa6-solid/gear';
   import Logs from '~icons/fa6-solid/list';
   import ExternalLink from '~icons/fa6-solid/arrow-up-right-from-square';
-  import RefreshCw from '~icons/fa6-solid/rotate';
   import Activity from '~icons/fa6-solid/wave-square';
-  import X from '~icons/fa6-solid/xmark';
   import ServiceLogViewer from './ServiceLogViewer.svelte';
   import ServiceConfigEditor from './ServiceConfigEditor.svelte';
   import ServiceHealthIndicator from './ServiceHealthIndicator.svelte';
@@ -59,23 +57,6 @@
   let showHealth = $state(false);
 
   // Derived state
-  let statusType = $derived.by(() => {
-    switch (service.status) {
-      case 'running':
-        return 'success';
-      case 'stopped':
-        return 'info';
-      case 'error':
-        return 'error';
-      case 'starting':
-        return 'warning';
-      case 'stopping':
-        return 'warning';
-      default:
-        return 'info';
-    }
-  });
-
   let statusColor = $derived.by(() => {
     switch (service.status) {
       case 'running':
@@ -302,11 +283,6 @@
     <Dialog.Header>
       <Dialog.Title>Health Status: {service.name}</Dialog.Title>
     </Dialog.Header>
-    <ServiceHealthIndicator
-      serviceId={service.id}
-      serviceName={service.name}
-      showDetails={true}
-      refreshInterval={10}
-    />
+    <ServiceHealthIndicator serviceId={service.id} showDetails={true} refreshInterval={10} />
   </Dialog.Content>
 </Dialog.Root>

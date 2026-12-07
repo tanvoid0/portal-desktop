@@ -47,7 +47,7 @@
     if (Array.isArray(container.ports)) {
       if (container.ports.length === 0) return '—';
       return container.ports
-        .map((p: any) => {
+        .map((p) => {
           if (typeof p === 'string') return p;
           return `${p.hostPort || ''}:${p.containerPort || ''}`;
         })

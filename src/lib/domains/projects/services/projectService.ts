@@ -75,28 +75,6 @@ export function extractContext(
   return parts.length > 0 ? parts.join('_') : 'global';
 }
 
-/**
- * Get context hierarchy (most specific to least specific)
- * For better pattern matching across similar contexts
- */
-function getContextHierarchy(context: string): string[] {
-  const parts = context.split('_');
-  const hierarchy: string[] = [];
-
-  // Build increasingly general contexts
-  for (let i = 1; i <= parts.length; i++) {
-    const partial = parts.slice(0, i).join('_');
-    hierarchy.push(partial);
-  }
-
-  // Always include global as fallback
-  if (!hierarchy.includes('global')) {
-    hierarchy.push('global');
-  }
-
-  return hierarchy;
-}
-
 class ProjectService {
   private initialized = false;
 

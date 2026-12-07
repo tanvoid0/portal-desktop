@@ -37,6 +37,20 @@ export interface WorkflowPlanStep {
   needs: string[];
 }
 
+/** The snake_case spelling of the same fields, which the mapper still accepts. */
+type SnakeCaseExecution = Partial<{
+  block_id: string | null;
+  working_directory: string | null;
+  exit_code: number | null;
+  started_at: string;
+  finished_at: string | null;
+  triggered_by: string;
+  workflow_run_id: string | null;
+  workflow_id: string | null;
+  step_id: string | null;
+  workflow_plan: WorkflowPlanStep[] | null;
+}>;
+
 export interface ExecuteScriptParams {
   blockId?: string;
   command: string;
@@ -316,7 +330,9 @@ class ScriptExecutionService {
   /**
    * Map backend response to frontend interface (handle snake_case to camelCase)
    */
-  private mapExecutionResponse(execution: any): ScriptExecutionInfo {
+  private mapExecutionResponse(
+    execution: ScriptExecutionInfo & SnakeCaseExecution
+  ): ScriptExecutionInfo {
     return {
       id: execution.id,
       blockId: execution.block_id ?? execution.blockId ?? null,

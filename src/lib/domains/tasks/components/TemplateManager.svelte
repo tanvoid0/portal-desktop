@@ -33,8 +33,6 @@
   let { onApplyTemplate }: Props = $props();
 
   let showCreateDialog = $state(false);
-  let showEditDialog = $state(false);
-  let editingTemplate: TaskTemplate | null = $state(null);
 
   // Template form state
   let templateName = $state('');
@@ -44,7 +42,6 @@
   let templateType = $state('');
   let templateTags = $state<string[]>([]);
   let templateEstimatedTime = $state(0);
-  let templateAssignee = $state('');
 
   // Tag management
   let newTag = $state('');
@@ -93,7 +90,6 @@
   }
 
   function editTemplate(template: TaskTemplate) {
-    editingTemplate = template;
     templateName = template.name;
     templateDescription = template.description || '';
     templateStatus = template.defaultStatus;
@@ -101,29 +97,6 @@
     templateType = template.defaultType || '';
     templateTags = template.defaultTags || [];
     templateEstimatedTime = template.defaultEstimatedTime || 0;
-    templateAssignee = '';
-    showEditDialog = true;
-  }
-
-  function updateTemplate() {
-    if (!editingTemplate) return;
-
-    const updatedTemplate: TaskTemplate = {
-      ...editingTemplate,
-      name: templateName.trim(),
-      description: templateDescription.trim() || undefined,
-      defaultStatus: templateStatus,
-      defaultPriority: templatePriority,
-      defaultType: templateType || undefined,
-      defaultTags: templateTags.length > 0 ? templateTags : undefined,
-      defaultEstimatedTime: templateEstimatedTime || undefined,
-      updatedAt: new Date(),
-    };
-
-    taskActions.updateTemplate(updatedTemplate);
-    resetForm();
-    showEditDialog = false;
-    editingTemplate = null;
   }
 
   function deleteTemplate(templateId: string) {
@@ -138,7 +111,6 @@
     templateType = '';
     templateTags = [];
     templateEstimatedTime = 0;
-    templateAssignee = '';
     newTag = '';
   }
 </script>

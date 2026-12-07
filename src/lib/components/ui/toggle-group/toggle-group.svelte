@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import { getContext, setContext } from 'svelte';
+  import { getContext, setContext, untrack } from 'svelte';
   import type { VariantProps } from 'tailwind-variants';
   import { toggleVariants } from '$lib/components/ui/toggle/index.js';
 
@@ -32,11 +32,7 @@
     ...restProps
   }: ToggleGroupPrimitive.RootProps & ToggleVariants & { spacing?: number } = $props();
 
-  setToggleGroupCtx({
-    variant,
-    size,
-    spacing,
-  });
+  setToggleGroupCtx(untrack(() => ({ variant, size, spacing })));
 </script>
 
 <!--

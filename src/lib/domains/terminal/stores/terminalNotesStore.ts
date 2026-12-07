@@ -30,7 +30,7 @@ function createTerminalNotesStore() {
           ...state,
           [tabId]: markdown || '',
         }));
-      } catch (e) {
+      } catch {
         // If no row exists yet, treat as empty note.
         update((state) => ({
           ...state,
@@ -53,7 +53,7 @@ function createTerminalNotesStore() {
           data: { tabId, markdown },
         });
         loadedTabs.add(tabId);
-      } catch (e) {
+      } catch {
         // Keep local cache; user can retry on next input.
         update((state) => ({
           ...state,

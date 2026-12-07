@@ -3,8 +3,7 @@
  */
 
 import { writable, derived } from 'svelte/store';
-import type { PipelineExecution, StepExecution } from '../types';
-import { executionService } from '../services/executionService';
+import type { PipelineExecution } from '../types';
 
 interface ExecutionState {
   executions: Map<string, PipelineExecution>; // executionId -> execution

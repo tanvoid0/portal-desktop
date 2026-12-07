@@ -4,22 +4,31 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { ResourceDetail } from '$lib/domains/cloud/state/resourceDetail.svelte';
-  import { ResourceType } from '$lib/domains/cloud/core/types';
+  import { ResourceType, type ICloudResource } from '$lib/domains/cloud/core/types';
   import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
-  import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
   import ArrowLeft from '~icons/fa6-solid/arrow-left';
   import RefreshCw from '~icons/fa6-solid/rotate';
-  import { k8sResourceService } from '$lib/domains/cloud/services/k8sResourceService';
-  import Loading from '$lib/components/ui/loading.svelte';
   import { PageError, PageHeader, PageLoading } from '$lib/components/shell';
   import InfoCard from '$lib/domains/cloud/components/InfoCard.svelte';
   import ResourceYamlTab from '$lib/domains/cloud/components/ResourceYamlTab.svelte';
   import LabelsCard from '$lib/domains/cloud/components/LabelsCard.svelte';
 
   const daemonSetName = $derived(page.params.daemonset);
+  type DaemonSetResource = ICloudResource & {
+    metadata: {
+      desired?: number;
+      current?: number;
+      ready?: number;
+      up_to_date?: number;
+      available?: number;
+      age?: string;
+      labels?: Record<string, string>;
+    };
+  };
+
   const r = new ResourceDetail(ResourceType.DAEMONSET, 'DaemonSet', () => page.params.daemonset);
-  const daemonSet = $derived(r.resource);
+  const daemonSet = $derived(r.resource as DaemonSetResource | null);
 
   onMount(r.load);
 

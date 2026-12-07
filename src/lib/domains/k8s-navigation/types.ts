@@ -1,5 +1,7 @@
 // TypeScript types for k8s-navigation domain
 
+import type { ICloudResource } from '$lib/domains/cloud/core/types';
+
 export interface KeyboardShortcut {
   key: string;
   modifiers?: {
@@ -32,8 +34,8 @@ export interface ResourceAction {
   key: string;
   label: string;
   shortcut: string;
-  action: (resource: any) => void | Promise<void>;
-  enabled?: (resource: any) => boolean;
+  action: (resource: ICloudResource) => void | Promise<void>;
+  enabled?: (resource: ICloudResource) => boolean;
 }
 
 export interface NamespaceOption {

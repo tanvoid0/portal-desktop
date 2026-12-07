@@ -29,8 +29,8 @@
    * pairing_service.rs); a QR-minted or pending grant isn't one of them. */
   const EDITABLE = new Set(['temporary', 'long_term', 'until_revoked']);
 
-  let selected = $state<string[]>([...device.capabilities]);
-  let lifetime = $state<ApprovalType>(device.approval_type as ApprovalType);
+  let selected = $state<string[]>(untrack(() => [...device.capabilities]));
+  let lifetime = $state<ApprovalType>(untrack(() => device.approval_type as ApprovalType));
   let busy = $state(false);
 
   // Reopening on a device whose grant changed elsewhere must not show stale

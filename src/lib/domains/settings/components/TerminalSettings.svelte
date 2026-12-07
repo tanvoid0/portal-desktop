@@ -16,10 +16,10 @@
     onUpdate: (updates: Partial<TerminalSettings>) => void;
   }
 
-  let { settings, onUpdate }: Props = $props();
+  let { settings: provided, onUpdate }: Props = $props();
 
-  if (!settings) {
-    settings = {
+  const settings = $derived<TerminalSettings>(
+    provided ?? {
       fontFamily: 'monaco',
       fontSize: 14,
       lineHeight: 1.2,
@@ -59,8 +59,8 @@
       },
       encoding: 'utf-8',
       locale: 'en_US.UTF-8',
-    };
-  }
+    }
+  );
 
   const availableFonts = settingsService.getAvailableFonts();
   const availableThemes = settingsService.getAvailableTerminalThemes();

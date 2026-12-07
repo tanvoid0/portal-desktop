@@ -1,5 +1,6 @@
 <!-- Edit one variable's value in one .env file. -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     Dialog,
     DialogContent,
@@ -20,7 +21,7 @@
 
   const { envKey, fileName, value, onSubmit, onClose }: Props = $props();
 
-  let draft = $state(value);
+  let draft = $state(untrack(() => value));
   let busy = $state(false);
 
   async function submit() {

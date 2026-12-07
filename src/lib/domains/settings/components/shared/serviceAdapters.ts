@@ -2,7 +2,7 @@
  * Service adapters to normalize different group structures to BaseItemGroup
  */
 
-import type { BaseItem, BaseSuggestedItem, BaseItemGroup, ItemService } from './types';
+import type { BaseItemGroup, ItemService } from './types';
 import type { Language, LanguageGroup, SuggestedLanguage } from '$lib/domains/languages/types';
 import type {
   PackageManager,

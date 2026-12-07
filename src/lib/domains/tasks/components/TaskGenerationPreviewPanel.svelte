@@ -1,6 +1,10 @@
 <script lang="ts">
   import { Badge } from '$lib/components/ui/badge';
-  import type { GeneratedTaskStructure } from '../services/aiTaskService';
+  import type {
+    GeneratedSubtask,
+    GeneratedTask,
+    GeneratedTaskStructure,
+  } from '../services/aiTaskService';
   import type { TaskStatus } from '../types';
   import TaskPreviewCard from './TaskPreviewCard.svelte';
   import TaskPreviewList from './TaskPreviewList.svelte';
@@ -9,10 +13,10 @@
     data: GeneratedTaskStructure;
     originalStatus?: TaskStatus;
     isUpdateMode: boolean;
-    onUpdateMain: (task: any) => void;
-    onUpdateSubtask: (index: number, subtask: any) => void;
-    onAdd: (task: any) => Promise<void>;
-    onAddSubtask: (index: number, subtask: any) => void;
+    onUpdateMain: (task: GeneratedTask) => void;
+    onUpdateSubtask: (index: number, subtask: GeneratedSubtask) => void;
+    onAdd: (task: GeneratedTask) => Promise<void>;
+    onAddSubtask: (index: number, subtask: GeneratedSubtask) => void;
     onAddAll: () => void;
   }
   let {

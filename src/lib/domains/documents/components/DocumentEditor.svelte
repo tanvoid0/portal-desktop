@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import FaPlus from '~icons/fa6-solid/plus';
   import FaXmark from '~icons/fa6-solid/xmark';
   import { Button } from '$lib/components/ui/button';
@@ -9,7 +10,6 @@
   import { Badge } from '$lib/components/ui/badge';
   import { Separator } from '$lib/components/ui/separator';
   import { Checkbox } from '$lib/components/ui/checkbox';
-  import Select from '$lib/components/ui/select.svelte';
   import { documentActions } from '../stores/documentStore';
   import { toastActions } from '$lib/utils/toast';
   import type { Document } from '../types';
@@ -24,13 +24,14 @@
 
   let { document, onSave, onCancel, initialTitle, initialContent }: Props = $props();
 
-  // Form state
-  let title = $state(document?.title || initialTitle || '');
-  let content = $state(document?.content || initialContent || '');
-  let contentDraft = $state(document?.contentDraft || '');
-  let isArchived = $state(document?.isArchived || false);
-  let tags = $state<string[]>(document?.tags || []);
-  let isDraft = $state(document?.isDraft || false);
+  // Form drafts, seeded once from the props: a new prop value must not overwrite typing.
+  const initial = untrack(() => document);
+  let title = $state(initial?.title || untrack(() => initialTitle) || '');
+  let content = $state(initial?.content || untrack(() => initialContent) || '');
+  let contentDraft = $state(initial?.contentDraft || '');
+  let isArchived = $state(initial?.isArchived || false);
+  let tags = $state<string[]>(initial?.tags || []);
+  const isDraft = $state(initial?.isDraft || false);
 
   // UI state
   let isSaving = $state(false);

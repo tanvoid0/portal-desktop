@@ -44,7 +44,7 @@ export function loadTemplatesFromStorage(): InstructionTemplate[] {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored) {
       const parsed = JSON.parse(stored);
-      return parsed.map((t: any) => ({
+      return parsed.map((t: InstructionTemplate) => ({
         ...t,
         createdAt: new Date(t.createdAt),
       }));

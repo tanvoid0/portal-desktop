@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { terminalStore, terminalActions, tabCount } from '../stores/terminalStore';
+  import { terminalStore, terminalActions } from '../stores/terminalStore';
   import type { TerminalTab } from '../stores/terminalStore';
   import Plus from '~icons/fa6-solid/plus';
   import X from '~icons/fa6-solid/xmark';
-  import ChevronDown from '~icons/fa6-solid/chevron-down';
   import { TerminalService } from '../services/terminalService';
   import { Button } from '$lib/components/ui/button';
   import { onMount } from 'svelte';
@@ -14,6 +13,24 @@
   import { windowsTerminalProfileCommand } from '../utils/terminalProfiles';
 
   const log = logger.createScoped('TabBar');
+
+  interface ShellProfile {
+    name: string;
+    command: string;
+    icon: ReturnType<typeof resolveShellIcon>;
+    category: 'shell' | 'windows_terminal';
+  }
+
+  /** The part of `get_system_info` read here; the Rust side sends snake_case. */
+  interface SystemInfo {
+    terminal_profiles?: {
+      available_shells?: Record<string, { command?: string }>;
+      windows_terminal?: (Parameters<typeof windowsTerminalProfileCommand>[0] & {
+        name: string;
+        source?: string;
+      })[];
+    };
+  }
 
   // Props
   interface Props {
@@ -33,9 +50,8 @@
   }: Props = $props();
 
   // Terminal profile state
-  let availableProfiles = $state<any[]>([]);
+  let availableProfiles = $state<ShellProfile[]>([]);
   let selectedProfile = $state('');
-  let systemInfo = $state<any>(null);
 
   // Reactive stores
   const activeTabId = $derived($terminalStore.activeTabId);
@@ -55,42 +71,30 @@
     }
   }
 
-  function handleNewTab() {
-    // New tab button clicked
-    if (onNewTab) {
-      // Calling onNewTab callback
-      onNewTab();
-    } else {
-      // No onNewTab callback provided
-    }
-  }
-
   async function loadSystemInfo() {
     try {
       // Loading system info for profile selector
-      systemInfo = (await TerminalService.getSystemInfo()) as any;
+      const systemInfo = (await TerminalService.getSystemInfo()) as unknown as SystemInfo;
 
       if (systemInfo?.terminal_profiles) {
         // Extract available profiles from system info
-        const profiles: any[] = [];
+        const profiles: ShellProfile[] = [];
 
         // Add available shells
         if (systemInfo.terminal_profiles.available_shells) {
-          Object.entries(systemInfo.terminal_profiles.available_shells).forEach(
-            ([name, info]: [string, any]) => {
-              profiles.push({
-                name,
-                command: info.command || name,
-                icon: resolveShellIcon(name),
-                category: 'shell',
-              });
-            }
-          );
+          Object.entries(systemInfo.terminal_profiles.available_shells).forEach(([name, info]) => {
+            profiles.push({
+              name,
+              command: info.command || name,
+              icon: resolveShellIcon(name),
+              category: 'shell',
+            });
+          });
         }
 
         // Add Windows Terminal profiles if available
         if (systemInfo.terminal_profiles.windows_terminal) {
-          systemInfo.terminal_profiles.windows_terminal.forEach((profile: any) => {
+          systemInfo.terminal_profiles.windows_terminal.forEach((profile) => {
             // Only offer profiles Portal can really start; a profile it cannot open
             // (Azure Cloud Shell, the VS developer prompts) used to fall back to
             // PowerShell without a word (QA-317).
@@ -132,7 +136,7 @@
         // No terminal profiles found in system info
         availableProfiles = [];
       }
-    } catch (error: any) {
+    } catch (error) {
       log.error('Failed to load system info', { error });
       availableProfiles = [];
     }
@@ -170,7 +174,7 @@
     return where ? `${tab.title} - ${where}` : tab.title;
   }
 
-  function getTabStatusColor(tab: any) {
+  function getTabStatusColor(tab: TerminalTab) {
     switch (tab.status) {
       case 'active':
         return 'border-status-info';
@@ -186,7 +190,7 @@
 
 <div class="tab-bar divider-edge-b divider-edge-full flex min-h-[40px] items-center bg-card">
   <!-- Tab List -->
-  <div class="flex min-w-0 flex-1 overflow-x-auto">
+  <div class="flex min-w-0 flex-1 overflow-x-auto" role="tablist">
     {#each tabs as tab (tab.id)}
       <div
         onclick={() => handleTabClick(tab.id)}
@@ -196,7 +200,8 @@
           : 'bg-card text-muted-foreground hover:bg-accent/60 hover:text-foreground'} {getTabStatusColor(
           tab
         )}"
-        role="group"
+        role="tab"
+        aria-selected={activeTabId === tab.id}
         aria-label="Tab: {tab.title}"
         tabindex="0"
         onkeydown={(e) => e.key === 'Enter' && handleTabClick(tab.id)}

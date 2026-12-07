@@ -7,10 +7,7 @@
   import { patternCollector } from '$lib/domains/learning';
   import ItemSettings from './shared/ItemSettings.svelte';
   import { packageManagerServiceAdapter } from './shared/serviceAdapters';
-  import type {
-    PackageManager,
-    SuggestedPackageManager,
-  } from '$lib/domains/package_managers/types';
+  import type { PackageManager } from '$lib/domains/package_managers/types';
 
   const config = {
     itemName: 'Package Manager',

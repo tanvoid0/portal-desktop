@@ -1,19 +1,19 @@
 <script lang="ts">
+  import type { Component, Snippet } from 'svelte';
   import type { HTMLAttributes } from 'svelte/elements';
-  import { cn, type WithElementRef } from '$lib/utils.js';
+  import { cn } from '$lib/utils.js';
   import Card from './card.svelte';
   import CardHeader from './card-header.svelte';
   import CardTitle from './card-title.svelte';
   import CardDescription from './card-description.svelte';
   import CardContent from './card-content.svelte';
-  import CardFooter from './card-footer.svelte';
 
   interface Props extends HTMLAttributes<HTMLDivElement> {
     ref?: HTMLDivElement | null;
     class?: string;
-    children?: any;
+    children?: Snippet;
     status: 'success' | 'warning' | 'error' | 'info';
-    icon?: any;
+    icon?: Component<{ class?: string }>;
     title?: string;
     description?: string;
   }
@@ -60,7 +60,7 @@
     },
   };
 
-  const config = statusConfig[status];
+  const config = $derived(statusConfig[status]);
 </script>
 
 <Card

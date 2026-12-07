@@ -1,6 +1,6 @@
 # Quick local gate: fast enough to run on every push, catches what CI's
 # first jobs would — type errors, lint/format (incl. prettier on docs/scripts,
-# which caught v0.13.0's first release failure), and a Rust compile check.
+# which caught v0.13.0's first release failure), and clippy with warnings denied.
 # Full tests/build/release-smoke stay for `pnpm release:verify` (act) before tagging.
 # The gates below check THIS working tree. Only run them when what is being
 # pushed is HEAD; otherwise they would grade the wrong code (pass a broken ref,
@@ -15,5 +15,5 @@ while read -r _ local_sha _ _; do
 done
 pnpm check
 pnpm lint
-cargo check --manifest-path src-tauri/Cargo.toml
-cargo check --manifest-path src-tauri/portal-core/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path src-tauri/portal-core/Cargo.toml --all-targets -- -D warnings

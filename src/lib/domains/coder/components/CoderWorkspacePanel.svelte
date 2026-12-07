@@ -1,6 +1,5 @@
 <script lang="ts">
   import X from '~icons/fa6-solid/xmark';
-  import Maximize2 from '~icons/fa6-solid/maximize';
   import MessageSquare from '~icons/fa6-solid/message';
   import { Button } from '$lib/components/ui/button';
   import { useCoderWorkspace } from '../state/coderWorkspaceStore.svelte.js';

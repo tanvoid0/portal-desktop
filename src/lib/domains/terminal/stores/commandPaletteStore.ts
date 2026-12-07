@@ -4,7 +4,6 @@
  */
 
 import { writable } from 'svelte/store';
-import { commandHistoryStore, type CommandHistoryEntry } from './commandHistoryStore';
 
 export interface CommandPaletteAction {
   id: string;
@@ -32,7 +31,7 @@ const initialState: CommandPaletteState = {
 };
 
 function createCommandPaletteStore() {
-  const { subscribe, set, update } = writable<CommandPaletteState>(initialState);
+  const { subscribe, update } = writable<CommandPaletteState>(initialState);
 
   return {
     subscribe,

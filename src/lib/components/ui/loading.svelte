@@ -30,7 +30,7 @@
     xl: { size: 'h-12 w-12', text: 'text-xl' },
   };
 
-  const currentSize = sizeConfig[size];
+  const currentSize = $derived(sizeConfig[size]);
 </script>
 
 {#if overlay}

@@ -1,3 +1,4 @@
+import type { LibraryModel } from '$lib/components/ModelTreeList.svelte';
 import { ollamaApi } from '../api/ollamaApi';
 import { logger } from '$lib/domains/shared';
 import { toast } from '$lib/utils/toast';
@@ -5,10 +6,23 @@ import { backgroundJobs } from '$lib/domains/shared/jobs/backgroundJobs.svelte';
 
 const log = logger.createScoped('OllamaService');
 
+/** One installed model, as `get_ollama_models` returns it (Rust `OllamaModel`). */
+export interface InstalledOllamaModel {
+  name: string;
+  size: string;
+  modified_at: string;
+  /** Dropped when the backend only knows "Unknown". */
+  family?: string;
+  format: string;
+  families: string[] | null;
+  parameter_size: string | null;
+  quantization_level: string | null;
+}
+
 /** Local + library model lists and the install/remove flow for the Ollama page. */
 export class OllamaModels {
-  models = $state<any[]>([]);
-  availableModels = $state<Record<string, any[]>>({});
+  models = $state<InstalledOllamaModel[]>([]);
+  availableModels = $state<Record<string, LibraryModel[]>>({});
   loading = $state(false);
   error = $state<string | null>(null);
   tab = $state<'local' | 'library'>('local');
@@ -34,7 +48,7 @@ export class OllamaModels {
         return;
       }
 
-      const modelsData = (await ollamaApi.getModels()) as any[];
+      const modelsData = (await ollamaApi.getModels()) as InstalledOllamaModel[];
       // Backend reports family "Unknown" when /api/tags omits it; don't show it as a badge
       this.models = modelsData.map((m) =>
         m.family === 'Unknown' ? { ...m, family: undefined } : m
@@ -61,7 +75,7 @@ export class OllamaModels {
       this.error = null;
       // The library is online, so it loads without the service running.
       const data = await ollamaApi.getAvailableModels();
-      this.availableModels = data;
+      this.availableModels = data as Record<string, LibraryModel[]>;
       log.info('Available Ollama models loaded', {
         categories: Object.keys(data).length,
         totalModels: Object.values(data).flat().length,

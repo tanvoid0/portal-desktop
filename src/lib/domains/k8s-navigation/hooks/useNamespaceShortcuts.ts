@@ -12,7 +12,7 @@ export interface UseNamespaceShortcutsOptions {
 }
 
 export function useNamespaceShortcuts(options: UseNamespaceShortcutsOptions) {
-  const { selectedNamespace, onSelect, enabled = true } = options;
+  const { onSelect, enabled = true } = options;
 
   // Get namespaces reactively - support both array and getter function
   const getNamespaces =

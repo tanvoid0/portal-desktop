@@ -61,20 +61,6 @@
 
   const selectedOptions = $derived(options.filter((opt) => value.includes(opt.value)));
 
-  const displayText = $derived.by(() => {
-    if (selectedOptions.length === 0) {
-      return placeholder;
-    }
-    if (selectedOptions.length <= maxDisplay) {
-      return selectedOptions.map((opt) => opt.label).join(', ');
-    }
-    const displayed = selectedOptions
-      .slice(0, maxDisplay)
-      .map((opt) => opt.label)
-      .join(', ');
-    return `${displayed} and ${selectedOptions.length - maxDisplay} more`;
-  });
-
   function handleToggle(optionValue: string) {
     const newValue = value.includes(optionValue)
       ? value.filter((v) => v !== optionValue)

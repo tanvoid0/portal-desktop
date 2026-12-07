@@ -3,6 +3,7 @@
 	Search starts prefilled with the env key — the likeliest name match.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     Dialog,
     DialogContent,
@@ -32,7 +33,7 @@
 
   const { projectId, envKey, fileName, onLinked, onClose }: Props = $props();
 
-  let search = $state(envKey);
+  let search = $state(untrack(() => envKey));
   let credentials = $state<Credential[]>([]);
   let loading = $state(true);
   let linkingId = $state<string | null>(null);

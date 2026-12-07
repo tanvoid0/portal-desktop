@@ -24,7 +24,7 @@ export interface PipelineStep {
   id: string;
   blockId: string; // Reference to block library
   name: string;
-  config: Record<string, any>; // Block-specific configuration
+  config: Record<string, unknown>; // Block-specific configuration
   dependsOn: string[]; // Step IDs that must complete before this step
   condition?: string; // Conditional execution expression
   retries?: number;
@@ -65,7 +65,7 @@ export interface Block {
   parameters: BlockParameter[];
   command: string; // Template with ${param} placeholders
   executionType: 'command' | 'script' | 'docker';
-  defaultConfig: Record<string, any>;
+  defaultConfig: Record<string, unknown>;
   tags: string[];
   icon?: string;
   author?: string;
@@ -78,7 +78,7 @@ export interface BlockParameter {
   type: 'string' | 'number' | 'boolean' | 'select' | 'file' | 'directory';
   description: string;
   required: boolean;
-  defaultValue?: any;
+  defaultValue?: unknown;
   options?: string[]; // For select type
   validation?: {
     pattern?: string; // Regex pattern
@@ -157,7 +157,7 @@ export interface CreateBlockRequest {
   parameters: BlockParameter[];
   command: string;
   executionType: Block['executionType'];
-  defaultConfig?: Record<string, any>;
+  defaultConfig?: Record<string, unknown>;
   tags?: string[];
 }
 
@@ -186,7 +186,7 @@ export interface PipelineTemplate {
     key: string; // Unique key for this step within the template (e.g., 'install-deps', 'build')
     name: string;
     type: PipelineStepType;
-    config: Record<string, any>;
+    config: Record<string, unknown>;
     dependsOn?: string[]; // Array of step keys this step depends on
     enabled?: boolean;
     requiresApproval?: boolean; // If true, pipeline pauses for manual approval

@@ -11,7 +11,7 @@
   // Get namespace list for selector
   const namespaceOptions = $derived.by(() => {
     const namespaces = $cloudStore.resources[ResourceType.NAMESPACE];
-    const names = namespaces.map((ns: any) => ns.name).sort();
+    const names = namespaces.map((ns) => ns.name).sort();
     return [
       { value: '', label: 'All Namespaces' },
       ...names.map((name) => ({ value: name, label: name })),
@@ -69,7 +69,7 @@
 
       // Reload metrics if available
       try {
-        const metrics = await k8sResourceService.getAllPodsMetrics(namespace || null);
+        await k8sResourceService.getAllPodsMetrics(namespace || null);
         // Metrics will be handled by individual pages that need them
       } catch (error) {
         // Metrics might not be available, ignore

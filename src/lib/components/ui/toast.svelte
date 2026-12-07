@@ -68,8 +68,8 @@
     },
   };
 
-  const config = variantConfig[variant];
-  const Icon = config.icon;
+  const config = $derived(variantConfig[variant]);
+  const Icon = $derived(config.icon);
 
   // Auto-dismiss functionality
   let timeoutId: ReturnType<typeof setTimeout>;

@@ -8,7 +8,7 @@
   import { Card } from '$lib/components/ui/card';
   import CommandPalette from '$lib/domains/k8s-navigation/components/CommandPalette.svelte';
   import ShortcutsHelp from '$lib/domains/k8s-navigation/components/ShortcutsHelp.svelte';
-  import { useCommandPalette, useKeyboardShortcuts } from '$lib/domains/k8s-navigation';
+  import { useKeyboardShortcuts } from '$lib/domains/k8s-navigation';
   import { NAVIGATION_SHORTCUTS } from '$lib/domains/k8s-navigation/utils/keyboardConstants';
   import { cloudStore } from '$lib/domains/cloud/stores';
   import { ResourceType } from '$lib/domains/cloud/core/types';
@@ -27,7 +27,7 @@
 
     // Namespace switching commands
     const namespaces = $cloudStore.resources[ResourceType.NAMESPACE];
-    namespaces.forEach((ns: any) => {
+    namespaces.forEach((ns) => {
       commands.push({
         id: `namespace-${ns.name}`,
         label: `Switch to namespace: ${ns.name}`,

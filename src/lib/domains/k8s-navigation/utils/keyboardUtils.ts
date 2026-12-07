@@ -1,6 +1,6 @@
 // Utility functions for keyboard shortcuts
 
-import { parseShortcut, formatShortcut, normalizeKey } from './shortcutParser';
+import { normalizeKey } from './shortcutParser';
 import type { KeyboardShortcut } from '../types';
 
 /**

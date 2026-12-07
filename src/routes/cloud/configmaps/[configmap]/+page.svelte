@@ -4,13 +4,12 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { ResourceDetail } from '$lib/domains/cloud/state/resourceDetail.svelte';
-  import { ResourceType } from '$lib/domains/cloud/core/types';
+  import { ResourceType, type ICloudResource } from '$lib/domains/cloud/core/types';
   import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
   import Trash2 from '~icons/fa6-solid/trash';
   import { k8sResourceService } from '$lib/domains/cloud/services/k8sResourceService';
-  import Loading from '$lib/components/ui/loading.svelte';
   import { PageLoading, PageError } from '$lib/components/shell';
   import { toastActions } from '$lib/utils/toast';
   import { confirmAction } from '$lib/utils/confirm';
@@ -19,8 +18,17 @@
   import ResourceDetailHeader from '$lib/domains/cloud/components/ResourceDetailHeader.svelte';
   import LabelsCard from '$lib/domains/cloud/components/LabelsCard.svelte';
 
+  type ConfigMapResource = ICloudResource & {
+    metadata: {
+      data?: Record<string, string>;
+      dataCount?: number;
+      age?: string;
+      labels?: Record<string, string>;
+    };
+  };
+
   const r = new ResourceDetail(ResourceType.CONFIGMAP, 'ConfigMap', () => page.params.configmap);
-  const configMap = $derived(r.resource);
+  const configMap = $derived(r.resource as ConfigMapResource | null);
 
   onMount(r.load);
 

@@ -5,6 +5,7 @@
  * that works seamlessly in Tauri desktop app and browser environments.
  */
 
+import type { InvokeArgs } from '@tauri-apps/api/core';
 import { isTauriEnvironment, tauriInvoke } from './tauri';
 import DeviceAuthService from '$lib/services/deviceAuthService';
 import { getErrorMessage } from './errorMessage';
@@ -39,14 +40,14 @@ export type LocalhostStrategy = 'http' | 'empty' | 'error';
  */
 export interface RequestConfig {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
-  data?: any;
-  params?: Record<string, any>;
+  data?: unknown;
+  params?: Record<string, unknown>;
   headers?: Record<string, string>;
   timeout?: number;
   requireAuth?: boolean;
   localhostStrategy?: LocalhostStrategy;
-  transformRequest?: (data: any) => any;
-  transformResponse?: (data: any) => any;
+  transformRequest?: (data: unknown) => unknown;
+  transformResponse?: (data: unknown) => unknown;
 }
 
 /**
@@ -58,65 +59,16 @@ export interface InvokeClientConfig {
   timeout?: number;
   localhostStrategy?: LocalhostStrategy;
   requireAuth?: boolean;
-  transformRequest?: (data: any) => any;
-  transformResponse?: (data: any) => any;
+  transformRequest?: (data: unknown) => unknown;
+  transformResponse?: (data: unknown) => unknown;
 }
 
 /**
  * Interceptor types
  */
 export type RequestInterceptor = (config: RequestConfig) => RequestConfig | Promise<RequestConfig>;
-export type ResponseInterceptor<T = any> = (response: T) => T | Promise<T>;
+export type ResponseInterceptor<T = unknown> = (response: T) => T | Promise<T>;
 export type ErrorInterceptor = (error: Error) => Error | Promise<Error>;
-
-/**
- * Type helper to check if T is an array type
- */
-type IsArray<T> = T extends (infer U)[] ? true : false;
-
-/**
- * Type helper to get the element type of an array
- */
-type ArrayElement<T> = T extends (infer U)[] ? U : never;
-
-/**
- * Type helper to check if T is nullable (includes null or undefined)
- */
-type IsNullable<T> = null extends T ? true : undefined extends T ? true : false;
-
-/**
- * Type helper to get the non-nullable version of T
- */
-type NonNullable<T> = T extends null | undefined ? never : T;
-
-/**
- * Type helper to get appropriate empty value type
- * - Arrays always return empty array (never null)
- * - Non-nullable single items return a default value based on type
- * - Nullable types can return null
- */
-type EmptyValue<T> =
-  // If T is an array, always return empty array (never null)
-  T extends (infer U)[]
-    ? T
-    : // If T is a number (non-nullable), return 0
-      T extends number
-      ? number
-      : // If T is a string (non-nullable), return empty string
-        T extends string
-        ? string
-        : // If T is a boolean (non-nullable), return false
-          T extends boolean
-          ? boolean
-          : // If T is explicitly nullable (Language | null), allow null
-            null extends T
-            ? T
-            : undefined extends T
-              ? T
-              : // For non-nullable single items, we need to return a value
-                // But we can't create a valid instance, so we'll throw an error
-                // or return null and let the caller handle it
-                T | null;
 
 /**
  * InvokeClient - Axios-like client for unified backend access
@@ -178,7 +130,7 @@ export class InvokeClient {
   /**
    * Main request method - handles both Tauri commands and HTTP requests
    */
-  async request<T = any>(endpoint: string, config: RequestConfig = {}): Promise<T> {
+  async request<T = unknown>(endpoint: string, config: RequestConfig = {}): Promise<T> {
     try {
       // Merge config with defaults
       const mergedConfig: RequestConfig = {
@@ -205,7 +157,7 @@ export class InvokeClient {
       }
 
       // Route to appropriate handler
-      let response: any;
+      let response: unknown;
       if (isUrl(endpoint)) {
         response = await this.httpRequest<T>(endpoint, finalConfig);
       } else {
@@ -222,7 +174,7 @@ export class InvokeClient {
         response = await interceptor(response);
       }
 
-      return response;
+      return response as T;
     } catch (error) {
       // Apply error interceptors
       // `getErrorMessage` only trusts strings and Errors; anything else (an ArrayBuffer,
@@ -336,7 +288,7 @@ export class InvokeClient {
   private async tauriRequest<T>(command: string, config: RequestConfig): Promise<T> {
     if (isTauriEnvironment()) {
       // Tauri app - direct invoke (fastest)
-      const args = config.data || config.params || {};
+      const args = (config.data || config.params || {}) as InvokeArgs;
       // A locked vault is handled in Rust (`VaultSession::require_key` asks the UI to unlock).
       return await tauriInvoke<T>(command, args);
     } else if (InvokeClient.isLocalhost()) {
@@ -467,39 +419,39 @@ export class InvokeClient {
   /**
    * HTTP method shortcuts
    */
-  async get<T = any>(
+  async get<T = unknown>(
     endpoint: string,
     config?: Omit<RequestConfig, 'method' | 'data'>
   ): Promise<T> {
     return this.request<T>(endpoint, { ...config, method: 'GET' });
   }
 
-  async post<T = any>(
+  async post<T = unknown>(
     endpoint: string,
-    data?: any,
+    data?: unknown,
     config?: Omit<RequestConfig, 'method' | 'data'>
   ): Promise<T> {
     return this.request<T>(endpoint, { ...config, method: 'POST', data });
   }
 
-  async put<T = any>(
+  async put<T = unknown>(
     endpoint: string,
-    data?: any,
+    data?: unknown,
     config?: Omit<RequestConfig, 'method' | 'data'>
   ): Promise<T> {
     return this.request<T>(endpoint, { ...config, method: 'PUT', data });
   }
 
-  async delete<T = any>(
+  async delete<T = unknown>(
     endpoint: string,
     config?: Omit<RequestConfig, 'method' | 'data'>
   ): Promise<T> {
     return this.request<T>(endpoint, { ...config, method: 'DELETE' });
   }
 
-  async patch<T = any>(
+  async patch<T = unknown>(
     endpoint: string,
-    data?: any,
+    data?: unknown,
     config?: Omit<RequestConfig, 'method' | 'data'>
   ): Promise<T> {
     return this.request<T>(endpoint, { ...config, method: 'PATCH', data });
@@ -516,7 +468,7 @@ export class InvokeClient {
    * @param callbacks Callbacks for handling streaming data
    * @returns Promise that resolves when stream is closed
    */
-  async live<T = any>(
+  async live<T = unknown>(
     endpoint: string,
     config: RequestConfig & {
       onData?: (data: T) => void;

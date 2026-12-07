@@ -4,6 +4,7 @@
 -->
 
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { Button } from './button';
   import { Input } from './input';
   import { Label } from './label';
@@ -34,7 +35,7 @@
     onChange,
   }: Props = $props();
 
-  let value = $state(valueProp);
+  let value = $state(untrack(() => valueProp));
 
   const description = $derived(
     descriptionProp || (selectFolder ? 'Select a folder' : 'Select a file')

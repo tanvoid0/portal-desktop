@@ -3,9 +3,11 @@
  * Logs page, the log file and the MCP `logs` tool see frontend errors next to
  * backend ones. Release builds have no devtools: this is the only record.
  *
- * Imports nothing of the app's own, so the shared logger can sit on top of it.
+ * Imports nothing of the app's own but the environment check (itself import-free),
+ * so the shared logger can sit on top of it.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { isTauriEnvironment } from '$lib/utils/tauri';
 import type { LogLevelName } from '../types';
 
 interface PendingLog {
@@ -57,12 +59,8 @@ export function consoleText(args: unknown[]): string {
   return shown.map(describe).join(' ').replaceAll('​', '');
 }
 
-function inTauri(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-}
-
 export function forwardLog(level: LogLevelName, message: string, context?: string): void {
-  if (!inTauri() || Date.now() < quietUntil) return;
+  if (!isTauriEnvironment() || Date.now() < quietUntil) return;
   pending.push({ level, context, message });
   if (pending.length > MAX_PENDING) pending.shift();
   schedule();

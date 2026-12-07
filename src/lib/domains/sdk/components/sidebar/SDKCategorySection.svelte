@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Component } from 'svelte';
   import ChevronDown from '~icons/fa6-solid/chevron-down';
   import { MenuButton as SidebarMenuButton } from '$lib/components/ui/sidebar';
   import { Button } from '$lib/components/ui/button';
@@ -8,7 +9,7 @@
   interface Props {
     variant: SDKSidebarVariant;
     title: string;
-    iconComponent: any;
+    iconComponent: Component<{ class?: string }>;
     items: SDKItem[];
     selectedItemId: string | null;
     collapsible?: boolean;

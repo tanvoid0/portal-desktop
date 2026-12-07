@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import FaBullseye from '~icons/fa6-solid/bullseye';
   import FaXmark from '~icons/fa6-solid/xmark';
   import { Button } from '$lib/components/ui/button';
@@ -36,7 +37,7 @@
     isUpdateMode = false,
   }: Props = $props();
 
-  let task = $state<GeneratedTask>({ ...initialTask });
+  let task = $state<GeneratedTask>(untrack(() => ({ ...initialTask })));
   let isAdding = $state(false);
   let isAddingAll = $state(false);
 
@@ -184,7 +185,7 @@
     <div class="space-y-2">
       <Label>Tags</Label>
       <div class="flex flex-wrap gap-2">
-        {#each suggestedLabels as tag, index}
+        {#each suggestedLabels as tag}
           <Badge variant="secondary" class="cursor-pointer">
             {tag}
             <FaXmark class="ml-1 h-3 w-3" onclick={() => removeTag(tag)} />

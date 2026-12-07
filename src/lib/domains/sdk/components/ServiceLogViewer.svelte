@@ -5,15 +5,9 @@
 
 <script lang="ts">
   import LoadingSpinner from '$lib/components/ui/loading-spinner.svelte';
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import {
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
-  } from '$lib/components/ui/dialog';
+  import { Dialog, DialogContent, DialogHeader, DialogTitle } from '$lib/components/ui/dialog';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
   import { Input } from '$lib/components/ui/input';
@@ -24,11 +18,9 @@
   import Search from '~icons/fa6-solid/magnifying-glass';
   import Filter from '~icons/fa6-solid/filter';
   import Play from '~icons/fa6-solid/play';
-  import Square from '~icons/fa6-solid/square';
   import AlertCircle from '~icons/fa6-solid/circle-exclamation';
   import Info from '~icons/fa6-solid/circle-info';
   import AlertTriangle from '~icons/fa6-solid/triangle-exclamation';
-  import X from '~icons/fa6-solid/xmark';
 
   interface LogEntry {
     timestamp: string;
@@ -50,10 +42,8 @@
   let filteredLogs = $state<LogEntry[]>([]);
   let loading = $state(false);
   let error = $state<string | null>(null);
-  let autoScroll = $state(true);
   let searchTerm = $state('');
   let selectedLevel = $state<string>('all');
-  let isStreaming = $state(false);
 
   // Derived state
   let logLevels = $derived.by(() => {
@@ -144,19 +134,6 @@
       URL.revokeObjectURL(url);
     } catch (err) {
       error = err instanceof Error ? err.message : 'Failed to download logs';
-    }
-  }
-
-  function getLevelIcon(level: string) {
-    switch (level) {
-      case 'ERROR':
-        return AlertCircle;
-      case 'WARN':
-        return AlertTriangle;
-      case 'INFO':
-        return Info;
-      default:
-        return Info;
     }
   }
 

@@ -4,6 +4,7 @@
   Used by BlocksView (main surface) and CommandBlocksPanel (side rail).
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
   import ChevronDown from '~icons/fa6-solid/chevron-down';
@@ -26,12 +27,11 @@
     block: CapturedCommand;
     onRerun?: (command: string) => void;
     onExplain?: (block: CapturedCommand) => void;
-    onclick?: (() => void) | undefined;
   }
 
-  let { block, onRerun, onExplain, onclick = undefined }: Props = $props();
+  let { block, onRerun, onExplain }: Props = $props();
 
-  let isExpanded = $state(block.isExpanded ?? true);
+  let isExpanded = $state(untrack(() => block.isExpanded) ?? true);
   let copied = $state<'command' | 'output' | null>(null);
   let outputEl = $state<HTMLPreElement | null>(null);
 
@@ -72,16 +72,7 @@
     ? 'border-status-error/50'
     : isRunning
       ? 'border-status-info/50'
-      : 'border-border'} {onclick ? 'cursor-pointer' : ''}"
-  onclick={() => onclick && onclick()}
-  role={onclick ? 'button' : undefined}
-  tabindex={onclick ? 0 : undefined}
-  onkeydown={(e) => {
-    if (onclick && (e.key === 'Enter' || e.key === ' ')) {
-      e.preventDefault();
-      onclick();
-    }
-  }}
+      : 'border-border'}"
 >
   <!-- Header -->
   <div class="flex items-center gap-2 px-3 py-2">

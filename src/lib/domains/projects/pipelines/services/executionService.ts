@@ -6,13 +6,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { logger } from '$lib/domains/shared';
 import type {
+  Pipeline,
   PipelineExecution,
   PipelineExecutionListItem,
   ExecutePipelineRequest,
-  StepExecution,
-  ExecutionStatus,
 } from '../types';
-import { resolveDependencies, validateDependencies } from '../utils/dependencyResolver';
+import { validateDependencies } from '../utils/dependencyResolver';
 
 const log = logger.createScoped('ExecutionService');
 
@@ -80,7 +79,7 @@ export class ExecutionService {
       log.info('Executing pipeline', { pipelineId: request.pipelineId });
 
       // Validate pipeline before execution
-      const pipeline = await invoke<any>('get_pipeline', {
+      const pipeline = await invoke<Pipeline | null>('get_pipeline', {
         pipelineId: request.pipelineId,
       });
       if (!pipeline) {

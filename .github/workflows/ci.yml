@@ -143,8 +143,11 @@ jobs:
             exit 1
           fi
 
-      # Informational: clippy warnings surfaced but not gated (pre-existing debt).
+      # Informational here: this runs on Linux with the newest stable, which can
+      # report lints the Windows pre-push gate (`-D warnings`) cannot see.
       - name: Cargo clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets
+        run: |
+          cargo clippy --all-targets
+          cargo clippy --manifest-path portal-core/Cargo.toml --all-targets
         continue-on-error: true

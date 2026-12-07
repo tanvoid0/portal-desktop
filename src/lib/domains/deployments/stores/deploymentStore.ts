@@ -453,7 +453,7 @@ export const deploymentActions = {
   /**
    * Poll CLI deployment statuses
    */
-  async pollCliDeploymentStatuses(intervalMs: number = 5000) {
+  async pollCliDeploymentStatuses() {
     const currentDeployments = get(deployments);
     const cliDeployments = currentDeployments.filter(
       (d: Deployment) => d.type === 'cli' && d.status === 'running'

@@ -123,7 +123,7 @@
       }
       onSaved();
       open = false;
-    } catch (error: any) {
+    } catch (error) {
       toast.error('Failed to save framework', error);
     }
   }

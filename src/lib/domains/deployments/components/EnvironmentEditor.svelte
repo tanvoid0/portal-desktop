@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     Card,
     CardContent,
@@ -9,7 +10,6 @@
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import { Label } from '$lib/components/ui/label';
-  import { Textarea } from '$lib/components/ui/textarea';
 
   interface Props {
     environment: Record<string, string>;
@@ -19,7 +19,7 @@
 
   let { environment, onSave, onCancel }: Props = $props();
 
-  let envVars = $state(Object.entries(environment || {}));
+  let envVars = $state(untrack(() => Object.entries(environment || {})));
 
   function addVariable() {
     envVars = [...envVars, ['', '']];
@@ -41,7 +41,7 @@
     <CardDescription>Configure environment variables for your deployment</CardDescription>
   </CardHeader>
   <CardContent class="space-y-4">
-    {#each envVars as [key, value], index}
+    {#each envVars, index}
       <div class="flex items-center gap-2">
         <div class="flex-1">
           <Label for="key-{index}">Key</Label>

@@ -113,7 +113,7 @@
       await ideService.deleteFramework(framework.id);
       toast.success('Framework deleted successfully');
       await loadFrameworks();
-    } catch (error: any) {
+    } catch (error) {
       toast.error('Failed to delete framework', error);
     }
   }
@@ -129,7 +129,7 @@
       await ideService.deleteFrameworkIdeMapping(mapping.framework);
       toast.success('Mapping deleted successfully');
       await loadMappings();
-    } catch (error: any) {
+    } catch (error) {
       toast.error('Failed to delete mapping', error);
     }
   }

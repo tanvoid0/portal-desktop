@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { Snippet } from 'svelte';
 
   // Get children snippet from props for Svelte 5
@@ -25,7 +25,7 @@
   let isResizing = $state(false);
   let startPosition = 0;
   let startSize = 0;
-  let currentSize = initialSize;
+  let currentSize = untrack(() => initialSize);
 
   function handleMouseDown(event: MouseEvent) {
     if (!resizable) return;
@@ -113,6 +113,8 @@
   {@render children()}
 
   {#if resizable}
+    <!-- A focusable separator is the ARIA window-splitter widget; the rule treats it as static. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
       class="resize-handle absolute {direction === 'horizontal'
         ? 'top-0 right-0 h-full w-1 cursor-col-resize hover:bg-blue-400'

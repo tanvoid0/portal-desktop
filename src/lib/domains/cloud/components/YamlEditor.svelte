@@ -1,5 +1,6 @@
 <!-- Safe YAML Editor Component with Validation -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { Textarea } from '$lib/components/ui/textarea';
   import { Button } from '$lib/components/ui/button';
   import { Alert, AlertDescription, AlertTitle } from '$lib/components/ui/alert';
@@ -43,12 +44,12 @@
     namespace = '',
   }: Props = $props();
 
-  let editedValue = $state(value);
+  let editedValue = $state(untrack(() => value));
   let hasChanges = $state(false);
   let validationError = $state<string | null>(null);
   let isSaving = $state(false);
   let showConfirmDialog = $state(false);
-  let originalValue = $state(value);
+  let originalValue = $state(untrack(() => value));
 
   // Track changes
   $effect(() => {

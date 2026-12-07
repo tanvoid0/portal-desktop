@@ -10,7 +10,6 @@
   import * as Dialog from '$lib/components/ui/dialog';
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
-  import { onMount } from 'svelte';
 
   interface Props {
     tabId: string;
@@ -37,11 +36,6 @@
 
   function formatTimestamp(date: Date): string {
     return date.toLocaleTimeString();
-  }
-
-  function truncateText(text: string, maxLength: number = 100): string {
-    if (text.length <= maxLength) return text;
-    return text.substring(0, maxLength) + '...';
   }
 
   function getStatusIcon(entry: CommandHistoryEntry): string {

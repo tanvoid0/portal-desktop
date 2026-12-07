@@ -12,7 +12,7 @@ interface ThemeState {
 
 // Create the theme store
 function createThemeStore() {
-  const { subscribe, set, update } = writable<ThemeState>({
+  const { subscribe, update } = writable<ThemeState>({
     current: 'system',
     resolvedTheme: 'dark',
   });

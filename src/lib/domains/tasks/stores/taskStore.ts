@@ -247,25 +247,25 @@ export const taskActions = {
     taskUi.stopTimeTracking();
   },
 
-  async addComment(taskId: string, content: string, author: string): Promise<void> {
+  async addComment(_taskId: string, _content: string, _author: string): Promise<void> {
     await this.loadTasks();
   },
 
-  async deleteComment(commentId: string): Promise<void> {
+  async deleteComment(_commentId: string): Promise<void> {
     await this.loadTasks();
   },
 
   async addAttachment(
-    taskId: string,
-    name: string,
-    url: string,
-    type: string,
-    size: number
+    _taskId: string,
+    _name: string,
+    _url: string,
+    _type: string,
+    _size: number
   ): Promise<void> {
     await this.loadTasks();
   },
 
-  async deleteAttachment(attachmentId: string): Promise<void> {
+  async deleteAttachment(_attachmentId: string): Promise<void> {
     await this.loadTasks();
   },
 

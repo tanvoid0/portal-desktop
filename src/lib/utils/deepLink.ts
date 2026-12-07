@@ -15,6 +15,7 @@
 // reads (QUERY_ALLOW), with values restricted to a safe charset.
 
 import { agentTabPath } from '$lib/config/agents-tabs';
+import { isTauriEnvironment } from './tauri';
 
 const ENTITY: Record<string, string> = {
   project: '/projects',
@@ -77,7 +78,7 @@ export function routeForDeepLink(raw: string): string | null {
 
 /** Listen for deep links (cold start + running app) and navigate. No-op outside Tauri. */
 export async function initDeepLinks(go: (route: string) => unknown): Promise<() => void> {
-  if (!('__TAURI_INTERNALS__' in window)) return () => {};
+  if (!isTauriEnvironment()) return () => {};
   const { getCurrent, onOpenUrl } = await import('@tauri-apps/plugin-deep-link');
   const handle = (urls: string[] | null) => {
     for (const u of urls ?? []) {

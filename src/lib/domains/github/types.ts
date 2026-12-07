@@ -33,8 +33,6 @@ export type {
 
 import type { GitHubDeviceFlowStart } from './generated';
 
-import type { Project } from '$lib/domains/projects/types';
-
 export interface GitHubDeviceFlowCallbacks {
   onStarted?: (start: GitHubDeviceFlowStart) => void | Promise<void>;
   onPolling?: () => void | Promise<void>;

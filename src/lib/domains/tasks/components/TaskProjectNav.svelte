@@ -31,7 +31,13 @@
   }: Props = $props();
 </script>
 
-{#snippet navItem(label: string, count: number, active: boolean, onclick: () => void, Ico: any)}
+{#snippet navItem(
+  label: string,
+  count: number,
+  active: boolean,
+  onclick: () => void,
+  Ico: typeof FaFolder
+)}
   <Button
     {onclick}
     variant={active ? 'secondary' : 'ghost'}

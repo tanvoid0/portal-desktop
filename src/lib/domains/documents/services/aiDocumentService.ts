@@ -1,10 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type {
-  GeneratedDocumentStructure,
-  GenerateDocumentRequest,
-  ConversationMessage,
-  DocumentContext,
-} from '../types';
+import type { GeneratedDocumentStructure, GenerateDocumentRequest } from '../types';
 
 // Re-export types for convenience
 export type { GeneratedDocumentStructure, ConversationMessage, DocumentContext } from '../types';

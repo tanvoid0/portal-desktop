@@ -1,6 +1,6 @@
 // Hook for command palette state and logic
 
-import { writable, derived, get, type Readable, type Writable } from 'svelte/store';
+import { writable, derived, get, type Readable } from 'svelte/store';
 import { fuzzySearch } from '../utils/fuzzySearch';
 import { NAVIGATION_SHORTCUTS } from '../utils/keyboardConstants';
 import type { Command } from '../types';

@@ -1,6 +1,7 @@
 <!-- Pod logs: search/filter panel plus parsed log display; loads lazily once its tab is active -->
 <script lang="ts">
   import type { ICloudResource } from '$lib/domains/cloud/core/types';
+  import type { ContainerInfo } from '$lib/domains/cloud/providers/gcp/GCPTypes';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
   import RefreshCw from '~icons/fa6-solid/rotate';
@@ -38,7 +39,9 @@
     if (!pod.metadata?.containers) return [];
     const containers = pod.metadata.containers;
     if (Array.isArray(containers)) {
-      return containers.map((c: any) => c.name || c).filter(Boolean);
+      return containers
+        .map((c: ContainerInfo | string) => (typeof c === 'string' ? c : c.name))
+        .filter(Boolean);
     }
     return [];
   });

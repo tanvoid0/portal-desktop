@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import FaArrowLeft from '~icons/fa6-solid/arrow-left';
   import FaCheck from '~icons/fa6-solid/check';
   import FaXmark from '~icons/fa6-solid/xmark';
@@ -40,10 +41,10 @@
     onModelChange,
   }: Props = $props();
 
-  let selectedProvider = $state(conversation.provider);
+  let selectedProvider = $state(untrack(() => conversation.provider));
 
   let isEditing = $state(false);
-  let editedTitle = $state(conversation.title);
+  let editedTitle = $state(untrack(() => conversation.title));
 
   function handleSave() {
     if (editedTitle.trim() && onTitleChange) {

@@ -16,7 +16,6 @@
     onCreateNew?: () => void;
     createLabel?: string;
     createTitle?: string;
-    loading?: boolean;
     showLoadingSkeleton?: boolean;
     isEmpty?: boolean;
     /** When false, body manages its own scroll (e.g. nested workspace list). */
@@ -38,7 +37,6 @@
     onCreateNew,
     createLabel,
     createTitle = 'New',
-    loading = false,
     showLoadingSkeleton = false,
     isEmpty = false,
     internalScroll = true,

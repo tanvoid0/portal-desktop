@@ -3,7 +3,7 @@
  * Provides pub/sub pattern for inter-component communication
  */
 
-export interface EventListener<T = any> {
+export interface EventListener<T = unknown> {
   (event: T): void;
 }
 
@@ -12,12 +12,13 @@ export interface EventSubscription {
 }
 
 class EventBusService {
-  private listeners = new Map<string, Set<EventListener>>();
+  // `never` lets a listener for any payload type be stored; `emit` casts back.
+  private listeners = new Map<string, Set<EventListener<never>>>();
 
   /**
    * Subscribe to an event
    */
-  on<T = any>(event: string, listener: EventListener<T>): EventSubscription {
+  on<T = unknown>(event: string, listener: EventListener<T>): EventSubscription {
     if (!this.listeners.has(event)) {
       this.listeners.set(event, new Set());
     }
@@ -38,7 +39,7 @@ class EventBusService {
   /**
    * Subscribe to an event once (auto-unsubscribe after first emission)
    */
-  once<T = any>(event: string, listener: EventListener<T>): EventSubscription {
+  once<T = unknown>(event: string, listener: EventListener<T>): EventSubscription {
     const subscription = this.on(event, (data: T) => {
       listener(data);
       subscription.unsubscribe();
@@ -50,7 +51,7 @@ class EventBusService {
   /**
    * Emit an event to all subscribers
    */
-  emit<T = any>(event: string, data?: T): void {
+  emit<T = unknown>(event: string, data?: T): void {
     const eventListeners = this.listeners.get(event);
     if (!eventListeners) return;
 
@@ -58,7 +59,7 @@ class EventBusService {
     const listeners = Array.from(eventListeners);
     listeners.forEach((listener) => {
       try {
-        listener(data);
+        (listener as EventListener<unknown>)(data);
       } catch (error) {
         console.error(`Error in event listener for "${event}":`, error);
       }
@@ -75,7 +76,7 @@ class EventBusService {
   /**
    * Remove a specific listener for an event
    */
-  removeListener<T = any>(event: string, listener: EventListener<T>): void {
+  removeListener<T = unknown>(event: string, listener: EventListener<T>): void {
     const eventListeners = this.listeners.get(event);
     if (eventListeners) {
       eventListeners.delete(listener);
@@ -111,13 +112,13 @@ class EventBusService {
    */
   createScoped(namespace: string) {
     return {
-      on: <T = any>(event: string, listener: EventListener<T>) =>
+      on: <T = unknown>(event: string, listener: EventListener<T>) =>
         this.on(`${namespace}:${event}`, listener),
-      once: <T = any>(event: string, listener: EventListener<T>) =>
+      once: <T = unknown>(event: string, listener: EventListener<T>) =>
         this.once(`${namespace}:${event}`, listener),
-      emit: <T = any>(event: string, data?: T) => this.emit(`${namespace}:${event}`, data),
+      emit: <T = unknown>(event: string, data?: T) => this.emit(`${namespace}:${event}`, data),
       off: (event: string) => this.off(`${namespace}:${event}`),
-      removeListener: <T = any>(event: string, listener: EventListener<T>) =>
+      removeListener: <T = unknown>(event: string, listener: EventListener<T>) =>
         this.removeListener(`${namespace}:${event}`, listener),
     };
   }

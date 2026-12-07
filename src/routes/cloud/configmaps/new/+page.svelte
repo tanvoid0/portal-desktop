@@ -35,7 +35,7 @@
 
   const namespaceOptions = $derived.by(() => {
     const namespaces = $cloudStore.resources[ResourceType.NAMESPACE];
-    return namespaces.map((ns: any) => ns.name).sort();
+    return namespaces.map((ns) => ns.name).sort();
   });
 
   function addDataEntry() {
@@ -108,8 +108,6 @@ ${dataSection}
     }
     yamlMode = !yamlMode;
   }
-
-  const validEntries = $derived(dataEntries.filter((e) => e.key.trim() && e.value.trim()));
 </script>
 
 <div class="space-y-6">

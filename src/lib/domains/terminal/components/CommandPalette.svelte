@@ -104,7 +104,7 @@
 
     // Add recent commands as actions
     const recentCommands = commandHistoryStore.getTabHistory(tabId).slice(0, 5);
-    recentCommands.forEach((entry, index) => {
+    recentCommands.forEach((entry) => {
       actions.push({
         id: `rerun-${entry.id}`,
         label: `Rerun: ${entry.command}`,
@@ -149,7 +149,7 @@
     commandPaletteStore.setQuery(target.value);
   }
 
-  function handleActionClick(action: any) {
+  function handleActionClick(action: { action: () => void }) {
     action.action();
   }
 

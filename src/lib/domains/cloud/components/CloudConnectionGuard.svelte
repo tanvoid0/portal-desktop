@@ -6,8 +6,6 @@
   import { CloudProviderType, type ICluster } from '../core/types';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
-  import { Input } from '$lib/components/ui/input';
-  import { Label } from '$lib/components/ui/label';
   import Loading from '$lib/components/ui/loading.svelte';
   import { Badge } from '$lib/components/ui/badge';
   import { isTauriEnvironment } from '$lib/utils/tauri';

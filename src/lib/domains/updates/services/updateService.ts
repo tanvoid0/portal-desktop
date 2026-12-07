@@ -2,7 +2,7 @@ import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { invoke } from '@tauri-apps/api/core';
 import { logger } from '$lib/domains/shared';
-import type { UpdateCheckResult, UpdateErrorInfo, UpdateInfo, UpdateInstallResult } from '../types';
+import type { UpdateCheckResult, UpdateErrorInfo, UpdateInstallResult } from '../types';
 
 export type {
   UpdateCheckResult,

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import FaBullseye from '~icons/fa6-solid/bullseye';
   import FaXmark from '~icons/fa6-solid/xmark';
   import FaListCheck from '~icons/fa6-solid/list-check';
@@ -17,7 +18,6 @@
     CardTitle,
   } from '$lib/components/ui/card';
   import { Badge } from '$lib/components/ui/badge';
-  import { Separator } from '$lib/components/ui/separator';
   import { Input } from '$lib/components/ui/input';
   import { Textarea } from '$lib/components/ui/textarea';
   import { Label } from '$lib/components/ui/label';
@@ -40,11 +40,12 @@
 
   let { generated, originalText, onApprove, onCancel, onRegenerate }: Props = $props();
 
-  // Editable state
-  let mainTask = $state<GeneratedTask>({ ...generated.main_task });
-  let subtasks = $state<GeneratedSubtask[]>([...generated.subtasks]);
-  let suggestedProject = $state(generated.suggested_project);
-  let suggestedLabels = $state<string[]>([...generated.suggested_labels]);
+  // Editable drafts, seeded once from the generated result.
+  const initial = untrack(() => generated);
+  const mainTask = $state<GeneratedTask>({ ...initial.main_task });
+  let subtasks = $state<GeneratedSubtask[]>([...initial.subtasks]);
+  const suggestedProject = $state(initial.suggested_project);
+  let suggestedLabels = $state<string[]>([...initial.suggested_labels]);
 
   // UI state
   let showOriginalText = $state(false);
