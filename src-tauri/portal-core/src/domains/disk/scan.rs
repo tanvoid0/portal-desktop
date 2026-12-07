@@ -73,6 +73,7 @@ const CHECKPOINT_EVERY_MS: u128 = 2500;
 /// Runs in two passes so the caller can render a real ETA:
 ///   1. a cheap count pass (no metadata) establishes the total file count;
 ///   2. the metadata pass reads sizes/mtimes and reports percent + ETA.
+///
 /// `on_progress` is invoked throttled to ~6×/sec, plus once at the end.
 ///
 /// `on_checkpoint` is invoked at most every `CHECKPOINT_EVERY_MS` during the

@@ -32,6 +32,12 @@ pub struct ServiceManager {
     health_status: HashMap<String, ServiceHealth>,
 }
 
+impl Default for ServiceManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ServiceManager {
     pub fn new() -> Self {
         Self {
@@ -101,8 +107,7 @@ impl ServiceManager {
             }
         });
 
-        // Start health monitoring
-        self.start_health_monitoring(&service_id, pid, port).await;
+        self.record_initial_health(&service_id);
 
         // Store the service
         self.services.insert(service_id.clone(), service.clone());
@@ -209,12 +214,12 @@ impl ServiceManager {
         if cfg!(target_os = "windows") {
             Command::new("taskkill")
                 .no_window()
-                .args(&["/PID", &pid.to_string(), "/F"])
+                .args(["/PID", &pid.to_string(), "/F"])
                 .output()
                 .map_err(|e| SDKError::ManagerNotFound(format!("Failed to stop service: {}", e)))?;
         } else {
             Command::new("kill")
-                .args(&["-TERM", &pid.to_string()])
+                .args(["-TERM", &pid.to_string()])
                 .output()
                 .map_err(|e| SDKError::ManagerNotFound(format!("Failed to stop service: {}", e)))?;
         }
@@ -235,7 +240,7 @@ impl ServiceManager {
 
         let mut cmd = AsyncCommand::new("postgres");
         cmd.no_window();
-        cmd.args(&[
+        cmd.args([
             "-D",
             &data_dir,
             "-p",
@@ -243,7 +248,7 @@ impl ServiceManager {
         ]);
 
         if let Some(host) = &service.config.host {
-            cmd.args(&["-h", host]);
+            cmd.args(["-h", host]);
         }
 
         Ok(cmd)
@@ -263,7 +268,7 @@ impl ServiceManager {
 
         let mut cmd = AsyncCommand::new("mysqld");
         cmd.no_window();
-        cmd.args(&[
+        cmd.args([
             "--datadir",
             &data_dir,
             "--port",
@@ -281,10 +286,10 @@ impl ServiceManager {
     ) -> Result<AsyncCommand, SDKError> {
         let mut cmd = AsyncCommand::new("redis-server");
         cmd.no_window();
-        cmd.args(&["--port", &service.port.unwrap_or(6379).to_string()]);
+        cmd.args(["--port", &service.port.unwrap_or(6379).to_string()]);
 
         if let Some(config_file) = &service.config.config_file {
-            cmd.args(&["--config", config_file]);
+            cmd.args(["--config", config_file]);
         }
 
         Ok(cmd)
@@ -298,10 +303,10 @@ impl ServiceManager {
     ) -> Result<AsyncCommand, SDKError> {
         let mut cmd = AsyncCommand::new("nginx");
         cmd.no_window();
-        cmd.args(&["-g", "daemon off;"]);
+        cmd.args(["-g", "daemon off;"]);
 
         if let Some(config_file) = &service.config.config_file {
-            cmd.args(&["-c", config_file]);
+            cmd.args(["-c", config_file]);
         }
 
         Ok(cmd)
@@ -315,19 +320,18 @@ impl ServiceManager {
     ) -> Result<AsyncCommand, SDKError> {
         let mut cmd = AsyncCommand::new("httpd");
         cmd.no_window();
-        cmd.args(&["-D", "FOREGROUND"]);
+        cmd.args(["-D", "FOREGROUND"]);
 
         if let Some(config_file) = &service.config.config_file {
-            cmd.args(&["-f", config_file]);
+            cmd.args(["-f", config_file]);
         }
 
         Ok(cmd)
     }
 
-    /// Start health monitoring for a service
-    async fn start_health_monitoring(&mut self, service_id: &str, pid: u32, port: u16) {
-        let service_id = service_id.to_string();
-        let mut health = ServiceHealth {
+    /// Record a freshly started service as healthy. Nothing refreshes this yet.
+    fn record_initial_health(&mut self, service_id: &str) {
+        let health = ServiceHealth {
             is_healthy: true,
             last_check: chrono::Utc::now().to_rfc3339(),
             memory_usage: None,
@@ -335,103 +339,7 @@ impl ServiceManager {
             port_open: false,
             error_message: None,
         };
-
-        self.health_status
-            .insert(service_id.clone(), health.clone());
-
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(30));
-            loop {
-                interval.tick().await;
-
-                // Check if process is still running
-                let is_running = Self::is_process_running(pid).await;
-                if !is_running {
-                    break;
-                }
-
-                // Check port availability
-                let port_open = Self::is_port_open(port).await;
-
-                // Get resource usage
-                let (memory_usage, cpu_usage) = Self::get_process_resources(pid).await;
-
-                // Update health status
-                health.is_healthy = is_running && port_open;
-                health.last_check = chrono::Utc::now().to_rfc3339();
-                health.memory_usage = memory_usage;
-                health.cpu_usage = cpu_usage;
-                health.port_open = port_open;
-                health.error_message = if !is_running {
-                    Some("Process not running".to_string())
-                } else if !port_open {
-                    Some("Port not accessible".to_string())
-                } else {
-                    None
-                };
-            }
-        });
-    }
-
-    /// Check if a process is still running
-    async fn is_process_running(pid: u32) -> bool {
-        if cfg!(target_os = "windows") {
-            let output = Command::new("tasklist")
-                .no_window()
-                .args(&["/FI", &format!("PID eq {}", pid)])
-                .output()
-                .ok();
-            output.map_or(false, |o| {
-                String::from_utf8_lossy(&o.stdout).contains(&pid.to_string())
-            })
-        } else {
-            let output = Command::new("ps")
-                .args(&["-p", &pid.to_string()])
-                .output()
-                .ok();
-            output.map_or(false, |o| !o.stdout.is_empty())
-        }
-    }
-
-    /// Check if a port is open
-    async fn is_port_open(port: u16) -> bool {
-        use std::net::{SocketAddr, TcpListener};
-        use std::str::FromStr;
-
-        let addr = format!("127.0.0.1:{}", port);
-        if let Ok(socket_addr) = SocketAddr::from_str(&addr) {
-            TcpListener::bind(socket_addr).is_ok()
-        } else {
-            false
-        }
-    }
-
-    /// Get process resource usage
-    async fn get_process_resources(pid: u32) -> (Option<u64>, Option<f32>) {
-        if cfg!(target_os = "windows") {
-            // Windows implementation would use WMI or similar
-            (None, None)
-        } else {
-            // Unix implementation using ps
-            let output = Command::new("ps")
-                .args(&["-p", &pid.to_string(), "-o", "rss,pcpu", "--no-headers"])
-                .output()
-                .ok();
-
-            if let Some(output) = output {
-                let line = String::from_utf8_lossy(&output.stdout);
-                let parts: Vec<&str> = line.trim().split_whitespace().collect();
-                if parts.len() >= 2 {
-                    let memory = parts[0].parse::<u64>().ok().map(|kb| kb * 1024); // Convert KB to bytes
-                    let cpu = parts[1].parse::<f32>().ok();
-                    (memory, cpu)
-                } else {
-                    (None, None)
-                }
-            } else {
-                (None, None)
-            }
-        }
+        self.health_status.insert(service_id.to_string(), health);
     }
 
     /// Get service health status
@@ -485,7 +393,7 @@ impl ServiceManager {
 
             // Start the service again
             self.start_service(
-                &service_data.0.split('-').next().unwrap_or("unknown"),
+                service_data.0.split('-').next().unwrap_or("unknown"),
                 &service_data.1,
                 service_data.2,
             )

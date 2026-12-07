@@ -31,6 +31,12 @@ pub struct CliService {
     logs: Arc<Mutex<HashMap<String, Vec<String>>>>,
 }
 
+impl Default for CliService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CliService {
     pub fn new() -> Self {
         Self {

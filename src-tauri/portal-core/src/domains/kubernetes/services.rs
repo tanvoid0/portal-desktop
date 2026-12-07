@@ -3,6 +3,12 @@
 
 pub struct KubernetesService;
 
+impl Default for KubernetesService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl KubernetesService {
     pub fn new() -> Self {
         Self

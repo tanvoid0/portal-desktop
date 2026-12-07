@@ -37,6 +37,12 @@ pub struct CustomDirectoryManager {
     installations: HashMap<String, Vec<SDKInstallation>>,
 }
 
+impl Default for CustomDirectoryManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CustomDirectoryManager {
     pub fn new() -> Self {
         Self {

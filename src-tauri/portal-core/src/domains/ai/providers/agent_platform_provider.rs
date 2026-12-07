@@ -14,6 +14,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::time::Instant;
 
+type ChunkSink = Box<dyn FnMut(String) -> Result<(), AIError> + Send>;
+
 /// Turn a 401 body from agent-platform into a message that says which check
 /// rejected the request.
 ///
@@ -343,7 +345,7 @@ impl AgentPlatformProvider {
     async fn consume_sse_stream(
         &self,
         response: reqwest::Response,
-        mut on_chunk: Option<Box<dyn FnMut(String) -> Result<(), AIError> + Send>>,
+        mut on_chunk: Option<ChunkSink>,
     ) -> Result<StreamOutcome, AIError> {
         let mut content = String::new();
         let mut model = String::new();
@@ -535,7 +537,7 @@ impl AIProvider for AgentPlatformProvider {
         &self,
         prompt: &str,
         options: &GenerationOptions,
-        mut on_chunk: Box<dyn FnMut(String) -> Result<(), AIError> + Send>,
+        on_chunk: Box<dyn FnMut(String) -> Result<(), AIError> + Send>,
     ) -> Result<GenerationResult, AIError> {
         let start = Instant::now();
         let messages = vec![json!({"role": "user", "content": prompt})];
@@ -611,7 +613,7 @@ impl AIProvider for AgentPlatformProvider {
         &self,
         messages: &[ChatMessage],
         options: &GenerationOptions,
-        mut on_chunk: Box<dyn FnMut(String) -> Result<(), AIError> + Send>,
+        on_chunk: Box<dyn FnMut(String) -> Result<(), AIError> + Send>,
     ) -> Result<GenerationResult, AIError> {
         let start = Instant::now();
         let api_messages: Vec<Value> = messages

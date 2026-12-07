@@ -4,7 +4,6 @@ use crate::domains::autonomy::services::AutonomyService;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
-use tauri::command;
 use tokio::sync::Mutex;
 
 // Global autonomy service instances per user/session

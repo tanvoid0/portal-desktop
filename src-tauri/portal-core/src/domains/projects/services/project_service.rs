@@ -441,7 +441,7 @@ impl ProjectService {
                     || p.path.to_lowercase().contains(&query_lower)
                     || p.description
                         .as_ref()
-                        .map_or(false, |d| d.to_lowercase().contains(&query_lower))
+                        .is_some_and(|d| d.to_lowercase().contains(&query_lower))
             });
         }
 
@@ -742,10 +742,10 @@ impl ProjectService {
             "svelte.config.js",
         ];
 
+        // Look for port patterns
+        let port_regex = Regex::new(r"port[:\s]*(\d+)").unwrap();
         for file in &config_files {
             if let Ok(contents) = fs::read_to_string(path_obj.join(file)) {
-                // Look for port patterns
-                let port_regex = Regex::new(r"port[:\s]*(\d+)").unwrap();
                 if let Some(captures) = port_regex.captures(&contents) {
                     if let Ok(port) = captures[1].parse::<i32>() {
                         dev_port = Some(port);
@@ -876,7 +876,7 @@ impl ProjectService {
         // Get current branch
         let branch_output = Command::new("git")
             .no_window()
-            .args(&["branch", "--show-current"])
+            .args(["branch", "--show-current"])
             .current_dir(project_path)
             .output();
 
@@ -895,7 +895,7 @@ impl ProjectService {
         // Get last commit
         let commit_output = Command::new("git")
             .no_window()
-            .args(&["log", "-1", "--format=%H"])
+            .args(["log", "-1", "--format=%H"])
             .current_dir(project_path)
             .output();
 
@@ -914,7 +914,7 @@ impl ProjectService {
         // Check for uncommitted changes
         let status_output = Command::new("git")
             .no_window()
-            .args(&["status", "--porcelain"])
+            .args(["status", "--porcelain"])
             .current_dir(project_path)
             .output();
 

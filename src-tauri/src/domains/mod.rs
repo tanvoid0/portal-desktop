@@ -1,9 +1,7 @@
 //! Tauri command adapters, one module per domain that has commands.
 //!
-//! Each re-exports its `portal_core::domains::*` counterpart, so the module
-//! paths `lib.rs`'s `generate_handler!` list uses are unchanged by the split.
-
-pub use portal_core::domains::*;
+//! Most re-export their `portal_core::domains::*` counterpart. The module paths
+//! `lib.rs`'s `generate_handler!` list uses are unchanged by the split.
 
 pub mod agents;
 pub mod ai;

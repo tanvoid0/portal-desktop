@@ -29,6 +29,12 @@ pub struct PythonSource {
     client: Client,
 }
 
+impl Default for PythonSource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PythonSource {
     pub fn new() -> Self {
         Self {

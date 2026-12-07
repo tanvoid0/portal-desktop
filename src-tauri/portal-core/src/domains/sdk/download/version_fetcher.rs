@@ -234,7 +234,6 @@ impl VersionFetcher {
         #[derive(Deserialize)]
         struct AdoptiumRelease {
             version: AdoptiumVersion,
-            release_name: String,
             release_type: String,
             timestamp: String,
             binaries: Vec<AdoptiumBinary>,
@@ -257,7 +256,6 @@ impl VersionFetcher {
 
         #[derive(Deserialize)]
         struct AdoptiumPackage {
-            name: String,
             link: String,
             checksum: String,
         }
@@ -467,7 +465,6 @@ impl VersionFetcher {
         #[derive(Deserialize)]
         struct PhpSource {
             filename: String,
-            name: String,
             md5: String,
         }
 

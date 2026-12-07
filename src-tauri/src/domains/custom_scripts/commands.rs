@@ -1,19 +1,6 @@
 use crate::database::DatabaseManager;
 use crate::domains::custom_scripts::services::CustomScriptService;
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tauri::command;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ScriptParameter {
-    pub name: String,
-    pub label: String,
-    pub parameter_type: String, // "file", "string", "number", "boolean", "password"
-    pub required: bool,
-    pub default_value: Option<String>,
-    pub description: Option<String>,
-    pub file_filters: Option<Vec<String>>, // For file type: e.g., ["*.ovpn", "*.txt"]
-}
 
 #[portal_rpc_macro::rpc]
 pub async fn get_all_custom_scripts(

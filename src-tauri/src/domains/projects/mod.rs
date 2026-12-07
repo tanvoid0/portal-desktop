@@ -16,6 +16,3 @@ pub mod move_commands;
 pub mod sync_all_commands;
 pub mod pipelines;
 pub use commands::*;
-pub use discovery_commands::*;
-pub use env_commands::*;
-pub use move_commands::*;

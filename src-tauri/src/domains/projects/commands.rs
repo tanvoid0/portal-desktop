@@ -2,7 +2,6 @@ use crate::database::DatabaseManager;
 use crate::domains::projects::entities::ProjectAnalysis;
 use crate::domains::projects::services::ProjectService;
 use std::sync::Arc;
-use tauri::command;
 
 #[portal_rpc_macro::rpc(cap = "projects")]
 pub async fn get_all_projects(
@@ -287,11 +286,7 @@ pub async fn validate_project_path(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<bool, String> {
     let service = ProjectService::new(&db_manager);
-    service
-        .validate_project_path(&path)
-        .await
-        .map(|_| true)
-        .or_else(|e| Err(e))
+    service.validate_project_path(&path).await.map(|_| true)
 }
 
 #[portal_rpc_macro::rpc(cap = "projects")]

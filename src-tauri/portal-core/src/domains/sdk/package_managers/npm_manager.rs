@@ -13,6 +13,12 @@ use serde_json::Value;
 
 pub struct NpmManager;
 
+impl Default for NpmManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl NpmManager {
     pub fn new() -> Self {
         Self
@@ -169,7 +175,7 @@ impl PackageManager for NpmManager {
 
         let dependencies = if let Some(deps) = json.get("dependencies").and_then(|v| v.as_object())
         {
-            deps.keys().map(|k| k.clone()).collect()
+            deps.keys().cloned().collect()
         } else {
             Vec::new()
         };

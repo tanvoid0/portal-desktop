@@ -1,4 +1,4 @@
-use super::super::traits::sdk_manager::{SDKManager, SDKManagerDefaults, SDKManagerHelpers};
+use super::super::traits::sdk_manager::{SDKManager, SDKManagerDefaults};
 use super::super::SDKError;
 use crate::command_executor::CommandExecutor;
 /**
@@ -8,6 +8,12 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 
 pub struct SdkmanManager;
+
+impl Default for SdkmanManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl SdkmanManager {
     pub fn new() -> Self {
@@ -165,9 +171,6 @@ impl SDKManager for SdkmanManager {
 
 #[async_trait]
 impl SDKManagerDefaults for SdkmanManager {}
-
-#[async_trait]
-impl SDKManagerHelpers for SdkmanManager {}
 
 #[cfg(all(test, unix))]
 mod tests {

@@ -115,16 +115,11 @@ impl AutomationService {
         let mut suggested = Vec::new();
 
         // Add AI-powered workflows for all projects
-        let ai_workflows = vec!["ai_code_analysis", "ai_suggestions", "ai_code_review"];
+        let ai_workflows = ["ai_code_analysis", "ai_suggestions", "ai_code_review"];
 
         for workflow in all_workflows {
             let matches_framework = framework
-                .map(|f| {
-                    workflow
-                        .framework
-                        .as_ref()
-                        .map_or(false, |wf| wf.contains(f))
-                })
+                .map(|f| workflow.framework.as_ref().is_some_and(|wf| wf.contains(f)))
                 .unwrap_or(true);
 
             let matches_package_manager = package_manager
@@ -132,7 +127,7 @@ impl AutomationService {
                     workflow
                         .package_manager
                         .as_ref()
-                        .map_or(false, |wpm| wpm.contains(pm))
+                        .is_some_and(|wpm| wpm.contains(pm))
                 })
                 .unwrap_or(true);
 

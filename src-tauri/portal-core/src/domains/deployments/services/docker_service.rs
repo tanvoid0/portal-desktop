@@ -204,6 +204,12 @@ pub struct Deployment {
 
 pub struct DockerService;
 
+impl Default for DockerService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DockerService {
     pub fn new() -> Self {
         Self
@@ -316,10 +322,10 @@ impl DockerService {
                 }
             }
 
-            return Err(
+            Err(
                 "Docker Desktop was not found. Install Docker Desktop or start it manually."
                     .to_string(),
-            );
+            )
         }
 
         #[cfg(target_os = "macos")]
@@ -363,7 +369,7 @@ impl DockerService {
     pub async fn list_containers(&self) -> Result<Vec<DockerContainer>, String> {
         let output = Command::new("docker")
             .no_window()
-            .args(&["ps", "-a", "--format", "json"])
+            .args(["ps", "-a", "--format", "json"])
             .output()
             .await
             .map_err(|e| format!("Failed to list containers: {}", e))?;
@@ -959,7 +965,7 @@ impl DockerService {
     pub async fn get_container_status(&self, container_id: &str) -> Result<String, String> {
         let output = Command::new("docker")
             .no_window()
-            .args(&["inspect", "--format", "{{.State.Status}}", container_id])
+            .args(["inspect", "--format", "{{.State.Status}}", container_id])
             .output()
             .await
             .map_err(|e| format!("Failed to get container status: {}", e))?;

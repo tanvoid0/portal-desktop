@@ -233,7 +233,7 @@ pub async fn get_suggested_frameworks(
     }
 
     // Sort by frequency (highest first)
-    learned_frameworks.sort_by(|a, b| b.1.cmp(&a.1));
+    learned_frameworks.sort_by_key(|b| std::cmp::Reverse(b.1));
 
     let groups = vec![
         FrameworkGroup {

@@ -20,7 +20,6 @@ macro_rules! eprintln {
 mod daemon;
 mod domains;
 mod events;
-mod invoke_handler;
 mod rpc;
 
 // Everything below now lives in portal-core (phase 1 of
@@ -28,7 +27,7 @@ mod rpc;
 // no call site has to name the split. Drop a line here once nothing in
 // `src-tauri` refers to that module any more.
 pub(crate) use portal_core::{
-    app_paths, command_executor, database, entities, error, process_ext, utils,
+    app_paths, database, entities, error, process_ext, utils,
 };
 
 // The `log_*!` macros are `#[macro_export]`, so they land at portal-core's root.
@@ -288,9 +287,9 @@ pub fn run() {
 
             // Load AI provider configurations and register them
             let settings = ai_settings_service.load_settings().unwrap_or_default();
-            for (_, config) in &settings.providers {
+            for config in settings.providers.values() {
                 if config.enabled {
-                    let _ = tauri::async_runtime::block_on(
+                    tauri::async_runtime::block_on(
                         ai_service.register_provider_from_config(config.clone()),
                     );
                 }
@@ -416,7 +415,7 @@ pub fn run() {
                                 }
                                 // The agents panel renders from the thread, not these rows.
                                 for id in swept.ids() {
-                                    if let Err(e) = hub.resync_session(&id).await {
+                                    if let Err(e) = hub.resync_session(id).await {
                                         log_warn!("Threads", "{} (resync {})", e, id);
                                     }
                                 }

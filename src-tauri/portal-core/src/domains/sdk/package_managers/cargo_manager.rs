@@ -12,6 +12,12 @@ use async_trait::async_trait;
 
 pub struct CargoManager;
 
+impl Default for CargoManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CargoManager {
     pub fn new() -> Self {
         Self

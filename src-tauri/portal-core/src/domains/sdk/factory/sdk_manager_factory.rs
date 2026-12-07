@@ -15,6 +15,12 @@ pub struct SDKManagerFactory {
     managers: HashMap<String, Box<dyn SDKManager>>,
 }
 
+impl Default for SDKManagerFactory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SDKManagerFactory {
     pub fn new() -> Self {
         let mut factory = Self {
@@ -35,8 +41,8 @@ impl SDKManagerFactory {
     }
 
     /// Get a specific manager
-    pub fn get_manager(&self, name: &str) -> Option<&Box<dyn SDKManager>> {
-        self.managers.get(name)
+    pub fn get_manager(&self, name: &str) -> Option<&dyn SDKManager> {
+        self.managers.get(name).map(Box::as_ref)
     }
 
     /// Get all managers
@@ -110,18 +116,20 @@ impl SDKManagerFactory {
     }
 
     /// Get managers by category
-    pub fn get_managers_by_category(&self, category: &str) -> Vec<&Box<dyn SDKManager>> {
+    pub fn get_managers_by_category(&self, category: &str) -> Vec<&dyn SDKManager> {
         self.managers
             .values()
             .filter(|manager| manager.category() == category)
+            .map(Box::as_ref)
             .collect()
     }
 
     /// Get managers by SDK type
-    pub fn get_managers_by_sdk_type(&self, sdk_type: &str) -> Vec<&Box<dyn SDKManager>> {
+    pub fn get_managers_by_sdk_type(&self, sdk_type: &str) -> Vec<&dyn SDKManager> {
         self.managers
             .values()
             .filter(|manager| manager.sdk_type() == sdk_type)
+            .map(Box::as_ref)
             .collect()
     }
 

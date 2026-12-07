@@ -130,13 +130,13 @@ impl DocumentRepository {
             active_model.content = Set(content.clone());
             active_model.content_draft = Set(None);
             active_model.last_edited_at = Set(Some(chrono::Utc::now().into()));
-        } else if let Some(draft) = active_model.content_draft.clone().into_value() {
+        } else if let Some(sea_orm::Value::String(Some(draft_str))) =
+            active_model.content_draft.clone().into_value()
+        {
             // Commit draft to content if no content provided
-            if let sea_orm::Value::String(Some(draft_str)) = draft {
-                active_model.content = Set((*draft_str).clone());
-                active_model.content_draft = Set(None);
-                active_model.last_edited_at = Set(Some(chrono::Utc::now().into()));
-            }
+            active_model.content = Set((*draft_str).clone());
+            active_model.content_draft = Set(None);
+            active_model.last_edited_at = Set(Some(chrono::Utc::now().into()));
         }
         if let Some(tags) = tags {
             let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".to_string());

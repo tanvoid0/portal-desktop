@@ -80,7 +80,12 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 # Disk-cleanup domain
 jwalk = "0.8"
 trash = "5"
-ts-rs = { version = "12.0.1", features = ["chrono-impl", "serde-json-impl"] }
+# no-serde-warnings: ts-rs cannot parse `alias`/`serialize_with`, which do not change the exported type.
+ts-rs = { version = "12.0.1", features = ["chrono-impl", "serde-json-impl", "no-serde-warnings"] }
+
+# Repository and service functions mirror the command parameters one-to-one.
+[lints.clippy]
+too_many_arguments = "allow"
 
 [dev-dependencies]
 tempfile = "3"

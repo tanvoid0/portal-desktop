@@ -98,7 +98,7 @@ pub fn record_scan(config: &DiscoveryConfig, report: &DiscoveryReport) -> Vec<Di
     state.config = config.clone();
     state.report = Some(report.clone());
     let mut merged = changes.clone();
-    merged.extend(state.changes.into_iter());
+    merged.extend(state.changes);
     merged.truncate(MAX_CHANGES);
     state.changes = merged;
     if let Err(e) = save(&state) {

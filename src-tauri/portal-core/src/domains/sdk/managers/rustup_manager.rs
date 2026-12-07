@@ -1,4 +1,4 @@
-use super::super::traits::sdk_manager::{SDKManager, SDKManagerDefaults, SDKManagerHelpers};
+use super::super::traits::sdk_manager::{SDKManager, SDKManagerDefaults};
 use super::super::SDKError;
 use crate::command_executor::CommandExecutor;
 /**
@@ -254,9 +254,6 @@ impl SDKManager for RustupManager {
 
 #[async_trait]
 impl SDKManagerDefaults for RustupManager {}
-
-#[async_trait]
-impl SDKManagerHelpers for RustupManager {}
 
 #[cfg(test)]
 mod tests {

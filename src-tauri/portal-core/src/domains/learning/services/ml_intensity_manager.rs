@@ -1,26 +1,22 @@
 use serde::{Deserialize, Serialize};
 
 /// ML Intensity levels that balance intelligence vs performance
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum MLIntensity {
     /// Fast: Minimal learning, basic pattern recognition only
     Fast,
     /// Light: Limited pattern analysis, basic suggestions
     Light,
     /// Medium: Full pattern analysis, contextual suggestions
+    #[default]
     Medium,
     /// Deep: Advanced analysis, code pattern learning, predictive actions
     Deep,
 }
 
 impl MLIntensity {
-    /// Get the default intensity level
-    pub fn default() -> Self {
-        MLIntensity::Medium
-    }
-
     /// Convert string to MLIntensity
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_name(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "fast" => MLIntensity::Fast,
             "light" => MLIntensity::Light,

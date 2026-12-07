@@ -32,7 +32,7 @@ pub async fn get_suggested_languages(
     }
 
     // Sort by frequency (highest first)
-    learned_languages.sort_by(|a, b| b.1.cmp(&a.1));
+    learned_languages.sort_by_key(|b| std::cmp::Reverse(b.1));
 
     let groups = vec![
         LanguageGroup {

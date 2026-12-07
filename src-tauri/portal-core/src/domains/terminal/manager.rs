@@ -49,6 +49,12 @@ pub struct TerminalManager {
     answer_startup_cursor_query: bool,
 }
 
+impl Default for TerminalManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TerminalManager {
     pub fn new() -> Self {
         // Best-effort sweep of temp rc files left behind by crashed sessions

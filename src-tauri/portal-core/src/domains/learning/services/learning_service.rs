@@ -60,8 +60,8 @@ impl LearningService {
         value
             .and_then(|v| v.get("intensity"))
             .and_then(|v| v.as_str())
-            .map(MLIntensity::from_str)
-            .unwrap_or_else(MLIntensity::default)
+            .map(MLIntensity::from_name)
+            .unwrap_or_default()
     }
 
     /// Build a service using the intensity the user saved in settings.

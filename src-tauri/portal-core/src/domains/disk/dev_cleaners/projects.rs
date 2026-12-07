@@ -191,7 +191,7 @@ impl DevCleaner for ProjectDevCleaner {
             items.extend(detect_items(root, &raw.files, &ctx.extra_protected));
         }
 
-        items.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+        items.sort_by_key(|b| std::cmp::Reverse(b.size_bytes));
         let total_bytes = items.iter().map(|i| i.size_bytes).sum();
         Ok(DevCleanerGroup {
             cleaner_id: self.id().to_string(),
@@ -333,7 +333,7 @@ pub fn detect_items(
         })
         .collect();
 
-    items.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    items.sort_by_key(|b| std::cmp::Reverse(b.size_bytes));
     items
 }
 
@@ -449,7 +449,7 @@ pub fn to_project_scan(primary_root: &str, group: &DevCleanerGroup) -> ProjectSc
     let mut projects: Vec<Project> = by_root
         .into_iter()
         .map(|(root, (kind, mut temps))| {
-            temps.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+            temps.sort_by_key(|b| std::cmp::Reverse(b.size_bytes));
             let total_bytes = temps.iter().map(|t| t.size_bytes).sum();
             let file_count = temps.iter().map(|t| t.file_count).sum();
             Project {
@@ -462,7 +462,7 @@ pub fn to_project_scan(primary_root: &str, group: &DevCleanerGroup) -> ProjectSc
         })
         .collect();
 
-    projects.sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+    projects.sort_by_key(|b| std::cmp::Reverse(b.total_bytes));
     let total_bytes = projects.iter().map(|p| p.total_bytes).sum();
 
     ProjectScan {

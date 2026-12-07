@@ -1,29 +1,19 @@
+use super::super::factory::SDKManagerFactory;
+use super::super::SDKError;
 /**
  * SDK Service - Business logic for SDK management
  */
 use crate::process_ext::NoWindowExt;
-use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait};
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
-// use crate::domains::sdk::entities::ActiveModel as SDKInstallationActive; // TODO: Use when entities are needed
-use super::super::factory::SDKManagerFactory;
-use super::super::SDKError;
 // Using println! for logging as per codebase convention
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct SDKService {
-    db: DatabaseConnection,
     factory: SDKManagerFactory,
 }
 
 impl SDKService {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self {
-            db,
-            factory: SDKManagerFactory::new(),
-        }
-    }
-
     /// Detect installed SDK managers using the unified factory system
     pub async fn detect_managers(&self) -> Result<Vec<HashMap<String, String>>, SDKError> {
         self.factory.detect_installed_managers().await
@@ -290,69 +280,8 @@ impl SDKService {
         Ok(())
     }
 
-    // Node.js specific methods
-    async fn list_nvm_versions(&self) -> Result<Vec<String>, SDKError> {
-        let output = self.execute_shell_command("nvm list --no-colors").await?;
-        let versions: Vec<String> = output
-            .lines()
-            .filter_map(|line| {
-                if line.contains("v") {
-                    Some(
-                        line.trim()
-                            .replace("v", "")
-                            .replace("*", "")
-                            .trim()
-                            .to_string(),
-                    )
-                } else {
-                    None
-                }
-            })
-            .collect();
-        Ok(versions)
-    }
-
-    async fn get_active_node_version(&self) -> Result<Option<String>, SDKError> {
-        let output = self.execute_command("node", &["--version"]).await?;
-        Ok(Some(output.trim().replace("v", "")))
-    }
-
-    async fn switch_node_version(
-        &self,
-        version: &str,
-        project_path: Option<&str>,
-    ) -> Result<(), SDKError> {
-        let command = if let Some(path) = project_path {
-            format!("nvm use {} --directory {}", version, path)
-        } else {
-            format!("nvm use {}", version)
-        };
-        self.execute_shell_command(&command).await?;
-        Ok(())
-    }
-
     async fn install_node_version(&self, version: &str) -> Result<(), SDKError> {
         self.execute_shell_command(&format!("nvm install {}", version))
-            .await?;
-        Ok(())
-    }
-
-    // Rust specific methods
-    async fn list_rustup_versions(&self) -> Result<Vec<String>, SDKError> {
-        let output = self
-            .execute_command("rustup", &["toolchain", "list"])
-            .await?;
-        let versions: Vec<String> = output.lines().map(|line| line.trim().to_string()).collect();
-        Ok(versions)
-    }
-
-    async fn get_active_rust_version(&self) -> Result<Option<String>, SDKError> {
-        let output = self.execute_command("rustc", &["--version"]).await?;
-        Ok(Some(output.trim().to_string()))
-    }
-
-    async fn switch_rust_version(&self, version: &str) -> Result<(), SDKError> {
-        self.execute_command("rustup", &["default", version])
             .await?;
         Ok(())
     }
@@ -363,60 +292,8 @@ impl SDKService {
         Ok(())
     }
 
-    // Python specific methods
-    async fn list_pyenv_versions(&self) -> Result<Vec<String>, SDKError> {
-        let output = self.execute_shell_command("pyenv versions --bare").await?;
-        let versions: Vec<String> = output.lines().map(|line| line.trim().to_string()).collect();
-        Ok(versions)
-    }
-
-    async fn get_active_python_version(&self) -> Result<Option<String>, SDKError> {
-        let output = self.execute_command("python", &["--version"]).await?;
-        Ok(Some(output.trim().to_string()))
-    }
-
-    async fn switch_python_version(&self, version: &str) -> Result<(), SDKError> {
-        self.execute_shell_command(&format!("pyenv global {}", version))
-            .await?;
-        Ok(())
-    }
-
     async fn install_python_version(&self, version: &str) -> Result<(), SDKError> {
         self.execute_shell_command(&format!("pyenv install {}", version))
-            .await?;
-        Ok(())
-    }
-
-    // Java specific methods
-    async fn list_sdkman_versions(&self, sdk: &str) -> Result<Vec<String>, SDKError> {
-        let output = self
-            .execute_shell_command(&format!("sdk list {}", sdk))
-            .await?;
-        let versions: Vec<String> = output
-            .lines()
-            .filter_map(|line| {
-                if line.contains("|") && !line.contains("Available") {
-                    let parts: Vec<&str> = line.split('|').collect();
-                    if parts.len() > 1 {
-                        Some(parts[1].trim().to_string())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            })
-            .collect();
-        Ok(versions)
-    }
-
-    async fn get_active_java_version(&self) -> Result<Option<String>, SDKError> {
-        let output = self.execute_command("java", &["-version"]).await?;
-        Ok(Some(output.trim().to_string()))
-    }
-
-    async fn switch_java_version(&self, version: &str) -> Result<(), SDKError> {
-        self.execute_shell_command(&format!("sdk use java {}", version))
             .await?;
         Ok(())
     }
@@ -427,45 +304,15 @@ impl SDKService {
         Ok(())
     }
 
-    // Go specific methods
-    async fn list_go_versions(&self) -> Result<Vec<String>, SDKError> {
-        // Go doesn't have a built-in version manager, so we'll check what's available
-        let output = self.execute_command("go", &["version"]).await?;
-        Ok(vec![output.trim().to_string()])
-    }
-
-    async fn get_active_go_version(&self) -> Result<Option<String>, SDKError> {
-        let output = self.execute_command("go", &["version"]).await?;
-        Ok(Some(output.trim().to_string()))
-    }
-
-    async fn switch_go_version(&self, _version: &str) -> Result<(), SDKError> {
-        // Go version switching would require manual installation
-        Err(SDKError::ManagerNotFound("go".to_string()))
-    }
-
     async fn install_go_version(&self, _version: &str) -> Result<(), SDKError> {
         // Go version installation would require manual setup
         Err(SDKError::ManagerNotFound("go".to_string()))
-    }
-
-    // Ruby specific methods
-    async fn list_rbenv_versions(&self) -> Result<Vec<String>, SDKError> {
-        let output = self.execute_shell_command("rbenv versions --bare").await?;
-        let versions: Vec<String> = output.lines().map(|line| line.trim().to_string()).collect();
-        Ok(versions)
     }
 
     #[allow(dead_code)]
     async fn get_active_ruby_version(&self) -> Result<Option<String>, SDKError> {
         let output = self.execute_command("ruby", &["--version"]).await?;
         Ok(Some(output.trim().to_string()))
-    }
-
-    async fn switch_ruby_version(&self, version: &str) -> Result<(), SDKError> {
-        self.execute_shell_command(&format!("rbenv global {}", version))
-            .await?;
-        Ok(())
     }
 
     #[allow(dead_code)]
@@ -475,23 +322,10 @@ impl SDKService {
         Ok(())
     }
 
-    // PHP specific methods
-    async fn list_phpenv_versions(&self) -> Result<Vec<String>, SDKError> {
-        let output = self.execute_shell_command("phpenv versions --bare").await?;
-        let versions: Vec<String> = output.lines().map(|line| line.trim().to_string()).collect();
-        Ok(versions)
-    }
-
     #[allow(dead_code)]
     async fn get_active_php_version(&self) -> Result<Option<String>, SDKError> {
         let output = self.execute_command("php", &["--version"]).await?;
         Ok(Some(output.trim().to_string()))
-    }
-
-    async fn switch_php_version(&self, version: &str) -> Result<(), SDKError> {
-        self.execute_shell_command(&format!("phpenv global {}", version))
-            .await?;
-        Ok(())
     }
 
     #[allow(dead_code)]
@@ -499,12 +333,6 @@ impl SDKService {
         self.execute_shell_command(&format!("phpenv install {}", version))
             .await?;
         Ok(())
-    }
-
-    // Bun specific methods
-    async fn list_bun_versions(&self) -> Result<Vec<String>, SDKError> {
-        let output = self.execute_command("bun", &["--version"]).await?;
-        Ok(vec![output.trim().to_string()])
     }
 
     #[allow(dead_code)]
@@ -525,12 +353,6 @@ impl SDKService {
         Err(SDKError::ManagerNotFound("bun".to_string()))
     }
 
-    // Deno specific methods
-    async fn list_deno_versions(&self) -> Result<Vec<String>, SDKError> {
-        let output = self.execute_command("deno", &["--version"]).await?;
-        Ok(vec![output.trim().to_string()])
-    }
-
     #[allow(dead_code)]
     async fn get_active_deno_version(&self) -> Result<Option<String>, SDKError> {
         let output = self.execute_command("deno", &["--version"]).await?;
@@ -547,12 +369,6 @@ impl SDKService {
     async fn install_deno_version(&self, _version: &str) -> Result<(), SDKError> {
         // Deno version installation would require manual setup
         Err(SDKError::ManagerNotFound("deno".to_string()))
-    }
-
-    // Gradle specific methods
-    async fn list_gradle_versions(&self) -> Result<Vec<String>, SDKError> {
-        let output = self.execute_command("gradle", &["--version"]).await?;
-        Ok(vec![output.trim().to_string()])
     }
 
     #[allow(dead_code)]
@@ -617,36 +433,7 @@ impl SDKService {
         _project_path: Option<&str>,
     ) -> Result<(), SDKError> {
         // TODO: Implement using new entities when ready
-        // let installation = SDKInstallationActive {
-        //     id: Set(format!("{}-{}", sdk_type, version)),
-        //     sdk_type: Set(sdk_type.to_string()),
-        //     manager_type: Set(self.get_manager_type(sdk_type)),
-        //     version: Set(version.to_string()),
-        //     path: Set(None),
-        //     active: Set(true),
-        //     installed_at: Set(chrono::Utc::now().naive_utc()),
-        //     last_used: Set(Some(chrono::Utc::now().naive_utc())),
-        //     project_path: Set(project_path.map(|s| s.to_string())),
-        // };
-
-        // installation.insert(&self.db).await?;
         Ok(())
-    }
-
-    fn get_manager_type(&self, sdk_type: &str) -> String {
-        match sdk_type {
-            "node" => "nvm".to_string(),
-            "rust" => "rustup".to_string(),
-            "python" => "pyenv".to_string(),
-            "java" => "sdkman".to_string(),
-            "go" => "manual".to_string(),
-            "ruby" => "rbenv".to_string(),
-            "php" => "phpenv".to_string(),
-            "bun" => "manual".to_string(),
-            "deno" => "manual".to_string(),
-            "gradle" => "manual".to_string(),
-            _ => "unknown".to_string(),
-        }
     }
 
     /// FlyEnv-style project-level environment isolation
@@ -673,7 +460,7 @@ impl SDKService {
             if config_path.exists() {
                 if let Ok(content) = fs::read_to_string(&config_path) {
                     let version = content.trim();
-                    let sdk_type = self.get_sdk_type_from_config(&config_file);
+                    let sdk_type = self.get_sdk_type_from_config(config_file);
 
                     if let Some(sdk_type) = sdk_type {
                         println!("[SDKService] Auto-switching {} to version {} for project {} (temporary)", 

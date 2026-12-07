@@ -879,15 +879,15 @@ fn dir_size(dir: &Path) -> u64 {
 
 // ── Manifest / walk ──────────────────────────────────────────────────────────
 
+/// Files to copy, entries skipped, directories walked.
+type WalkedTree = (Vec<ManifestEntry>, Vec<String>, Vec<String>);
+
 /// Walk `source` and record every file (path relative to the root, forward
 /// slashes), skipping regenerable dirs (`node_modules`, `target`, …) that git
 /// confirms are ignored — unless `include_regenerable`. Entries are sorted by
 /// `rel` so the manifest and every re-walk are directly comparable.
 /// Also returns every walked directory so empty ones can be recreated.
-fn build_manifest(
-    source: &Path,
-    include_regenerable: bool,
-) -> Result<(Vec<ManifestEntry>, Vec<String>, Vec<String>), String> {
+fn build_manifest(source: &Path, include_regenerable: bool) -> Result<WalkedTree, String> {
     let mut entries = Vec::new();
     let mut skipped = Vec::new();
     let mut dirs = Vec::new();
@@ -1120,6 +1120,8 @@ fn copy_entry(source: &Path, staging: &Path, e: &ManifestEntry) -> Result<String
             .permissions();
         if perms.readonly() {
             let mut writable = perms.clone();
+            // World-writable on Unix only until the original mode is restored below.
+            #[allow(clippy::permissions_set_readonly_false)]
             writable.set_readonly(false);
             fs::set_permissions(&dst, writable)
                 .map_err(|err| format!("clear readonly {}: {err}", dst.display()))?;
@@ -1275,14 +1277,12 @@ pub async fn rearm_interrupted_moves(db: &DatabaseManager) -> Result<RearmOutcom
         // never ran), so re-locking it would wedge the project behind the
         // interrupted-move banner on every launch. Roll it back here instead.
         // Anything with real progress still re-locks and waits for the user.
-        if never_started(row) {
-            if abort_never_started(db, row).await.is_ok() {
-                out.auto_aborted.push(row.id.clone());
-                continue;
-            }
-            // Couldn't clean staging (e.g. drive offline): fall through and
-            // re-lock so the user can still resolve it by hand.
+        if never_started(row) && abort_never_started(db, row).await.is_ok() {
+            out.auto_aborted.push(row.id.clone());
+            continue;
         }
+        // Couldn't clean staging (e.g. drive offline): fall through and
+        // re-lock so the user can still resolve it by hand.
         move_lock::lock(&[
             PathBuf::from(&row.source_path),
             PathBuf::from(&row.dest_path),

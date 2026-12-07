@@ -5,7 +5,6 @@ use crate::domains::learning::services::{
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
-use tauri::command;
 
 #[portal_rpc_macro::rpc]
 pub async fn record_learning_event(
@@ -18,7 +17,7 @@ pub async fn record_learning_event(
     let db = db_manager.get_connection();
     let service = LearningService::with_default();
     service
-        .record_event(&db, event_type, event_data, outcome, context)
+        .record_event(db, event_type, event_data, outcome, context)
         .await
 }
 
@@ -30,9 +29,9 @@ pub async fn learn_pattern(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<i32, String> {
     let db = db_manager.get_connection();
-    let service = LearningService::with_saved_intensity(&db).await;
+    let service = LearningService::with_saved_intensity(db).await;
     service
-        .learn_pattern(&db, pattern_type, pattern_data, context)
+        .learn_pattern(db, pattern_type, pattern_data, context)
         .await
 }
 
@@ -46,7 +45,7 @@ pub async fn record_pattern_outcome(
     // Outcome votes are not gated by intensity: no saved-intensity read needed.
     let service = LearningService::with_default();
     service
-        .record_pattern_outcome(&db, pattern_id, success)
+        .record_pattern_outcome(db, pattern_id, success)
         .await
 }
 
@@ -62,7 +61,7 @@ pub async fn get_suggestions(
     // Intensity limits new learning only (learn_pattern).
     let service = LearningService::with_default();
     service
-        .get_suggestions(&db, &pattern_type, context.as_deref())
+        .get_suggestions(db, &pattern_type, context.as_deref())
         .await
 }
 
@@ -77,13 +76,7 @@ pub async fn learn_preference(
     let db = db_manager.get_connection();
     let service = LearningService::with_default();
     service
-        .learn_preference(
-            &db,
-            preference_type,
-            context,
-            preference_value,
-            learned_from,
-        )
+        .learn_preference(db, preference_type, context, preference_value, learned_from)
         .await
 }
 
@@ -96,7 +89,7 @@ pub async fn get_preference(
     let db = db_manager.get_connection();
     let service = LearningService::with_default();
     service
-        .get_preference(&db, &preference_type, context.as_deref())
+        .get_preference(db, &preference_type, context.as_deref())
         .await
 }
 
@@ -109,7 +102,7 @@ pub async fn get_ml_intensity(
 
     // Try to get saved intensity from preferences
     match service
-        .get_preference(&db, "ml_intensity", Some("global"))
+        .get_preference(db, "ml_intensity", Some("global"))
         .await
     {
         Ok(Some(value)) => {
@@ -131,11 +124,11 @@ pub async fn set_ml_intensity(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<(), String> {
     let db = db_manager.get_connection();
-    let ml_intensity = MLIntensity::from_str(&intensity);
+    let ml_intensity = MLIntensity::from_name(&intensity);
 
     // A setting, not something learned: saved even while learning is off.
     LearningSettings::save(
-        &db,
+        db,
         ML_INTENSITY,
         serde_json::json!({ "intensity": ml_intensity.to_string() }),
     )
@@ -149,7 +142,7 @@ pub async fn get_ml_enabled(
 ) -> Result<bool, String> {
     let db = db_manager.get_connection();
     // The same read the write gate uses, so the switch and the gate cannot disagree.
-    LearningSettings::is_enabled(&db)
+    LearningSettings::is_enabled(db)
         .await
         .map_err(|e| format!("Failed to get ML enabled state: {}", e))
 }
@@ -161,7 +154,7 @@ pub async fn set_ml_enabled(
 ) -> Result<(), String> {
     let db = db_manager.get_connection();
     // A setting, not something learned: saved even while learning is off.
-    LearningSettings::set_enabled(&db, enabled)
+    LearningSettings::set_enabled(db, enabled)
         .await
         .map_err(|e| format!("Failed to save ML enabled state: {}", e))
 }
@@ -174,7 +167,7 @@ pub async fn get_all_patterns(
     use crate::domains::learning::repositories::LearnedPatternRepository;
 
     let db = db_manager.get_connection();
-    let patterns = LearnedPatternRepository::get_all(&db)
+    let patterns = LearnedPatternRepository::get_all(db)
         .await
         .map_err(|e| format!("Failed to get patterns: {}", e))?;
 
@@ -213,7 +206,7 @@ pub async fn get_recent_events(
     use crate::domains::learning::repositories::LearningEventRepository;
 
     let db = db_manager.get_connection();
-    let events = LearningEventRepository::get_recent(&db, limit)
+    let events = LearningEventRepository::get_recent(db, limit)
         .await
         .map_err(|e| format!("Failed to get events: {}", e))?;
 
@@ -242,7 +235,7 @@ pub async fn get_all_preferences(
     use crate::domains::learning::repositories::UserPreferenceRepository;
 
     let db = db_manager.get_connection();
-    let preferences = UserPreferenceRepository::get_all(&db)
+    let preferences = UserPreferenceRepository::get_all(db)
         .await
         .map_err(|e| format!("Failed to get preferences: {}", e))?;
 
@@ -275,7 +268,7 @@ pub async fn cleanup_learning_data(
     let memory_manager = MemoryManager::new();
 
     let stats = memory_manager
-        .cleanup(&db)
+        .cleanup(db)
         .await
         .map_err(|e| format!("Failed to cleanup learning data: {}", e))?;
 
@@ -295,7 +288,7 @@ pub async fn get_memory_stats(
     let memory_manager = MemoryManager::new();
 
     let stats = memory_manager
-        .get_stats(&db)
+        .get_stats(db)
         .await
         .map_err(|e| format!("Failed to get memory stats: {}", e))?;
 
@@ -318,7 +311,7 @@ pub async fn get_cleanup_preview(
     let memory_manager = MemoryManager::new();
 
     let preview = memory_manager
-        .get_cleanup_preview(&db)
+        .get_cleanup_preview(db)
         .await
         .map_err(|e| format!("Failed to get cleanup preview: {}", e))?;
 
@@ -336,7 +329,7 @@ pub async fn forget_learned_pattern(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<u64, String> {
     let db = db_manager.get_connection();
-    MemoryManager::new().forget_pattern(&db, pattern_id).await
+    MemoryManager::new().forget_pattern(db, pattern_id).await
 }
 
 /// Delete everything Portal learned; the user's learning settings stay.
@@ -345,7 +338,7 @@ pub async fn forget_all_learning(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<Value, String> {
     let db = db_manager.get_connection();
-    let stats = MemoryManager::new().forget_everything(&db).await?;
+    let stats = MemoryManager::new().forget_everything(db).await?;
     Ok(json!({
         "events_deleted": stats.events_deleted,
         "patterns_deleted": stats.patterns_deleted,
@@ -358,7 +351,7 @@ pub async fn get_sync_learned_patterns(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<bool, String> {
     let db = db_manager.get_connection();
-    LearningSettings::sync_includes_patterns(&db).await
+    LearningSettings::sync_includes_patterns(db).await
 }
 
 #[portal_rpc_macro::rpc]
@@ -367,7 +360,7 @@ pub async fn set_sync_learned_patterns(
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<(), String> {
     let db = db_manager.get_connection();
-    LearningSettings::set_sync_includes_patterns(&db, enabled).await
+    LearningSettings::set_sync_includes_patterns(db, enabled).await
 }
 
 #[portal_rpc_macro::rpc]
@@ -379,7 +372,7 @@ pub async fn mark_pattern_important(
     use crate::domains::learning::repositories::LearnedPatternRepository;
 
     let db = db_manager.get_connection();
-    LearnedPatternRepository::mark_important(&db, pattern_id, is_important)
+    LearnedPatternRepository::mark_important(db, pattern_id, is_important)
         .await
         .map_err(|e| format!("Failed to mark pattern as important: {}", e))?;
 

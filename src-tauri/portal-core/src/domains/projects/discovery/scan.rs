@@ -229,6 +229,7 @@ fn unmeasured() -> i64 {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../src/lib/domains/projects/generated/")]
+#[derive(Default)]
 pub struct ProjectGitSummary {
     #[ts(type = "number")]
     pub repos: i64,
@@ -248,23 +249,6 @@ pub struct ProjectGitSummary {
     /// Repos with history but no `origin` — one disk failure from gone.
     #[ts(type = "number")]
     pub no_remote: i64,
-}
-
-impl Default for ProjectGitSummary {
-    fn default() -> Self {
-        Self {
-            repos: 0,
-            branch: None,
-            remote: None,
-            last_commit: None,
-            commits: 0,
-            ahead: 0,
-            behind: 0,
-            stash: 0,
-            dirty: 0,
-            no_remote: 0,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -422,7 +406,7 @@ struct RootHit {
 }
 
 fn is_skipped(name: &str) -> bool {
-    SKIP_DIRS.iter().any(|s| *s == name)
+    SKIP_DIRS.contains(&name)
 }
 
 fn markers_in(dir: &Path) -> Vec<String> {
@@ -913,7 +897,7 @@ fn group_into_projects(
         });
     }
 
-    out.sort_by(|a, b| b.activity.cmp(&a.activity));
+    out.sort_by_key(|b| std::cmp::Reverse(b.activity));
     out
 }
 

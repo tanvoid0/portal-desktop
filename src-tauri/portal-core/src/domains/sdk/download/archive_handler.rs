@@ -5,7 +5,7 @@
  */
 use super::{InstallProgress, InstallStage};
 use crate::domains::sdk::SDKError;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 
 pub struct ArchiveHandler;
@@ -223,12 +223,7 @@ impl ArchiveHandler {
     }
 
     /// Get the binary path for a specific SDK type and version
-    pub fn get_binary_path(
-        &self,
-        sdk_type: &str,
-        _version: &str,
-        install_dir: &PathBuf,
-    ) -> PathBuf {
+    pub fn get_binary_path(&self, sdk_type: &str, _version: &str, install_dir: &Path) -> PathBuf {
         match sdk_type {
             "node" => {
                 if cfg!(target_os = "windows") {
@@ -288,8 +283,8 @@ impl ArchiveHandler {
         &self,
         sdk_type: &str,
         version: &str,
-        install_dir: &PathBuf,
-        env_dir: &PathBuf,
+        install_dir: &Path,
+        env_dir: &Path,
     ) -> Result<(), SDKError> {
         // Create environment directory
         tokio::fs::create_dir_all(env_dir).await.map_err(|e| {

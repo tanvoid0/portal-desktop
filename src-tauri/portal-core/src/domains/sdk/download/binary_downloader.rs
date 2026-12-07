@@ -192,7 +192,7 @@ impl BinaryDownloader {
 
     /// Extract filename from URL
     fn extract_filename_from_url(&self, url: &str) -> String {
-        url.split('/').last().unwrap_or("download").to_string()
+        url.split('/').next_back().unwrap_or("download").to_string()
     }
 
     /// Get current platform and architecture

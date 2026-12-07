@@ -245,6 +245,12 @@ pub struct SettingsService {
     settings_path: PathBuf,
 }
 
+impl Default for SettingsService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SettingsService {
     pub fn new() -> Self {
         let mut settings_path = crate::app_paths::config_dir();

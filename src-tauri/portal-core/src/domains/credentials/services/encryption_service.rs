@@ -18,6 +18,12 @@ pub struct EncryptionService {
     rng: Arc<SystemRandom>,
 }
 
+impl Default for EncryptionService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl EncryptionService {
     pub fn new() -> Self {
         Self {
@@ -48,7 +54,7 @@ impl EncryptionService {
 
         Ok(EncryptionResult {
             encrypted: general_purpose::STANDARD.encode(&ciphertext),
-            iv: general_purpose::STANDARD.encode(&nonce_bytes),
+            iv: general_purpose::STANDARD.encode(nonce_bytes),
             tag: general_purpose::STANDARD.encode(tag.as_ref()),
             algorithm: "AES-256-GCM".to_string(),
         })

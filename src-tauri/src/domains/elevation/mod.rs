@@ -1,6 +1,4 @@
-//! Tauri adapter for the `elevation` domain. See `domains::environment` for why
-//! this glob re-export + separate `commands` module exists.
-
-pub use portal_core::domains::elevation::*;
+//! Tauri adapter for the `elevation` domain. The domain itself lives in
+//! `portal_core::domains::elevation`; only the `#[rpc]` commands are here.
 
 pub mod commands;

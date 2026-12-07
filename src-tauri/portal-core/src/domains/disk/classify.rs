@@ -146,6 +146,6 @@ pub fn classify(root: &str, files: &[FileEntry], extra_protected: &[String]) -> 
     }
 
     // Biggest wins first.
-    out.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    out.sort_by_key(|b| std::cmp::Reverse(b.size_bytes));
     out
 }

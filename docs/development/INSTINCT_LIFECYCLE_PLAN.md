@@ -166,7 +166,7 @@ observe ──> pending (expires_at = now + 30d)
 ### Where it runs
 
 A `tokio::spawn` maintenance loop in portal-core, not the webview. Precedent for the shape:
-`domains/agents/service.rs` and `domains/sdk/services/service_manager.rs`. Once per daemon, every
+`domains/agents/service.rs`. Once per daemon, every
 6h, plus on demand through the dry-run RPCs. The existing frontend `setInterval` in
 `learningService.initialize()` is removed in the same step, so there is one owner.
 

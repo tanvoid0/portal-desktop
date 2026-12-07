@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Parsed information from any story/description text
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ParsedStory {
     /// Story title/summary
     pub title: Option<String>,
@@ -27,25 +27,6 @@ pub struct ParsedStory {
     pub original_text: String,
     /// Detected format/type (jira, github, plain, etc.)
     pub detected_format: Option<String>,
-}
-
-impl Default for ParsedStory {
-    fn default() -> Self {
-        Self {
-            title: None,
-            description: None,
-            requirements: Vec::new(),
-            story_type: None,
-            priority: None,
-            labels: Vec::new(),
-            project: None,
-            assignee: None,
-            estimate: None,
-            dependencies: Vec::new(),
-            original_text: String::new(),
-            detected_format: None,
-        }
-    }
 }
 
 /// Generic parser for story/description text from any source
@@ -142,8 +123,8 @@ impl StoryParser {
             {
                 parsed.title = Some(
                     trimmed
-                        .splitn(2, ':')
-                        .nth(1)
+                        .split_once(':')
+                        .map(|x| x.1)
                         .unwrap_or("")
                         .trim()
                         .to_string(),
@@ -156,7 +137,7 @@ impl StoryParser {
                 || lower.starts_with("details:")
             {
                 current_section = Some("description".to_string());
-                let desc = trimmed.splitn(2, ':').nth(1).unwrap_or("").trim();
+                let desc = trimmed.split_once(':').map(|x| x.1).unwrap_or("").trim();
                 if !desc.is_empty() {
                     description_lines.push(desc.to_string());
                 }
@@ -168,8 +149,8 @@ impl StoryParser {
             {
                 parsed.story_type = Some(
                     trimmed
-                        .splitn(2, ':')
-                        .nth(1)
+                        .split_once(':')
+                        .map(|x| x.1)
                         .unwrap_or("")
                         .trim()
                         .to_string(),
@@ -180,8 +161,8 @@ impl StoryParser {
             else if lower.starts_with("priority:") || lower.starts_with("severity:") {
                 parsed.priority = Some(
                     trimmed
-                        .splitn(2, ':')
-                        .nth(1)
+                        .split_once(':')
+                        .map(|x| x.1)
                         .unwrap_or("")
                         .trim()
                         .to_string(),
@@ -193,7 +174,7 @@ impl StoryParser {
                 || lower.starts_with("tags:")
                 || lower.starts_with("categories:")
             {
-                let labels_str = trimmed.splitn(2, ':').nth(1).unwrap_or("").trim();
+                let labels_str = trimmed.split_once(':').map(|x| x.1).unwrap_or("").trim();
                 parsed.labels = Self::parse_list(labels_str);
                 current_section = None;
             }
@@ -204,8 +185,8 @@ impl StoryParser {
             {
                 parsed.project = Some(
                     trimmed
-                        .splitn(2, ':')
-                        .nth(1)
+                        .split_once(':')
+                        .map(|x| x.1)
                         .unwrap_or("")
                         .trim()
                         .to_string(),
@@ -219,8 +200,8 @@ impl StoryParser {
             {
                 parsed.assignee = Some(
                     trimmed
-                        .splitn(2, ':')
-                        .nth(1)
+                        .split_once(':')
+                        .map(|x| x.1)
                         .unwrap_or("")
                         .trim()
                         .to_string(),
@@ -234,8 +215,8 @@ impl StoryParser {
             {
                 parsed.estimate = Some(
                     trimmed
-                        .splitn(2, ':')
-                        .nth(1)
+                        .split_once(':')
+                        .map(|x| x.1)
                         .unwrap_or("")
                         .trim()
                         .to_string(),
@@ -258,7 +239,7 @@ impl StoryParser {
                 || lower.contains("definition of done")
             {
                 current_section = Some("requirements".to_string());
-                let criteria = trimmed.splitn(2, ':').nth(1).unwrap_or("").trim();
+                let criteria = trimmed.split_once(':').map(|x| x.1).unwrap_or("").trim();
                 if !criteria.is_empty() {
                     parsed.requirements.push(criteria.to_string());
                 }
@@ -273,7 +254,7 @@ impl StoryParser {
                 {
                     parsed.requirements.push(
                         trimmed
-                            .trim_start_matches(|c| c == '-' || c == '*' || c == '•' || c == '▪')
+                            .trim_start_matches(['-', '*', '•', '▪'])
                             .trim()
                             .to_string(),
                     );
@@ -286,8 +267,8 @@ impl StoryParser {
                     // Numbered list
                     parsed.requirements.push(
                         trimmed
-                            .splitn(2, '.')
-                            .nth(1)
+                            .split_once('.')
+                            .map(|x| x.1)
                             .unwrap_or(trimmed)
                             .trim()
                             .to_string(),
@@ -392,7 +373,7 @@ impl StoryParser {
                 {
                     parsed.requirements.push(
                         trimmed
-                            .trim_start_matches(|c| c == '-' || c == '*' || c == '•' || c == '▪')
+                            .trim_start_matches(['-', '*', '•', '▪'])
                             .trim()
                             .to_string(),
                     );
@@ -406,8 +387,8 @@ impl StoryParser {
                 {
                     parsed.requirements.push(
                         trimmed
-                            .splitn(2, '.')
-                            .nth(1)
+                            .split_once('.')
+                            .map(|x| x.1)
                             .unwrap_or(trimmed)
                             .trim()
                             .to_string(),

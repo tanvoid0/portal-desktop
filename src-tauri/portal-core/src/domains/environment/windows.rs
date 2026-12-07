@@ -254,7 +254,7 @@ fn parse_variable_json(output: &str) -> Result<Vec<EnvVariable>, String> {
         vars.push(EnvVariable { name, value, scope });
     }
 
-    vars.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    vars.sort_by_key(|a| a.name.to_lowercase());
     Ok(vars)
 }
 

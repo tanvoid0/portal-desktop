@@ -45,6 +45,12 @@ pub struct JavaSource {
     client: Client,
 }
 
+impl Default for JavaSource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl JavaSource {
     pub fn new() -> Self {
         Self {

@@ -8,10 +8,10 @@ pub const PLACEHOLDER_CHAT: &str = "New chat";
 pub const PLACEHOLDER_SESSION: &str = "New session";
 
 pub fn smart_titles_enabled() -> bool {
-    match std::env::var("CHAT_SMART_TITLES").as_deref() {
-        Ok("0") | Ok("false") | Ok("off") | Ok("FALSE") | Ok("OFF") => false,
-        _ => true,
-    }
+    !matches!(
+        std::env::var("CHAT_SMART_TITLES").as_deref(),
+        Ok("0" | "false" | "off" | "FALSE" | "OFF")
+    )
 }
 
 pub fn is_placeholder_title(title: &str) -> bool {

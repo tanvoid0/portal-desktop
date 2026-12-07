@@ -24,7 +24,7 @@ pub async fn get_all_sdk_configs() -> Result<Vec<ProcessedSDKConfig>, String> {
 /// Get SDKs by category
 #[portal_rpc_macro::rpc]
 pub async fn get_sdks_by_category(category: String) -> Result<Vec<ProcessedSDKConfig>, String> {
-    let sdk_category = SDKCategory::from_str(&category)
+    let sdk_category = SDKCategory::from_name(&category)
         .ok_or_else(|| format!("Invalid SDK category: {}", category))?;
     SDKConfigService::get_sdks_by_category(sdk_category).await
 }

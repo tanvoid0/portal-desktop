@@ -203,7 +203,7 @@ impl AppState {
         // `state()` would panic on a request landing in that window.
         self.app
             .as_ref()
-            .and_then(|a| tauri::Manager::try_state::<Arc<DatabaseManager>>(a))
+            .and_then(tauri::Manager::try_state::<Arc<DatabaseManager>>)
             .map(|s| s.inner().clone())
     }
 
@@ -399,7 +399,7 @@ fn classify(
     path: &str,
     query_token: Option<&str>,
     resolve: impl Fn(&str) -> Option<(String, Vec<String>)>,
-) -> Result<Trust, Response> {
+) -> Result<Trust, Box<Response>> {
     // Loopback with no Origin AND no Sec-Fetch-Site is the machine itself
     // calling its own daemon (every native command does this). A page's own
     // `fetch`/WebSocket carries `Sec-Fetch-Site` even on a same-origin, same-
@@ -436,11 +436,13 @@ fn classify(
     if is_public_path(path) {
         Ok(Trust::Anon)
     } else {
-        Err((
-            StatusCode::UNAUTHORIZED,
-            "pair this device before calling the API",
-        )
-            .into_response())
+        Err(Box::new(
+            (
+                StatusCode::UNAUTHORIZED,
+                "pair this device before calling the API",
+            )
+                .into_response(),
+        ))
     }
 }
 
@@ -512,7 +514,7 @@ async fn guard(
         },
     ) {
         Ok(trust) => trust,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
 
     req.extensions_mut().insert(trust);
@@ -664,7 +666,7 @@ fn caller_for(trust: &Trust) -> crate::rpc::Caller {
 
 /// Stream filter for a socket: `None` (unfiltered) only for `Local`; `Anon`
 /// fails closed to empty caps, like `caller_for`.
-pub(super) fn stream_caps(trust: &Trust) -> Option<Vec<String>> {
+fn stream_caps(trust: &Trust) -> Option<Vec<String>> {
     match trust {
         Trust::Local => None,
         Trust::Remote { caps, .. } => Some(caps.clone()),
@@ -672,19 +674,10 @@ pub(super) fn stream_caps(trust: &Trust) -> Option<Vec<String>> {
     }
 }
 
-/// True if a remote peer holding `caps` may receive this serialized frame. Fail
-/// closed: an unparseable frame or an event mapped to no capability is withheld.
-fn frame_allowed(frame: &str, caps: &[String]) -> bool {
-    let Ok(value) = serde_json::from_str::<Value>(frame) else {
-        return false;
-    };
-    let Some(event) = value.get("event").and_then(|e| e.as_str()) else {
-        return false;
-    };
-    match event_cap(event) {
-        Some(cap) => caps.iter().any(|c| c == cap),
-        None => false,
-    }
+/// True if a remote peer holding `caps` may receive `event`. Fail closed: an
+/// event mapped to no capability is withheld.
+fn event_allowed(event: &str, caps: &[String]) -> bool {
+    event_cap(event).is_some_and(|cap| caps.iter().any(|c| c == cap))
 }
 
 /// One broadcast frame, forwarded to `socket` if `caps` allows it (`None` is
@@ -697,11 +690,11 @@ async fn forward_one(
 ) -> bool {
     match frame {
         Ok(wire) => {
-            if let Some(caps) = caps {
-                match event_cap(&wire.event) {
-                    Some(cap) if caps.iter().any(|c| c == cap) => {}
-                    _ => return true,
-                }
+            if caps
+                .as_ref()
+                .is_some_and(|caps| !event_allowed(&wire.event, caps))
+            {
+                return true;
             }
             socket
                 .send(Message::Text(wire.text.to_string().into()))
@@ -1014,34 +1007,17 @@ mod tests {
         assert_eq!(event_cap("scan://progress"), None);
 
         let coder = vec!["coder".to_string()];
-        assert!(frame_allowed(
-            r#"{"event":"coder://x","payload":{}}"#,
-            &coder
-        ));
+        assert!(event_allowed("coder://x", &coder));
         // Holds coder, not terminal.exec.
-        assert!(!frame_allowed(
-            r#"{"event":"terminal-output","payload":{}}"#,
-            &coder
-        ));
+        assert!(!event_allowed("terminal-output", &coder));
         // Unmapped event is withheld even from a capable peer.
-        assert!(!frame_allowed(
-            r#"{"event":"ai-stream-chunk-1","payload":{}}"#,
-            &coder
-        ));
-        // Garbage frame is withheld.
-        assert!(!frame_allowed("not json", &coder));
+        assert!(!event_allowed("ai-stream-chunk-1", &coder));
 
         // A tasks:// frame is allowed through for a device holding "tasks",
         // and blocked for one holding only "coder".
         let tasks = vec!["tasks".to_string()];
-        assert!(frame_allowed(
-            r#"{"event":"tasks://changed","payload":{}}"#,
-            &tasks
-        ));
-        assert!(!frame_allowed(
-            r#"{"event":"tasks://changed","payload":{}}"#,
-            &coder
-        ));
+        assert!(event_allowed("tasks://changed", &tasks));
+        assert!(!event_allowed("tasks://changed", &coder));
     }
 
     #[tokio::test]

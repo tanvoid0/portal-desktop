@@ -12,6 +12,12 @@ pub struct NodejsSource {
     client: Client,
 }
 
+impl Default for NodejsSource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl NodejsSource {
     pub fn new() -> Self {
         Self {

@@ -5,7 +5,7 @@ pub async fn install_nodejs_version(version: &str) -> Result<String, String> {
     // Try to use nvm first
     if let Ok(output) = Command::new("nvm")
         .no_window()
-        .args(&["install", version])
+        .args(["install", version])
         .output()
     {
         if output.status.success() {
@@ -16,7 +16,7 @@ pub async fn install_nodejs_version(version: &str) -> Result<String, String> {
     // Try to use fnm
     if let Ok(output) = Command::new("fnm")
         .no_window()
-        .args(&["install", version])
+        .args(["install", version])
         .output()
     {
         if output.status.success() {
@@ -35,7 +35,7 @@ pub async fn install_python_version(version: &str) -> Result<String, String> {
     // Try to use pyenv
     if let Ok(output) = Command::new("pyenv")
         .no_window()
-        .args(&["install", version])
+        .args(["install", version])
         .output()
     {
         if output.status.success() {
@@ -50,7 +50,7 @@ pub async fn install_java_version(version: &str) -> Result<String, String> {
     // Try to use sdkman
     if let Ok(output) = Command::new("sdk")
         .no_window()
-        .args(&["install", "java", version])
+        .args(["install", "java", version])
         .output()
     {
         if output.status.success() {
@@ -65,7 +65,7 @@ pub async fn install_rust_version(version: &str) -> Result<String, String> {
     // Try to use rustup
     if let Ok(output) = Command::new("rustup")
         .no_window()
-        .args(&["toolchain", "install", version])
+        .args(["toolchain", "install", version])
         .output()
     {
         if output.status.success() {
@@ -80,7 +80,7 @@ pub async fn install_go_version(version: &str) -> Result<String, String> {
     // Try to use g (Go version manager)
     if let Ok(output) = Command::new("g")
         .no_window()
-        .args(&["install", version])
+        .args(["install", version])
         .output()
     {
         if output.status.success() {
@@ -95,7 +95,7 @@ pub async fn install_php_version(version: &str) -> Result<String, String> {
     // Try to use phpenv
     if let Ok(output) = Command::new("phpenv")
         .no_window()
-        .args(&["install", version])
+        .args(["install", version])
         .output()
     {
         if output.status.success() {
@@ -110,7 +110,7 @@ pub async fn install_ruby_version(version: &str) -> Result<String, String> {
     // Try to use rbenv
     if let Ok(output) = Command::new("rbenv")
         .no_window()
-        .args(&["install", version])
+        .args(["install", version])
         .output()
     {
         if output.status.success() {

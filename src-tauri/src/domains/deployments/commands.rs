@@ -2,9 +2,7 @@ use super::services::deployment_service::{
     CreateDeploymentRequest, DeploymentService, UpdateDeploymentRequest,
 };
 use super::services::detect::{list_env_files, EnvFile};
-use super::services::docker_service::{
-    Deployment, DockerContainer, DockerImageSummary, DockerStatus,
-};
+use super::services::docker_service::{Deployment, DockerContainer, DockerStatus};
 use std::sync::Arc;
 use tauri::State;
 

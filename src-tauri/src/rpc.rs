@@ -123,7 +123,9 @@ pub struct Entry {
 
 inventory::collect!(Entry);
 
-/// Capabilities granted to a device when the approval dialog is left untouched.
+/// A typical non-sensitive grant, read only by the opt-in guard tests. The
+/// approval dialog does not use it: it pre-selects every capability outside
+/// [`SENSITIVE_CAPS`].
 ///
 /// `terminal.exec` is deliberately absent — letting a phone run commands on this
 /// PC is opt-in per device (the dialog renders it unchecked). Credentials carry
@@ -132,6 +134,7 @@ inventory::collect!(Entry);
 /// `sysinfo` is the read-only host readout (`host_stats`, `disk_usage`, and
 /// `system_details`, which names the busiest processes): it writes nothing and starts nothing, so it rides the default
 /// grant. Move it to [`SENSITIVE_CAPS`] to make it opt-in.
+#[cfg(test)]
 pub const DEFAULT_CAPS: &[&str] = &[
     "coder",
     "projects",
@@ -208,8 +211,9 @@ pub fn is_registered(name: &str) -> bool {
     lookup(name).is_some()
 }
 
-/// Every registered name, sorted. For diagnostics and the drift test.
-pub fn names() -> Vec<&'static str> {
+/// Every registered name, sorted. For the drift tests.
+#[cfg(test)]
+fn names() -> Vec<&'static str> {
     let mut names: Vec<_> = inventory::iter::<Entry>
         .into_iter()
         .map(|e| e.name)

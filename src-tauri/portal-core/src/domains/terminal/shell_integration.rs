@@ -31,6 +31,12 @@ pub struct ShellIntegrationParser {
     command_counter: u64,
 }
 
+impl Default for ShellIntegrationParser {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ShellIntegrationParser {
     pub fn new() -> Self {
         Self {
@@ -134,7 +140,7 @@ impl ShellIntegrationParser {
                 block.end_time = Some(Utc::now());
                 block.duration = block
                     .end_time
-                    .and_then(|end| Some((end - block.start_time).num_milliseconds() as u64));
+                    .map(|end| (end - block.start_time).num_milliseconds() as u64);
 
                 let exit_code = Self::extract_marker_arg(marker, "133;B;")
                     .and_then(|s| s.trim().parse::<i32>().ok());

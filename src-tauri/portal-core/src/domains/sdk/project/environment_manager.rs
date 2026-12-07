@@ -61,6 +61,12 @@ pub struct EnvironmentManager {
     shell_config_path: Option<PathBuf>,
 }
 
+impl Default for EnvironmentManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl EnvironmentManager {
     pub fn new() -> Self {
         Self {

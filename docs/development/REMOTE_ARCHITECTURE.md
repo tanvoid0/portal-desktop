@@ -152,7 +152,7 @@ about the result:
 whole mechanism: the boundary is now a compile error, not a review convention.
 
 `src-tauri/src` is down to `daemon.rs`, `domains/`, `events.rs`,
-`invoke_handler.rs`, `lib.rs`, `main.rs`, `rpc.rs`.
+`lib.rs`, `main.rs`, `rpc.rs`.
 
 Moved in slices, each one compiling on its own: `events` first (everything else
 emits through it), then `entities` + `migrations`, then the leaves

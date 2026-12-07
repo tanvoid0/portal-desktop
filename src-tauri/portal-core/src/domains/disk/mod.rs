@@ -9,6 +9,8 @@
 pub mod classify;
 pub mod db;
 pub mod dev_cleaners;
+// `disk::disk` is the drive-usage and host readout; callers name it that way.
+#[allow(clippy::module_inception)]
 pub mod disk;
 pub mod locations;
 pub mod projects;

@@ -178,9 +178,9 @@ impl ShellIntegration {
             return Ok(()); // Already integrated
         }
 
-        content.push_str("\n");
+        content.push('\n');
         content.push_str(script);
-        content.push_str("\n");
+        content.push('\n');
 
         fs::write(config_file, content)?;
         Ok(())

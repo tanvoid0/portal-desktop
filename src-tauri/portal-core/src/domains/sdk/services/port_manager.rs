@@ -12,6 +12,12 @@ pub struct PortManager {
     default_ports: std::collections::HashMap<String, u16>,
 }
 
+impl Default for PortManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PortManager {
     pub fn new() -> Self {
         let mut default_ports = std::collections::HashMap::new();
@@ -71,10 +77,7 @@ impl PortManager {
         }
 
         // Check if the port is actually available on the system
-        match TcpListener::bind(format!("127.0.0.1:{}", port)) {
-            Ok(_) => true,
-            Err(_) => false,
-        }
+        TcpListener::bind(format!("127.0.0.1:{}", port)).is_ok()
     }
 
     /// Get default port for a service type
@@ -100,9 +103,6 @@ impl PortManager {
     /// Check port conflicts with system services
     pub async fn check_system_conflicts(&self, port: u16) -> bool {
         // Try to bind to the port to see if it's available
-        match TcpListener::bind(format!("127.0.0.1:{}", port)) {
-            Ok(_) => false, // Port is available, no conflict
-            Err(_) => true, // Port is in use, conflict exists
-        }
+        TcpListener::bind(format!("127.0.0.1:{}", port)).is_err()
     }
 }

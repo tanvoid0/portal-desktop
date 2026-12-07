@@ -217,7 +217,7 @@ pub(crate) fn error_line(stderr: &str) -> String {
                 .iter()
                 .any(|p| l.starts_with(p))
         })
-        .or_else(|| lines().last())
+        .or_else(|| lines().next_back())
         .unwrap_or("git failed")
         .to_string()
 }

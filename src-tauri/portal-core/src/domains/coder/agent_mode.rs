@@ -82,8 +82,7 @@ pub fn unwrap_legacy_wrapped_user_message(content: &str) -> String {
         }
         let rest = &content[prefix.len()..];
         let instruction = mode_instruction(mode);
-        if rest.starts_with(instruction) {
-            let after = &rest[instruction.len()..];
+        if let Some(after) = rest.strip_prefix(instruction) {
             if let Some(user) = after.strip_prefix("\n\n") {
                 return user.to_string();
             }

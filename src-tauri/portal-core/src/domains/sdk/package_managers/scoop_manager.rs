@@ -12,6 +12,12 @@ use async_trait::async_trait;
 
 pub struct ScoopManager;
 
+impl Default for ScoopManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ScoopManager {
     pub fn new() -> Self {
         Self

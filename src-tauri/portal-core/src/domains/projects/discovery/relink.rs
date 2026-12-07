@@ -226,7 +226,7 @@ mod tests {
         for sub in ["a/b", "a/node_modules/x", "a/.git/y", "c"] {
             fs::create_dir_all(tmp.join(sub)).unwrap();
         }
-        let mut got: Vec<String> = index_dirs(&[tmp.clone()], 5)
+        let mut got: Vec<String> = index_dirs(std::slice::from_ref(&tmp), 5)
             .iter()
             .map(|p| {
                 p.strip_prefix(&tmp)

@@ -2280,7 +2280,7 @@ impl CoderService {
             let mut threads = self.threads.lock().await;
             let thread = threads.get_mut(thread_id).ok_or("thread not found")?;
             let last_user = thread.messages.iter().rposition(|m| {
-                m.role == "user" && m.content.as_deref().unwrap_or("").trim().len() > 0
+                m.role == "user" && !m.content.as_deref().unwrap_or("").trim().is_empty()
             });
             let Some(idx) = last_user else {
                 return Err("no user message to retry".into());
@@ -2883,50 +2883,6 @@ impl CoderService {
         Ok(platform_id)
     }
 
-    async fn sync_from_platform(&self, local_id: &str) -> Result<(), String> {
-        let platform_id = self
-            .get_thread(local_id)
-            .await
-            .and_then(|t| t.platform_thread_id)
-            .ok_or("thread not linked to platform")?;
-        let cfg = self.platform_config();
-        let base = cfg.base_url.trim_end_matches('/');
-        let data = self
-            .platform_get(&format!(
-                "{base}/api/v1/coder/chat/thread?thread_id={platform_id}"
-            ))
-            .await?;
-        let messages: Vec<ChatMessage> = data
-            .get("messages")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|m| serde_json::from_value(m.clone()).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut messages = messages;
-        agent_mode::normalize_platform_user_messages(&mut messages);
-        let title = data
-            .get("title")
-            .and_then(Value::as_str)
-            .unwrap_or(PLACEHOLDER_SESSION)
-            .to_string();
-        {
-            let mut threads = self.threads.lock().await;
-            if let Some(t) = threads.get_mut(local_id) {
-                let old_messages = t.messages.clone();
-                let updated = now_iso();
-                t.messages =
-                    super::types::with_message_timestamps(messages, &old_messages, Some(&updated));
-                t.title = title;
-                t.updated_at = updated;
-            }
-        }
-        self.persist_thread(local_id).await;
-        Ok(())
-    }
-
     async fn sync_thread_from_platform(
         &self,
         local_id: &str,
@@ -3183,7 +3139,7 @@ impl ThreadEffects for CoderService {
                     Some(owned) => owned,
                     None => self.sub_agent_of(thread_id).await.is_some_and(|s| !s.status.is_terminal()),
                 };
-                if !(own && self.cancel_sub_agent(&g, thread_id).await) && !self.stop(thread_id).await {
+                if !((own && self.cancel_sub_agent(&g, thread_id).await) || self.stop(thread_id).await) {
                     // No run in flight (parked on an approval): nobody else will end the turn.
                     let done = PortalInput::Finished { outcome: TurnOutcome::Stopped, final_text: None };
                     self.feed(thread_id, done).await;

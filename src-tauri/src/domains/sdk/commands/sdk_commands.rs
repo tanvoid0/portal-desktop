@@ -245,7 +245,7 @@ async fn check_docker_running() -> bool {
     use crate::process_ext::NoWindowExt;
     use std::process::Command;
 
-    let result = Command::new("docker").no_window().args(&["info"]).output();
+    let result = Command::new("docker").no_window().args(["info"]).output();
 
     if let Ok(output) = result {
         output.status.success()
@@ -260,7 +260,7 @@ async fn check_system_service_status(service_name: &str) -> bool {
 
     // Try systemctl first
     let systemctl_result = Command::new("systemctl")
-        .args(&["is-active", service_name])
+        .args(["is-active", service_name])
         .output();
 
     if let Ok(output) = systemctl_result {
@@ -496,7 +496,7 @@ async fn start_system_service(service_name: &str) -> Result<String, String> {
 
     // Try systemctl first (systemd)
     let systemctl_result = Command::new("systemctl")
-        .args(&["start", service_name])
+        .args(["start", service_name])
         .output();
 
     if let Ok(output) = systemctl_result {
@@ -507,7 +507,7 @@ async fn start_system_service(service_name: &str) -> Result<String, String> {
 
     // Fallback to service command (SysV init)
     let service_result = Command::new("service")
-        .args(&[service_name, "start"])
+        .args([service_name, "start"])
         .output();
 
     if let Ok(output) = service_result {
@@ -537,7 +537,7 @@ async fn stop_system_service(service_name: &str) -> Result<String, String> {
 
     // Try systemctl first (systemd)
     let systemctl_result = Command::new("systemctl")
-        .args(&["stop", service_name])
+        .args(["stop", service_name])
         .output();
 
     if let Ok(output) = systemctl_result {
@@ -548,7 +548,7 @@ async fn stop_system_service(service_name: &str) -> Result<String, String> {
 
     // Fallback to service command (SysV init)
     let service_result = Command::new("service")
-        .args(&[service_name, "stop"])
+        .args([service_name, "stop"])
         .output();
 
     if let Ok(output) = service_result {
@@ -578,7 +578,7 @@ async fn start_docker_service() -> Result<String, String> {
     use std::process::Command;
 
     // Check if Docker is already running
-    let check_result = Command::new("docker").no_window().args(&["info"]).output();
+    let check_result = Command::new("docker").no_window().args(["info"]).output();
 
     if let Ok(output) = check_result {
         if output.status.success() {
@@ -587,9 +587,7 @@ async fn start_docker_service() -> Result<String, String> {
     }
 
     // Try to start Docker daemon via systemctl
-    let systemctl_result = Command::new("systemctl")
-        .args(&["start", "docker"])
-        .output();
+    let systemctl_result = Command::new("systemctl").args(["start", "docker"]).output();
 
     if let Ok(output) = systemctl_result {
         if output.status.success() {
@@ -607,7 +605,7 @@ async fn stop_docker_service() -> Result<String, String> {
     use std::process::Command;
 
     // Try to stop Docker daemon via systemctl
-    let systemctl_result = Command::new("systemctl").args(&["stop", "docker"]).output();
+    let systemctl_result = Command::new("systemctl").args(["stop", "docker"]).output();
 
     if let Ok(output) = systemctl_result {
         if output.status.success() {
@@ -691,9 +689,7 @@ pub async fn restart_service(service_id: String) -> Result<String, String> {
 
     // Try to restart by stopping and starting
     let stop_result = stop_service(service_id.clone()).await;
-    if stop_result.is_err() {
-        return stop_result;
-    }
+    stop_result.as_ref()?;
 
     // Wait a moment before starting
     tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;

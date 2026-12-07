@@ -13,6 +13,12 @@ use async_trait::async_trait;
 
 pub struct ChocolateyManager;
 
+impl Default for ChocolateyManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ChocolateyManager {
     pub fn new() -> Self {
         Self
@@ -95,7 +101,7 @@ impl PackageManager for ChocolateyManager {
 
             // Chocolatey limit-output format: package|version
             let parts: Vec<&str> = line.split('|').collect();
-            if parts.len() >= 1 {
+            if !parts.is_empty() {
                 let name = parts[0].to_string();
                 let version = parts.get(1).map(|s| s.to_string());
 

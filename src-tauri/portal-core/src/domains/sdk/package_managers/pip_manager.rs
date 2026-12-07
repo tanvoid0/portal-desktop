@@ -13,6 +13,12 @@ use serde_json::Value;
 
 pub struct PipManager;
 
+impl Default for PipManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PipManager {
     pub fn new() -> Self {
         Self

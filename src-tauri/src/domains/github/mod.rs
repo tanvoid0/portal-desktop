@@ -9,4 +9,3 @@
 pub use portal_core::domains::github::*;
 
 pub mod commands;
-pub use commands::*;

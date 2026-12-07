@@ -315,7 +315,7 @@ impl SDKConfigService {
     async fn run_detached(mut cmd: std::process::Command) -> std::io::Result<std::process::Output> {
         tokio::task::spawn_blocking(move || cmd.output())
             .await
-            .unwrap_or_else(|e| Err(std::io::Error::new(std::io::ErrorKind::Other, e)))
+            .unwrap_or_else(|e| Err(std::io::Error::other(e)))
     }
 
     /// Check if a manager/binary is installed and get its version

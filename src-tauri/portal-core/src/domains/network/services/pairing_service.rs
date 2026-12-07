@@ -485,7 +485,7 @@ pub async fn list_devices(conn: &DatabaseConnection) -> Result<Vec<DeviceSummary
                     && row.created_at + Duration::minutes(PENDING_REQUEST_TTL_MINUTES) <= now)
         })
         .collect();
-    devices.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    devices.sort_by_key(|b| std::cmp::Reverse(b.created_at));
 
     Ok(devices
         .into_iter()

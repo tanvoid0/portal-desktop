@@ -53,7 +53,7 @@ pub fn disk_usage() -> Vec<DiskUsage> {
     }
 
     // Biggest volumes first — the ones worth cleaning.
-    out.sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+    out.sort_by_key(|b| std::cmp::Reverse(b.total_bytes));
     out
 }
 

@@ -31,6 +31,12 @@ pub struct AISettingsService {
     settings_path: PathBuf,
 }
 
+impl Default for AISettingsService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AISettingsService {
     pub fn new() -> Self {
         let mut settings_path = crate::app_paths::config_dir();
@@ -237,8 +243,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = service(&dir);
         s.save_settings(&AISettings::default()).unwrap();
-        let mut next = AISettings::default();
-        next.default_provider = None;
+        let next = AISettings {
+            default_provider: None,
+            ..Default::default()
+        };
         s.save_settings(&next).unwrap();
         assert!(fs::read_to_string(&s.settings_path)
             .unwrap()

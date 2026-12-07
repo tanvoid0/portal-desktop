@@ -780,9 +780,10 @@ pub async fn ai_save_conversation(
                         .is_some();
 
                     if !exists {
-                        return Err(format!(
+                        return Err(
                             "Failed to save message: insert failed - record not found after insert"
-                        ));
+                                .to_string(),
+                        );
                     }
                     // Insert succeeded, continue to next message
                 } else {

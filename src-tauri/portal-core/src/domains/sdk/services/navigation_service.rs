@@ -40,6 +40,12 @@ pub struct NavigationService {
     factory: SDKManagerFactory,
 }
 
+impl Default for NavigationService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl NavigationService {
     pub fn new() -> Self {
         Self {
@@ -453,67 +459,64 @@ impl NavigationService {
     }
 
     async fn get_sdk_tools_items(&self) -> Result<Vec<NavigationItem>, Box<dyn std::error::Error>> {
-        let mut items = Vec::new();
-
-        // SDK Terminal
-        items.push(NavigationItem {
-            id: "sdk-terminal".to_string(),
-            title: "SDK Terminal".to_string(),
-            description: "Terminal with SDK environment".to_string(),
-            icon: "terminal".to_string(),
-            category: "sdk-tools".to_string(),
-            url: "/terminal".to_string(),
-            badge: None,
-            installed: true, // Always available
-            version: None,
-            latest_version: None,
-            manager_type: None,
-        });
-
-        // SDK Projects
-        items.push(NavigationItem {
-            id: "sdk-projects".to_string(),
-            title: "SDK Projects".to_string(),
-            description: "Projects with SDK configurations".to_string(),
-            icon: "folder".to_string(),
-            category: "sdk-tools".to_string(),
-            url: "/projects".to_string(),
-            badge: None,
-            installed: true, // Always available
-            version: None,
-            latest_version: None,
-            manager_type: None,
-        });
-
-        // SDK Environment
-        items.push(NavigationItem {
-            id: "sdk-environment".to_string(),
-            title: "SDK Environment".to_string(),
-            description: "Manage SDK environment variables".to_string(),
-            icon: "settings".to_string(),
-            category: "sdk-tools".to_string(),
-            url: "/sdk/tools/environment".to_string(),
-            badge: None,
-            installed: true, // Always available
-            version: None,
-            latest_version: None,
-            manager_type: None,
-        });
-
-        // SDK Logs
-        items.push(NavigationItem {
-            id: "sdk-logs".to_string(),
-            title: "SDK Logs".to_string(),
-            description: "View SDK installation and service logs".to_string(),
-            icon: "file-text".to_string(),
-            category: "sdk-tools".to_string(),
-            url: "/sdk/tools/logs".to_string(),
-            badge: None,
-            installed: true, // Always available
-            version: None,
-            latest_version: None,
-            manager_type: None,
-        });
+        let items = vec![
+            // SDK Terminal
+            NavigationItem {
+                id: "sdk-terminal".to_string(),
+                title: "SDK Terminal".to_string(),
+                description: "Terminal with SDK environment".to_string(),
+                icon: "terminal".to_string(),
+                category: "sdk-tools".to_string(),
+                url: "/terminal".to_string(),
+                badge: None,
+                installed: true, // Always available
+                version: None,
+                latest_version: None,
+                manager_type: None,
+            },
+            // SDK Projects
+            NavigationItem {
+                id: "sdk-projects".to_string(),
+                title: "SDK Projects".to_string(),
+                description: "Projects with SDK configurations".to_string(),
+                icon: "folder".to_string(),
+                category: "sdk-tools".to_string(),
+                url: "/projects".to_string(),
+                badge: None,
+                installed: true, // Always available
+                version: None,
+                latest_version: None,
+                manager_type: None,
+            },
+            // SDK Environment
+            NavigationItem {
+                id: "sdk-environment".to_string(),
+                title: "SDK Environment".to_string(),
+                description: "Manage SDK environment variables".to_string(),
+                icon: "settings".to_string(),
+                category: "sdk-tools".to_string(),
+                url: "/sdk/tools/environment".to_string(),
+                badge: None,
+                installed: true, // Always available
+                version: None,
+                latest_version: None,
+                manager_type: None,
+            },
+            // SDK Logs
+            NavigationItem {
+                id: "sdk-logs".to_string(),
+                title: "SDK Logs".to_string(),
+                description: "View SDK installation and service logs".to_string(),
+                icon: "file-text".to_string(),
+                category: "sdk-tools".to_string(),
+                url: "/sdk/tools/logs".to_string(),
+                badge: None,
+                installed: true, // Always available
+                version: None,
+                latest_version: None,
+                manager_type: None,
+            },
+        ];
 
         Ok(items)
     }

@@ -12,6 +12,12 @@ use async_trait::async_trait;
 
 pub struct HomebrewManager;
 
+impl Default for HomebrewManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl HomebrewManager {
     pub fn new() -> Self {
         Self

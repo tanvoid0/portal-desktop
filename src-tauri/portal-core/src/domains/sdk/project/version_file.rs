@@ -299,7 +299,7 @@ impl VersionFileManager {
                     last_modified as i64,
                     0,
                 )
-                .unwrap_or_else(|| chrono::Utc::now())
+                .unwrap_or_else(chrono::Utc::now)
                 .to_rfc3339(),
             });
         }
@@ -350,7 +350,7 @@ impl VersionFileManager {
             version,
             format,
             last_modified: chrono::DateTime::<chrono::Utc>::from_timestamp(last_modified as i64, 0)
-                .unwrap_or_else(|| chrono::Utc::now())
+                .unwrap_or_else(chrono::Utc::now)
                 .to_rfc3339(),
         })
     }

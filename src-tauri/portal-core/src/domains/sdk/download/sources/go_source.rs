@@ -33,6 +33,12 @@ pub struct GoSource {
     client: Client,
 }
 
+impl Default for GoSource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl GoSource {
     pub fn new() -> Self {
         Self {

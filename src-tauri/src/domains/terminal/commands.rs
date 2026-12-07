@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Arc;
-use tauri::{command, State};
+use tauri::State;
 
 #[portal_rpc_macro::rpc(cap = "terminal.exec")]
 pub async fn create_terminal_process(
@@ -147,11 +147,15 @@ async fn get_available_shells() -> Vec<String> {
         ];
 
         for shell in terminal_shells {
-            if let Ok(_) = Command::new("where").no_window().arg(shell).output() {
-                if !shells.contains(&shell.to_string()) {
-                    shells.push(shell.to_string());
-                    println!("Found terminal shell: {}", shell);
-                }
+            if Command::new("where")
+                .no_window()
+                .arg(shell)
+                .output()
+                .is_ok()
+                && !shells.contains(&shell.to_string())
+            {
+                shells.push(shell.to_string());
+                println!("Found terminal shell: {}", shell);
             }
         }
 
@@ -171,11 +175,10 @@ async fn get_available_shells() -> Vec<String> {
                                     || name == "wsl.exe"
                                     || name == "zsh.exe"
                                     || name == "fish.exe")
+                                && !shells.contains(&name.to_string())
                             {
-                                if !shells.contains(&name.to_string()) {
-                                    shells.push(name.to_string());
-                                    println!("Found terminal shell in PATH: {}", name);
-                                }
+                                shells.push(name.to_string());
+                                println!("Found terminal shell in PATH: {}", name);
                             }
                         }
                     }
@@ -201,7 +204,7 @@ async fn get_available_shells() -> Vec<String> {
 
         // Also check which command for additional shells
         if let Ok(output) = Command::new("which")
-            .args(&["-a", "bash", "zsh", "fish", "sh", "dash", "tcsh", "csh"])
+            .args(["-a", "bash", "zsh", "fish", "sh", "dash", "tcsh", "csh"])
             .output()
         {
             if let Ok(output_str) = String::from_utf8(output.stdout) {
@@ -249,7 +252,7 @@ async fn get_default_shell() -> String {
         }
         // Try to get from /etc/passwd or similar
         if let Ok(output) = Command::new("getent")
-            .args(&["passwd", &std::env::var("USER").unwrap_or_default()])
+            .args(["passwd", &std::env::var("USER").unwrap_or_default()])
             .output()
         {
             if let Ok(passwd_line) = String::from_utf8(output.stdout) {
@@ -685,13 +688,6 @@ pub async fn clear_all_sessions(db_manager: State<'_, Arc<DatabaseManager>>) -> 
 }
 
 // Terminal notes persistence
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TerminalNote {
-    pub tab_id: String,
-    pub markdown: String,
-    pub updated_at: String,
-}
-
 #[portal_rpc_macro::rpc(cap = "terminal")]
 pub async fn save_terminal_note(
     tab_id: String,

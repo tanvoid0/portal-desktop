@@ -206,7 +206,7 @@ impl OllamaManager {
                 let version = tag_name.trim_start_matches('v');
                 let installed = installed_version
                     .as_ref()
-                    .map_or(false, |v| v.contains(version));
+                    .is_some_and(|v| v.contains(version));
 
                 let size = release
                     .get("assets")
@@ -1273,9 +1273,10 @@ impl OllamaManager {
         // Estimate sizes based on common model patterns
         if model_name.contains("70b") || model_name.contains("70B") {
             40 * 1024 * 1024 * 1024 // ~40GB
-        } else if model_name.contains("34b") || model_name.contains("34B") {
-            20 * 1024 * 1024 * 1024 // ~20GB
-        } else if model_name.contains("32b") || model_name.contains("32B") {
+        } else if ["34b", "34B", "32b", "32B"]
+            .iter()
+            .any(|tag| model_name.contains(tag))
+        {
             20 * 1024 * 1024 * 1024 // ~20GB
         } else if model_name.contains("27b") || model_name.contains("27B") {
             15 * 1024 * 1024 * 1024 // ~15GB
@@ -1294,11 +1295,11 @@ impl OllamaManager {
         } else if model_name.contains("3b") || model_name.contains("3B") {
             2 * 1024 * 1024 * 1024 // ~2GB
         } else if model_name.contains("2b") || model_name.contains("2B") {
-            1 * 1024 * 1024 * 1024 // ~1GB
+            1024 * 1024 * 1024 // ~1GB
         } else if model_name.contains("1b") || model_name.contains("1B") {
             512 * 1024 * 1024 // ~512MB
         } else if model_name.contains("mini") {
-            1 * 1024 * 1024 * 1024 // ~1GB
+            1024 * 1024 * 1024 // ~1GB
         } else if model_name.contains("tiny") {
             512 * 1024 * 1024 // ~512MB
         } else {

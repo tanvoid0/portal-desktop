@@ -57,7 +57,7 @@ impl DevCleaner for ContainerRuntimeCleaner {
                 items.extend(self.scan_dangling_networks());
                 items.extend(self.scan_build_cache());
 
-                items.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+                items.sort_by_key(|b| std::cmp::Reverse(b.size_bytes));
                 let total_bytes = items.iter().map(|i| i.size_bytes).sum();
                 DevCleanerGroup {
                     cleaner_id: self.id().to_string(),

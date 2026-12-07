@@ -39,8 +39,8 @@ impl PackageManagerFactory {
     }
 
     /// Get a specific package manager
-    pub fn get_manager(&self, name: &str) -> Option<&Box<dyn PackageManager>> {
-        self.managers.get(name)
+    pub fn get_manager(&self, name: &str) -> Option<&dyn PackageManager> {
+        self.managers.get(name).map(Box::as_ref)
     }
 
     /// Get all package managers
@@ -53,11 +53,8 @@ impl PackageManagerFactory {
         let mut available = Vec::new();
 
         for (name, manager) in &self.managers {
-            match manager.is_available().await {
-                Ok(true) => {
-                    available.push(name.clone());
-                }
-                _ => {}
+            if let Ok(true) = manager.is_available().await {
+                available.push(name.clone());
             }
         }
 
@@ -65,12 +62,13 @@ impl PackageManagerFactory {
     }
 
     /// Get managers by platform
-    pub fn get_managers_by_platform(&self, platform: &str) -> Vec<&Box<dyn PackageManager>> {
+    pub fn get_managers_by_platform(&self, platform: &str) -> Vec<&dyn PackageManager> {
         self.managers
             .values()
             .filter(|manager| {
                 manager.platform() == platform || manager.platform() == "cross-platform"
             })
+            .map(Box::as_ref)
             .collect()
     }
 }

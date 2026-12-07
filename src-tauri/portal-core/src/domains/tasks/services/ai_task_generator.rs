@@ -238,7 +238,7 @@ Guidelines:
         let mut prompt = String::new();
 
         // Add context information if available
-        if let Some(ref ctx) = context {
+        if let Some(ctx) = context {
             // If creating a child task, include parent context
             if let Some(ref parent) = ctx.parent_task {
                 prompt.push_str("=== PARENT TASK CONTEXT ===\n");
@@ -271,9 +271,9 @@ Guidelines:
                             if let Some(ref desc) = sibling.description {
                                 prompt.push_str(&format!(" - {}", desc));
                             }
-                            prompt.push_str("\n");
+                            prompt.push('\n');
                         }
-                        prompt.push_str("\n");
+                        prompt.push('\n');
                     }
                 }
             }
@@ -291,9 +291,9 @@ Guidelines:
                         if let Some(ref status) = child.status {
                             prompt.push_str(&format!(" [Status: {}]", status));
                         }
-                        prompt.push_str("\n");
+                        prompt.push('\n');
                     }
-                    prompt.push_str("\n");
+                    prompt.push('\n');
                 }
             }
         }

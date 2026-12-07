@@ -282,6 +282,7 @@ pub struct CoderRunResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "../../../src/lib/domains/coder/generated/")]
+#[derive(Default)]
 pub enum CoderAgentMode {
     /// Explore codebase, ask questions, write `.cursor/plans/*.plan.md`.
     Plan,
@@ -292,30 +293,21 @@ pub enum CoderAgentMode {
     /// Read-only chat — explore code, no writes or commands.
     Ask,
     /// Full agent with auto-approve; adapts strategy to user intent.
+    #[default]
     Auto,
-}
-
-impl Default for CoderAgentMode {
-    fn default() -> Self {
-        CoderAgentMode::Auto
-    }
 }
 
 /// How aggressively mutating tools are auto-approved (independent of agent mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "../../../src/lib/domains/coder/generated/")]
+#[derive(Default)]
 pub enum PermissionMode {
     /// Mutating tools prompt unless matched by the allowlist.
+    #[default]
     Review,
     /// Every allowed mutating tool auto-runs.
     AutoAcceptAll,
-}
-
-impl Default for PermissionMode {
-    fn default() -> Self {
-        PermissionMode::Review
-    }
 }
 
 /// Review status of a file change produced by the agent.

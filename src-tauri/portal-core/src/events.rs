@@ -62,11 +62,12 @@ impl FanoutSink {
 
 impl EventSink for FanoutSink {
     fn emit_json(&self, event: &str, payload: Value) -> bool {
-        // Folded rather than short-circuited: every transport gets the event,
-        // and `any` would stop at the first that accepted it.
-        self.0.iter().fold(false, |delivered, sink| {
-            sink.emit_json(event, payload.clone()) || delivered
-        })
+        // Not `any`: every transport gets the event, even after one accepted it.
+        let mut delivered = false;
+        for sink in &self.0 {
+            delivered |= sink.emit_json(event, payload.clone());
+        }
+        delivered
     }
 }
 

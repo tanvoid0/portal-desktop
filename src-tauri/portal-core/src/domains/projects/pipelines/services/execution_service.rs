@@ -147,37 +147,41 @@ pub struct RunSpec {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct StepExecutionState {
     id: String,
-    stepId: String,
-    stepName: String,
+    step_id: String,
+    step_name: String,
     status: String,
-    startedAt: String,
+    started_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    finishedAt: Option<String>,
+    finished_at: Option<String>,
     output: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    exitCode: Option<i32>,
+    exit_code: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     duration: Option<i64>,
-    retryCount: i32,
+    retry_count: i32,
     logs: Vec<String>,
     /// Median duration (ms) of this step's recent successful runs, fixed at run start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    expectedMs: Option<i64>,
+    expected_ms: Option<i64>,
     /// Latest `::portal-progress` line the step printed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<StepProgress>,
     #[serde(default)]
-    longRunning: bool,
+    long_running: bool,
 }
 
 enum StepRunOutcome {
     Completed { exit_code: i32, success: bool },
     LongRunning,
 }
+
+/// The cancel signal and child list a newly registered run executes with.
+type RunHandles = (watch::Receiver<bool>, Arc<Mutex<Vec<Child>>>);
 
 struct RunningExecution {
     cancel_tx: watch::Sender<bool>,
@@ -306,7 +310,7 @@ impl ExecutionService {
                 serde_json::from_str::<Vec<StepExecutionState>>(&e.step_executions_json)
                     .unwrap_or_default()
                     .into_iter()
-                    .map(|s| (s.stepId, s.status, s.duration))
+                    .map(|s| (s.step_id, s.status, s.duration))
                     .collect()
             })
             .collect();
@@ -414,7 +418,7 @@ impl ExecutionService {
                 serde_json::from_str::<Vec<StepExecutionState>>(&e.step_executions_json)
                     .unwrap_or_default()
                     .into_iter()
-                    .map(|s| (s.stepId, s.status, s.duration))
+                    .map(|s| (s.step_id, s.status, s.duration))
                     .collect()
             })
             .collect();
@@ -428,16 +432,16 @@ impl ExecutionService {
             serde_json::from_str::<Vec<StepExecutionState>>(&exec.step_executions_json)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|s| (s.stepId.clone(), s))
+                .map(|s| (s.step_id.clone(), s))
                 .collect();
         let mut states = build_initial_step_executions(&steps, &expected);
         for st in &mut states {
-            match prev.get(&st.stepId) {
+            match prev.get(&st.step_id) {
                 // A step that already succeeded is carried over as-is (and skipped by
                 // `run_execution`); anything else restarts `pending` with its retry
                 // count bumped. A step new to the pipeline since the failure stays 0.
                 Some(p) if p.status == "success" => *st = p.clone(),
-                Some(p) => st.retryCount = p.retryCount + 1,
+                Some(p) => st.retry_count = p.retry_count + 1,
                 None => {}
             }
         }
@@ -594,7 +598,7 @@ impl ExecutionService {
         execution_id: &str,
         project_path: String,
         action: bool,
-    ) -> Option<(watch::Receiver<bool>, Arc<Mutex<Vec<Child>>>)> {
+    ) -> Option<RunHandles> {
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let children: Arc<Mutex<Vec<Child>>> = Arc::new(Mutex::new(Vec::new()));
         let mut running = self.running.lock().unwrap();
@@ -696,7 +700,7 @@ impl ExecutionService {
             .unwrap_or_default()
             .into_iter()
             .filter(|s| s.status == "success")
-            .map(|s| s.stepId)
+            .map(|s| s.step_id)
             .collect();
 
         let order = resolve_execution_order(&steps)?;
@@ -708,8 +712,6 @@ impl ExecutionService {
                     .map(|id| (id.to_string(), s.clone()))
             })
             .collect();
-
-        let mut pipeline_has_long_running = false;
 
         for group in order {
             for step_id in group {
@@ -836,7 +838,6 @@ impl ExecutionService {
                         }
                     }
                     Ok(StepRunOutcome::LongRunning) => {
-                        pipeline_has_long_running = true;
                         loop {
                             if *cancel_rx.borrow() {
                                 kill_children_async(&children).await;
@@ -892,13 +893,12 @@ impl ExecutionService {
             }
         }
 
-        if !pipeline_has_long_running {
-            self.execution_repo
-                .update_status(&execution_id, "success".to_string(), None)
-                .await?;
-            if let Ok(Some(exec)) = self.get_execution(&execution_id).await {
-                self.emit_execution_update(&events, exec);
-            }
+        // A long-running step never reaches here: its wait loop returns on cancel.
+        self.execution_repo
+            .update_status(&execution_id, "success".to_string(), None)
+            .await?;
+        if let Ok(Some(exec)) = self.get_execution(&execution_id).await {
+            self.emit_execution_update(&events, exec);
         }
 
         Ok(())
@@ -1098,8 +1098,8 @@ impl ExecutionService {
     async fn set_step_running(&self, execution_id: &str, step_id: &str) -> Result<(), String> {
         self.update_step_fields(execution_id, step_id, |step| {
             step.status = "running".to_string();
-            if step.startedAt.is_empty() {
-                step.startedAt = Utc::now().to_rfc3339();
+            if step.started_at.is_empty() {
+                step.started_at = Utc::now().to_rfc3339();
             }
         })
         .await
@@ -1119,17 +1119,17 @@ impl ExecutionService {
                 return;
             }
             step.status = status.to_string();
-            step.finishedAt = Some(Utc::now().to_rfc3339());
+            step.finished_at = Some(Utc::now().to_rfc3339());
             if let (Ok(started), Some(finished)) = (
-                chrono::DateTime::parse_from_rfc3339(&step.startedAt),
-                step.finishedAt.as_ref(),
+                chrono::DateTime::parse_from_rfc3339(&step.started_at),
+                step.finished_at.as_ref(),
             ) {
                 if let Ok(finished_dt) = chrono::DateTime::parse_from_rfc3339(finished) {
                     step.duration = Some((finished_dt - started).num_milliseconds());
                 }
             }
             if let Some(code) = exit_code {
-                step.exitCode = Some(code);
+                step.exit_code = Some(code);
             }
             if let Some(err) = error {
                 step.error = Some(err.to_string());
@@ -1148,7 +1148,7 @@ impl ExecutionService {
         F: FnOnce(&mut StepExecutionState),
     {
         modify_steps(&self.execution_repo, execution_id, |steps| {
-            if let Some(step) = steps.iter_mut().find(|s| s.stepId == step_id) {
+            if let Some(step) = steps.iter_mut().find(|s| s.step_id == step_id) {
                 update(step);
             }
             true
@@ -1194,14 +1194,14 @@ impl ExecutionService {
                 .unwrap_or_default()
                 .into_iter()
                 .map(|s| ProgressStep {
-                    started_at: chrono::DateTime::parse_from_rfc3339(&s.startedAt)
+                    started_at: chrono::DateTime::parse_from_rfc3339(&s.started_at)
                         .ok()
                         .map(|t| t.with_timezone(&Utc)),
-                    step_id: s.stepId,
-                    name: s.stepName,
+                    step_id: s.step_id,
+                    name: s.step_name,
                     status: s.status,
-                    long_running: s.longRunning,
-                    expected_ms: s.expectedMs,
+                    long_running: s.long_running,
+                    expected_ms: s.expected_ms,
                     progress: s.progress,
                     duration_ms: s.duration,
                 })
@@ -1251,20 +1251,20 @@ impl ExecutionService {
         let finished = Utc::now();
         let step = StepExecutionState {
             id: id.clone(),
-            stepId: action.step_id.clone().unwrap_or_else(|| "run".to_string()),
-            stepName: action.command.clone(),
+            step_id: action.step_id.clone().unwrap_or_else(|| "run".to_string()),
+            step_name: action.command.clone(),
             status: status.clone(),
-            startedAt: started.to_rfc3339(),
-            finishedAt: Some(finished.to_rfc3339()),
+            started_at: started.to_rfc3339(),
+            finished_at: Some(finished.to_rfc3339()),
             output: String::new(),
             error: error.clone(),
-            exitCode: exit_code,
+            exit_code,
             duration: Some((finished - started).num_milliseconds()),
-            retryCount: 0,
+            retry_count: 0,
             logs: Vec::new(),
-            expectedMs: None,
+            expected_ms: None,
             progress: None,
-            longRunning: false,
+            long_running: false,
         };
         self.execution_repo
             .insert(NewRun {
@@ -1512,7 +1512,7 @@ impl ExecutionService {
 
         Ok(steps
             .into_iter()
-            .find(|s| s.stepId == step_id)
+            .find(|s| s.step_id == step_id)
             .map(|s| s.logs)
             .unwrap_or_default())
     }
@@ -1578,13 +1578,13 @@ impl ExecutionService {
             for step in steps.iter_mut() {
                 if step.status == "running" {
                     step.status = status.to_string();
-                    if step.startedAt.is_empty() {
-                        step.startedAt = Utc::now().to_rfc3339();
+                    if step.started_at.is_empty() {
+                        step.started_at = Utc::now().to_rfc3339();
                     }
-                    step.finishedAt = Some(Utc::now().to_rfc3339());
+                    step.finished_at = Some(Utc::now().to_rfc3339());
                     if let (Ok(started), Some(finished)) = (
-                        chrono::DateTime::parse_from_rfc3339(&step.startedAt),
-                        step.finishedAt.as_ref(),
+                        chrono::DateTime::parse_from_rfc3339(&step.started_at),
+                        step.finished_at.as_ref(),
                     ) {
                         if let Ok(finished_dt) = chrono::DateTime::parse_from_rfc3339(finished) {
                             step.duration = Some((finished_dt - started).num_milliseconds());
@@ -1682,7 +1682,7 @@ async fn record_progress(
     events: &Arc<dyn EventSink>,
 ) {
     let _ = modify_steps(repo, execution_id, |steps| {
-        if let Some(step) = steps.iter_mut().find(|s| s.stepId == step_id) {
+        if let Some(step) = steps.iter_mut().find(|s| s.step_id == step_id) {
             step.progress = Some(p);
         }
         true
@@ -1714,7 +1714,7 @@ async fn write_step_logs(
         return;
     }
     let _ = modify_steps(repo, execution_id, |steps| {
-        if let Some(step) = steps.iter_mut().find(|s| s.stepId == step_id) {
+        if let Some(step) = steps.iter_mut().find(|s| s.step_id == step_id) {
             for l in lines {
                 step.logs.push(l.clone());
                 step.output.push_str(l);
@@ -2014,20 +2014,20 @@ fn build_initial_step_executions(
             let name = step.get("name").and_then(|v| v.as_str()).unwrap_or(id);
             Some(StepExecutionState {
                 id: Uuid::new_v4().to_string(),
-                stepId: id.to_string(),
-                stepName: name.to_string(),
+                step_id: id.to_string(),
+                step_name: name.to_string(),
                 status: "pending".to_string(),
-                startedAt: String::new(),
-                finishedAt: None,
+                started_at: String::new(),
+                finished_at: None,
                 output: String::new(),
                 error: None,
-                exitCode: None,
+                exit_code: None,
                 duration: None,
-                retryCount: 0,
+                retry_count: 0,
                 logs: Vec::new(),
-                expectedMs: expected.get(id).copied(),
+                expected_ms: expected.get(id).copied(),
                 progress: None,
-                longRunning: step["config"]["longRunning"].as_bool() == Some(true),
+                long_running: step["config"]["longRunning"].as_bool() == Some(true),
             })
         })
         .collect()
@@ -2712,7 +2712,7 @@ mod tests {
         let status = |id: &str| {
             steps
                 .iter()
-                .find(|s| s.stepId == id)
+                .find(|s| s.step_id == id)
                 .map(|s| s.status.clone())
                 .unwrap()
         };

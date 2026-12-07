@@ -11,6 +11,12 @@ pub struct ProcessTracker {
     tracked_processes: HashMap<u32, String>, // PID -> Service ID
 }
 
+impl Default for ProcessTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ProcessTracker {
     pub fn new() -> Self {
         Self {
@@ -35,7 +41,7 @@ impl ProcessTracker {
         self.tracked_processes
             .get(&pid)
             .ok_or_else(|| SDKError::ManagerNotFound(format!("Process {} not tracked", pid)))
-            .map(|id| id.clone())
+            .cloned()
     }
 
     /// Check if a process is still running
@@ -61,7 +67,7 @@ impl ProcessTracker {
         let mut sys = System::new_all();
         sys.refresh_processes();
 
-        for (pid, _service_id) in &self.tracked_processes {
+        for pid in self.tracked_processes.keys() {
             if !self.is_process_running(*pid).await {
                 dead_pids.push(*pid);
             }

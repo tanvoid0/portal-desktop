@@ -11,6 +11,12 @@ pub struct RustSource {
     client: Client,
 }
 
+impl Default for RustSource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RustSource {
     pub fn new() -> Self {
         Self {

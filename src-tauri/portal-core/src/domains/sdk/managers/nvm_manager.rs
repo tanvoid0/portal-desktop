@@ -1,4 +1,4 @@
-use super::super::traits::sdk_manager::{SDKManager, SDKManagerDefaults, SDKManagerHelpers};
+use super::super::traits::sdk_manager::{SDKManager, SDKManagerDefaults};
 use super::super::SDKError;
 use crate::command_executor::{CommandExecutor, CommandOptions, CommandResult};
 /**
@@ -408,9 +408,6 @@ impl SDKManager for NvmManager {
 
 #[async_trait]
 impl SDKManagerDefaults for NvmManager {}
-
-#[async_trait]
-impl SDKManagerHelpers for NvmManager {}
 
 #[cfg(test)]
 mod tests {

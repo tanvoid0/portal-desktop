@@ -145,27 +145,3 @@ pub trait SDKManagerDefaults: SDKManager {
         Ok(vec![])
     }
 }
-
-/// Helper trait for common functionality
-pub trait SDKManagerHelpers: SDKManager {
-    /// Get comprehensive info about this manager
-    async fn get_info(&self) -> Result<HashMap<String, String>, SDKError> {
-        let mut info = HashMap::new();
-        info.insert("name".to_string(), self.name().to_string());
-        info.insert("display_name".to_string(), self.display_name().to_string());
-        info.insert("sdk_type".to_string(), self.sdk_type().to_string());
-        info.insert("category".to_string(), self.category().to_string());
-        info.insert("version".to_string(), self.get_manager_version().await?);
-        info.insert(
-            "installed".to_string(),
-            self.is_installed().await?.to_string(),
-        );
-        Ok(info)
-    }
-
-    /// Check if this manager is properly configured
-    async fn is_configured(&self) -> Result<bool, SDKError> {
-        let issues = self.validate_setup().await?;
-        Ok(issues.is_empty())
-    }
-}

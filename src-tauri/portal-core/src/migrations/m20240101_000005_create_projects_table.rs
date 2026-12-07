@@ -9,7 +9,7 @@ use sea_orm_migration::prelude::*;
 /// - path: File system path to the project
 /// - status: Project status (active, inactive, etc.)
 /// - build_command: Build command for the project
-/// Note: Frameworks, languages, and package managers are linked via junction tables
+///   Note: Frameworks, languages, and package managers are linked via junction tables
 /// - start_command: Start command for the project
 /// - test_command: Test command for the project
 /// - output_directory: Output directory for builds

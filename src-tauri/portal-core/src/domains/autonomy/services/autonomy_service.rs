@@ -36,22 +36,17 @@ pub struct AutonomyService {
 }
 
 /// Autonomy level determines how aggressive the system is
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum AutonomyLevel {
     /// Observation only - no autonomous actions
     Observation,
     /// Safe actions only
     Conservative,
     /// Safe and low-risk actions
+    #[default]
     Balanced,
     /// Safe, low-risk, and medium-risk (with high confidence)
     Aggressive,
-}
-
-impl Default for AutonomyLevel {
-    fn default() -> Self {
-        Self::Balanced
-    }
 }
 
 impl Default for AutonomyService {

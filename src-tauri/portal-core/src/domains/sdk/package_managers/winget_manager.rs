@@ -14,6 +14,12 @@ use serde_json::Value;
 
 pub struct WingetManager;
 
+impl Default for WingetManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl WingetManager {
     pub fn new() -> Self {
         Self
@@ -273,7 +279,7 @@ impl PackageManager for WingetManager {
             } else if in_description && !trimmed.starts_with("---") {
                 // Continuation of description (multi-line)
                 if let Some(desc) = &mut description {
-                    desc.push_str(" ");
+                    desc.push(' ');
                     desc.push_str(trimmed);
                 }
             } else {
@@ -308,7 +314,7 @@ impl PackageManager for WingetManager {
 
         let mut cmd = Command::new("winget");
         cmd.no_window();
-        cmd.args(&[
+        cmd.args([
             "install",
             id,
             "--accept-package-agreements",
@@ -335,7 +341,7 @@ impl PackageManager for WingetManager {
 
         let mut cmd = Command::new("winget");
         cmd.no_window();
-        cmd.args(&[
+        cmd.args([
             "upgrade",
             id,
             "--accept-package-agreements",

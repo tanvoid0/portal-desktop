@@ -4,6 +4,12 @@ use std::process::Command;
 
 pub struct IdeService;
 
+impl Default for IdeService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl IdeService {
     pub fn new() -> Self {
         Self

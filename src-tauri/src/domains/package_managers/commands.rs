@@ -34,7 +34,7 @@ pub async fn get_suggested_package_managers(
     }
 
     // Sort by frequency (highest first)
-    learned_package_managers.sort_by(|a, b| b.1.cmp(&a.1));
+    learned_package_managers.sort_by_key(|b| std::cmp::Reverse(b.1));
 
     let groups = vec![
         PackageManagerGroup {

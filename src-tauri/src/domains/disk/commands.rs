@@ -440,7 +440,7 @@ pub fn open_recycle_bin() -> Result<(), String> {
             .arg("shell:RecycleBinFolder")
             .spawn()
             .map_err(|e| e.to_string())?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {

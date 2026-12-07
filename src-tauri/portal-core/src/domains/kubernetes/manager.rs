@@ -91,6 +91,12 @@ pub struct KubernetesManager {
     kubeconfig_path: Option<String>,
 }
 
+impl Default for KubernetesManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl KubernetesManager {
     pub async fn detect_setup_tools(&self) -> KubeSetupDetectionResult {
         let kubectl = Self::tool_status("kubectl").await;
@@ -189,7 +195,7 @@ impl KubernetesManager {
     fn kubeconfig_path() -> Option<PathBuf> {
         std::env::var("KUBECONFIG")
             .ok()
-            .and_then(|s| s.split(':').next().map(|p| PathBuf::from(p)))
+            .and_then(|s| s.split(':').next().map(PathBuf::from))
             .filter(|p| p.exists())
             .or_else(|| {
                 dirs::home_dir()
@@ -1995,7 +2001,7 @@ impl KubernetesManager {
 
         let mut cmd = Command::new("kubectl");
         cmd.no_window();
-        cmd.args(&[
+        cmd.args([
             "rollout",
             "undo",
             "deployment",
@@ -2031,13 +2037,13 @@ impl KubernetesManager {
 
         let mut cmd = Command::new("kubectl");
         cmd.no_window();
-        cmd.args(&["top", "pod", pod_name, "-n", namespace, "--no-headers"]);
+        cmd.args(["top", "pod", pod_name, "-n", namespace, "--no-headers"]);
 
         match cmd.output().await {
             Ok(output) => {
                 if output.status.success() {
                     let stdout = String::from_utf8_lossy(&output.stdout);
-                    let parts: Vec<&str> = stdout.trim().split_whitespace().collect();
+                    let parts: Vec<&str> = stdout.split_whitespace().collect();
 
                     if parts.len() >= 3 {
                         // Format: NAME CPU(cores) MEMORY(bytes)
@@ -2081,7 +2087,7 @@ impl KubernetesManager {
         cmd.arg("top");
         cmd.arg("pods");
         if let Some(ns) = namespace {
-            cmd.args(&["-n", ns]);
+            cmd.args(["-n", ns]);
         } else {
             cmd.arg("--all-namespaces");
         }
@@ -2094,7 +2100,7 @@ impl KubernetesManager {
                     let mut metrics_map = HashMap::new();
 
                     for line in stdout.lines() {
-                        let parts: Vec<&str> = line.trim().split_whitespace().collect();
+                        let parts: Vec<&str> = line.split_whitespace().collect();
                         if parts.len() >= 3 {
                             let pod_name = if namespace.is_some() {
                                 parts[0].to_string()
@@ -2200,13 +2206,13 @@ impl KubernetesManager {
 
         let mut cmd = Command::new("kubectl");
         cmd.no_window();
-        cmd.args(&["exec", "-n", namespace, pod_name]);
+        cmd.args(["exec", "-n", namespace, pod_name]);
 
         if let Some(container_name) = container {
-            cmd.args(&["-c", container_name]);
+            cmd.args(["-c", container_name]);
         }
 
-        cmd.args(&["--"]);
+        cmd.args(["--"]);
         cmd.args(&command);
 
         match cmd.output().await {
@@ -2252,7 +2258,7 @@ impl KubernetesManager {
 
         let mut cmd = Command::new("kubectl");
         cmd.no_window();
-        cmd.args(&[
+        cmd.args([
             "port-forward",
             "-n",
             namespace,
@@ -2383,10 +2389,7 @@ impl KubernetesManager {
         if let Some(tasks) = watch_tasks {
             let handles_and_keys: Vec<(String, JoinHandle<()>)> = {
                 let mut tasks_guard = tasks.lock().await;
-                tasks_guard
-                    .drain()
-                    .map(|(key, handle)| (key, handle))
-                    .collect()
+                tasks_guard.drain().collect()
             };
 
             for (key, handle) in handles_and_keys {

@@ -23,7 +23,7 @@ pub struct CommandResult {
 }
 
 /// Command execution options
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CommandOptions {
     pub working_directory: Option<String>,
     pub environment: Option<HashMap<String, String>>,
@@ -248,17 +248,6 @@ impl CommandExecutor {
                 .map(|output| output.status.success())
                 .unwrap_or(false)
         })
-    }
-}
-
-impl Default for CommandOptions {
-    fn default() -> Self {
-        Self {
-            working_directory: None,
-            environment: None,
-            timeout_seconds: None,
-            shell: None,
-        }
     }
 }
 

@@ -126,7 +126,7 @@ Guidelines:
         let mut full_prompt = String::new();
 
         // Add context information if available
-        if let Some(ref ctx) = context {
+        if let Some(ctx) = context {
             if let Some(ref linked_task) = ctx.linked_task {
                 full_prompt.push_str("=== LINKED TASK CONTEXT ===\n");
                 full_prompt.push_str(&format!("Task: {}\n", linked_task.title));
