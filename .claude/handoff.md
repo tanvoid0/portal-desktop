@@ -4,7 +4,7 @@ _Written 2026-12-07 by the lead session. Older history, the open minor/polish li
 
 ## State
 
-The owner said "merge and cleanup all branches and worktrees". All four branches are in `main` (`de8eb46b`): theme/drive, actions, terminal hooks, learning. **Nothing pushed.** This session did not install anything, but the session "Latest release build and install" was building `de8eb46b` (from `C:\build\portal-release\src`) at 06:05 on 2026-12-07: run `pnpm release:status` before assuming what is installed.
+The owner said "merge and cleanup all branches and worktrees". All four branches are in `main` (`de8eb46b`): theme/drive, actions, terminal hooks, learning. **Nothing pushed.** The installed release is 0.26.1 from `de8eb46b` (installed 2026-12-07 by another session), so it already runs all of this, migration 000058 included.
 
 Gates on the merged code: `pnpm check` 0 errors, vitest 712 passed, `cargo test` 881 (portal-core) and 63 (app) passed, `pnpm gen:types` no-op. Full `pnpm lint`: 0 errors (3222 warnings).
 
@@ -19,7 +19,7 @@ QA-305 is in: learning stores every shell-reported command behind a best-effort 
 
 ## Leftovers
 
-- **Actions worktree and branch** (`.claude/worktrees/qa-129-199-actions-b73b48`, `claude/qa-129-199-actions-b73b48`, merged, clean): auto mode refused to archive its session `local_39daf79f-cc46-4c7a-81cd-6175d1a97928`. Owner archives it from the sidebar, then `git branch -d claude/qa-129-199-actions-b73b48`.
+- All QA worktrees and local branches are removed. `C:\build\portal-release\src` is left: it belongs to the release build.
 - **Uncommitted in `main`, not ours:** `agents/transcripts.rs` and `lib.rs` from the "Claude session import log duplicates" session (compiles on the new `main`; its report says its tests passed), and `docs/development/INSTINCT_LIFECYCLE_PLAN.md`.
 - Remote branches `claude/env-backup-feature-7db81b`, `feat/action-runs-viewer`, `feat/agent-platform-sidecar` on `origin` have no commits that `main` lacks. Left alone.
 - The repo tracks a file under a folder literally named `~` (`~/.sdkman-native/sdk`), probably by accident.
