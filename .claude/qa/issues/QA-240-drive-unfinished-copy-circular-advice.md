@@ -1,7 +1,7 @@
 ---
 id: QA-240
 title: After an unfinished copy, merge and update each say to do the other first; only "Overwrite drive" works
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: projects/drive-sync
@@ -132,4 +132,21 @@ QA-239 (needs-decision): no general guard added.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-07, mode tauri UI over a plain-folder drive, main 33d91858 + working tree. **Result:
+verified.** The app's command only accepts a mounted non-system volume, so the External drive tab's
+`drive_sync_*` calls were answered by a harness running this tree's `portal-core` `drive_sync`
+functions (`drive-sync-folder.mjs`). No real volume was read or written.
+
+`QA-240.mjs`, all passed:
+
+1. Another PC, identical files: "Drive is behind ... (started on OTHER)", Update drive, In sync.
+2. Drive file edited: Diverged, Merge into this PC brought it, then Update drive, In sync.
+3. `git tag keep` on the drive: Diverged with the refs note; Merge refused naming OTHER; tag kept.
+4. Dangling ref: "Cannot check the drive copy ... Finish the copy on OTHER first", only Overwrite
+   drive, this PC unchanged.
+5. Same on the PC that started it: "Drive is 1 file behind", Update drive repaired it.
+6. Extra, drive-only branch: held as Diverged, branch kept.
+
+Seen on the way: the Diverged line claims "PC has changes the drive lacks" when the PC has none,
+filed as QA-372. Not tested: the command layer (volume lookup, apply and project locks), two real
+PCs, a real interrupted copy. Shots: `.claude/qa/shots/QA-240-after-*.png`.

@@ -1,7 +1,7 @@
 ---
 id: QA-129
 title: "Projects > Actions: the package manager is auto-chosen (pnpm) with no per-project override, and every action dies at pnpm's pre-install preflight (lockfile-policy rejection; non-TTY also needs CI=true) before the real command runs"
-status: reopened
+status: verified
 severity: major
 kind: bug
 area: projects/actions
@@ -144,6 +144,52 @@ Other: the plain-action `cwd`/`env` gap found on the way is QA-327. MCP: no exis
 `set_project_package_manager_override` is new and `ProjectResponse` gained
 `package_manager_override`, neither is in the Portal MCP yet (`portal.js` not edited).
 
+Round 3 (2026-12-07 reopen: "Runs with" reads the wrong detected manager after a direct load).
+
+Root cause (tester's suspicion confirmed): `projectIconRegistry` kept plain `Map`s, so a `$derived`
+that resolved before the load never re-ran, and `resolveDetectedPackageManagerName` turned "cannot
+name it yet" and "nothing detected" both into `npm`.
+
+- The registry tables are `SvelteMap`s, so every `$derived` over the registry follows the load.
+- Detected is now a name, `null` (nothing detected) or `undefined` (ids the registry cannot name:
+  not loaded, or its read failed). Unknown shows no select unless a pin exists to clear; nothing
+  detected reads "Auto (default: npm)" and still takes a pin. Commands still fall back to npm.
+- Other callers: `ProjectCard`, `ProjectRow`, `ProjectTechStack` and the projects page already wait
+  for the registry; catalog, run, doctor and n8n paths run after the awaited load in `resolver.ts`.
+- Noticed, not changed: `QuickRunPage` never reads the detected manager (it uses
+  `getProjectPackageManager`, empty on a normalized project), so an unpinned pnpm project stays on
+  npm there; and a failed registry read is still marked loaded, with no retry.
+
+Files: `src/lib/domains/projects/utils/{iconRegistry,packageManager,packageManager.test}.ts`,
+`src/lib/domains/actions/{profile.ts,profileReactivity.test.ts,components/PackageManagerPicker.svelte}`.
+
+Checks: `pnpm check` 0 errors; vitest `src/lib/domains/{actions,projects,automation}` 32 files / 247
+tests pass; prettier clean and eslint 0 errors on the touched files. The new reactivity test fails on
+the old code (all three projects read `npm`) and with plain `Map`s restored. Not run in the live app.
+MCP: no impact.
+
+Round 3 review follow-up (replaces the "Unknown shows no select" rule, the "no retry" note and the
+test file above). Round 3 had a regression: a manager the registry could not name (failed read, or a
+row added after the load) stayed unknown for good, so an unpinned pnpm project lost "Runs with" and
+ran npm without saying so.
+
+- Unknown now lasts only while the registry is reading. After that an unnamed manager reads
+  "Auto (default: npm)" and the select stays.
+- A failed read shows one error toast (which also logs it), is not marked loaded, and is retried by
+  the next load. The catalog re-reads when the project has a manager added since (`ensureNames`).
+- `profileReactivity.test.ts` is replaced by `profileRegistryLoad.test.ts`, with no `node_modules`
+  paths or `ts-expect-error`. Its three tests fail on the old code. It checks only that the tables
+  are `SvelteMap`s; real reactivity (good and failed read) was checked once with the old test.
+
+Files also touched: `actions/resolver.ts`. Checks: `pnpm check` 0 errors; vitest
+`src/lib/domains/{actions,projects,automation}` 32 files / 249 tests pass; prettier clean, eslint 0
+errors. Not run in the live app, so the failure toast has not been seen on screen.
+
+Second review follow-up: `ensureNames` now re-reads at most once per unknown id (an id missing from
+the table reloaded all six tables on every catalog resolve and remounted "Runs with"); a failed read
+is still retried. Test added in `profileRegistryLoad.test.ts`. `pnpm check` 0 errors, `pnpm lint`
+exit 0 (warnings only), vitest actions/projects/automation 250 pass.
+
 ## Verification
 
 Code + gates green (`pnpm check`/`pnpm lint`/`cargo check`). Live verify pending: run an
@@ -204,3 +250,22 @@ Passed:
 Not tested: upgrading a database that already has projects (instance 2 started empty; I did not restart
 a process I had not started); the failed-save path of the select; yarn/bun pins; the pin in project
 pipeline runs and retry; "Diagnose & fix" (starts an agent).
+
+2026-12-07 (round 3), mode tauri, throwaway instance 2 (CDP 9223), main 33d91858 + the uncommitted
+fixes, database started empty. **Result: verified.**
+
+- `QA-129-reloads.mjs 18` on `QA cargo`, `QA pnpm`, `QA bare` (no manifest): 18 full reloads plus 18
+  "Refresh page" clicks each, 108 loads, 0 wrong. Cargo never showed the select; pnpm always
+  "Auto (detected: pnpm)" with `pnpm install / run build / run test / lint`; bare always
+  "Auto (default: npm)". A DOM observer saw no other value flash while loading.
+- `QA-129-registry-fail.mjs` (package-manager reads forced to fail): one "Could not read the tech
+  stack lists" toast ("Actions may fall back to npm ..."), select kept as "Auto (default: npm)",
+  commands npm; the next client-side load read "Auto (detected: pnpm)" and pnpm commands.
+  `.claude/qa/shots/QA-129-after-registry-read-failed.png`.
+- Neighbourhood: picking yarn saved the pin and changed the commands, survived a reload, Auto
+  cleared it.
+- Shots: `.claude/qa/shots/QA-129-after-round3-pnpm-actions-tab.png`,
+  `.claude/qa/shots/QA-129-after-round3-{cargo,pnpm,bare}-after-reloads-3.png`.
+- Quick Run still ignores the detected manager: filed as QA-371.
+
+Not retested this round: the failure card / "Switch to npm" flow (passed earlier today).

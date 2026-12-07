@@ -3,7 +3,7 @@
 // Spends three one-word haiku calls. Leaves one scratch session (id printed) in %TEMP%.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open } from './app.mjs';
 
@@ -14,7 +14,7 @@ const env = Object.fromEntries(
 const claude = (...args) =>
   JSON.parse(
     execFileSync(
-      join(homedir(), '.local/bin/claude'),
+      process.env.CLAUDE_BIN ?? 'claude',
       ['-p', ...args, '--model', 'haiku', '--output-format', 'json'],
       { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
     )

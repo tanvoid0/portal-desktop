@@ -1,7 +1,7 @@
 ---
 id: QA-350
 title: A failed "Merge into this PC" of a repository that exists only on the drive can leave an empty .git behind
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: projects/drive-sync
@@ -70,4 +70,15 @@ missing parent folders go). It failed before the fix because the folder stayed. 
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-07, mode tauri UI over a plain-folder drive (same setup as QA-240), main 33d91858 +
+working tree. **Result: verified.**
+
+`QA-350.mjs`: a drive-only repository with one object hidden, pulled with "Update this PC", for
+(a) failure at the first fetch, (b) failure after objects arrived (stash blob), (c) nested under
+`deep/er/` that this PC lacked. Each time the row showed `<repo>: error: git upload-pack ...`, no
+`.git` was left, the project repository was unchanged, a second attempt did the same (the row
+never turned "Cannot check the drive copy"), and once the object was back the next pull created
+the repository. As the Fix says, the working files arrive as plain files meanwhile.
+Shots: `.claude/qa/shots/QA-350-after-failed-adopt-*.png`.
+
+Not tested: the command layer, a failure while removing `.git` (the "remove it by hand" line).
