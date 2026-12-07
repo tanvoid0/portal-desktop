@@ -14,6 +14,7 @@ use super::{
 use crate::domains::disk::classify::{is_protected, Risk};
 use crate::domains::disk::quarantine::{self, QuarantineItem};
 use crate::domains::disk::scan::{self, FileEntry};
+use crate::domains::projects::move_lock::is_within;
 
 /// A recognized project ecosystem: how we detect its root and which of its
 /// directories are regenerable (rebuilt by the toolchain — safe to reclaim).
@@ -106,6 +107,47 @@ const ECOSYSTEMS: &[Ecosystem] = &[
     },
 ];
 
+/// Dirs a toolchain usually rebuilds but that can hold things it won't: a
+/// committed `vendor/`, hand-written `bin/` or `build/` scripts, a shipped
+/// `dist/`, packages installed into a venv by hand.
+const REVIEW_DIRS: &[&str] = &["vendor", "bin", "build", "dist", ".venv", "venv"];
+
+/// Process names (lowercase, no `.exe`) that build or serve a project. Shells
+/// and editors are left out: they only sit in the folder.
+const BUILD_TOOLS: &[&str] = &[
+    "node", "bun", "deno", "cargo", "rustc", "java", "javaw", "gradle", "mvn", "python",
+    "python3", "pythonw", "dotnet", "msbuild", "go", "php",
+];
+
+/// True if this process is building or serving out of `project`.
+fn holds(name: &str, cwd: Option<&Path>, exe: Option<&Path>, project: &str) -> bool {
+    let within = |p: &Path| is_within(&p.to_string_lossy(), project);
+    // A binary run from inside the project (target/debug/app.exe) counts
+    // whatever it is called.
+    if exe.is_some_and(within) {
+        return true;
+    }
+    let name = name.to_lowercase();
+    BUILD_TOOLS.contains(&name.trim_end_matches(".exe")) && cwd.is_some_and(within)
+}
+
+/// Why `dir` must not be removed right now, if something is using its project.
+// ponytail: sees cwd and exe only. A Gradle daemon runs from ~/.gradle and is
+// missed; inspect open handles if that ever bites.
+fn busy_reason(dir: &Path) -> Option<String> {
+    let project = dir.parent()?.to_string_lossy().into_owned();
+    let sys = sysinfo::System::new_all();
+    let p = sys
+        .processes()
+        .values()
+        .find(|p| holds(p.name(), p.cwd(), p.exe(), &project))?;
+    Some(format!(
+        "{} (pid {}) is running in {project}; stop the build or dev server first",
+        p.name(),
+        p.pid()
+    ))
+}
+
 pub struct ProjectDevCleaner;
 
 impl DevCleaner for ProjectDevCleaner {
@@ -166,14 +208,22 @@ impl DevCleaner for ProjectDevCleaner {
         items: &[DevCleanerItem],
         permanent: bool,
     ) -> (Vec<CleanedItem>, Vec<FailedCleanItem>) {
-        let batch: Vec<QuarantineItem> = items
-            .iter()
-            .map(|i| QuarantineItem {
-                path: i.path.clone(),
-                kind: i.kind.clone(),
-                permanent,
-            })
-            .collect();
+        let mut busy = Vec::new();
+        let mut batch = Vec::new();
+        for i in items {
+            match busy_reason(Path::new(&i.path)) {
+                Some(error) => busy.push(FailedCleanItem {
+                    path: i.path.clone(),
+                    kind: i.kind.clone(),
+                    error,
+                }),
+                None => batch.push(QuarantineItem {
+                    path: i.path.clone(),
+                    kind: i.kind.clone(),
+                    permanent,
+                }),
+            }
+        }
         let result = quarantine::quarantine(batch, |_| {});
         let cleaned = result
             .moved
@@ -184,14 +234,13 @@ impl DevCleaner for ProjectDevCleaner {
                 size_bytes: m.size_bytes,
             })
             .collect();
-        let failed = result
-            .failed
+        let failed = busy
             .into_iter()
-            .map(|f| FailedCleanItem {
+            .chain(result.failed.into_iter().map(|f| FailedCleanItem {
                 path: f.path,
                 kind: f.kind,
                 error: f.error,
-            })
+            }))
             .collect();
         (cleaned, failed)
     }
@@ -274,7 +323,11 @@ pub fn detect_items(
                 reason: format!("regenerable {eco_label} dir ({temp_kind})"),
                 size_bytes: g.size,
                 file_count: g.count,
-                risk: Risk::Safe,
+                risk: if REVIEW_DIRS.contains(&temp_kind.as_str()) {
+                    Risk::Review
+                } else {
+                    Risk::Safe
+                },
                 group_label: Some(project_root),
             }
         })
@@ -444,5 +497,34 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].kind, "node_modules");
         assert_eq!(items[0].size_bytes, 5000);
+        assert!(items[0].risk == Risk::Safe);
+    }
+
+    #[test]
+    fn vendor_needs_review() {
+        let root = PathBuf::from("code").join("api");
+        let file = |p: PathBuf| FileEntry {
+            path: p,
+            size: 1,
+            modified_secs: 0,
+        };
+        let files = vec![
+            file(root.join("go.mod")),
+            file(root.join("vendor").join("a.go")),
+        ];
+        let items = detect_items(&root.to_string_lossy(), &files, &[]);
+        assert!(items[0].risk == Risk::Review);
+    }
+
+    #[test]
+    fn build_tools_hold_a_project_but_shells_do_not() {
+        let project = PathBuf::from("code").join("myapp");
+        let p = project.to_string_lossy().into_owned();
+        let inside = project.join("src");
+        let other = PathBuf::from("code").join("other");
+        assert!(holds("cargo.exe", Some(&inside), None, &p));
+        assert!(holds("app.exe", None, Some(&project.join("target").join("app.exe")), &p));
+        assert!(!holds("pwsh.exe", Some(&inside), None, &p));
+        assert!(!holds("node.exe", Some(&other), None, &p));
     }
 }
