@@ -146,6 +146,9 @@
         : 'bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-300',
     priorityColor: () => 'text-muted-foreground',
     icon: (task) => (task.status === 'completed' ? 'mdi:source-merge' : 'mdi:source-branch'),
+    // The button opens or closes the issue; it does not step through task statuses.
+    toggleLabel: (task) =>
+      task.status === 'completed' ? `Reopen issue: ${task.title}` : `Close issue: ${task.title}`,
   };
 
   function noop() {}

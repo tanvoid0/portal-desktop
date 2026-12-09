@@ -10,6 +10,8 @@ export interface DashboardTaskStats {
   in_progress: number;
   completed: number;
   cancelled: number;
+  /** Of `total`, the tasks the Tasks page shows under Archive (see utils/taskCounts). */
+  archived: number;
   completion_percentage: number;
 }
 
@@ -45,6 +47,7 @@ const EMPTY_OVERVIEW: DashboardOverview = {
     in_progress: 0,
     completed: 0,
     cancelled: 0,
+    archived: 0,
     completion_percentage: 0,
   },
   running_services_count: 0,

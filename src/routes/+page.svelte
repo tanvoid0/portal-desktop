@@ -11,10 +11,19 @@
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
   import { createDashboardOverviewQuery } from '$lib/domains/dashboard/queries/dashboardQueries';
+  import {
+    ARCHIVED_TASKS_HINT,
+    COMPLETED_TASKS_HINT,
+    OPEN_TASKS_HINT,
+    openTaskCount,
+  } from '$lib/domains/dashboard/utils/taskCounts';
   import { PageHeader, PageLoading, PageStats } from '$lib/components/shell';
 
   const dashboardQuery = createDashboardOverviewQuery();
   const overview = $derived(dashboardQuery.data);
+  // Open = on the Tasks board, as on the Tasks page; archived ones are counted apart.
+  const openTasks = $derived(openTaskCount(overview?.task_stats));
+  const archivedTasks = $derived(overview?.task_stats.archived ?? 0);
 
   // Main navigation items
   const mainNavItems = $derived([
@@ -31,7 +40,7 @@
       description: 'View and manage tasks',
       url: '/tasks',
       icon: 'check-square',
-      badge: overview?.task_stats.total ?? 0,
+      badge: openTasks,
       color: 'bg-status-success-bg text-status-success',
     },
     {
@@ -90,11 +99,20 @@
   {:else}
     <PageStats
       stats={[
-        { label: 'Tasks', value: overview?.task_stats.total ?? 0 },
-        { label: 'Completed', value: overview?.task_stats.completed ?? 0 },
+        { label: 'Open tasks', value: openTasks, description: OPEN_TASKS_HINT },
+        { label: 'Archived', value: archivedTasks, description: ARCHIVED_TASKS_HINT },
+        {
+          label: 'Completed',
+          value: overview?.task_stats.completed ?? 0,
+          description: COMPLETED_TASKS_HINT,
+        },
+        {
+          label: 'Completion',
+          value: `${overview?.task_stats.completion_percentage ?? 0}%`,
+          description: 'Completed tasks as a share of all tasks, archived ones included.',
+        },
         { label: 'Projects', value: overview?.project_stats.total_projects ?? 0 },
         { label: 'Running services', value: overview?.running_services_count ?? 0 },
-        { label: 'Completion', value: `${overview?.task_stats.completion_percentage ?? 0}%` },
       ]}
     />
 
@@ -169,20 +187,24 @@
               </div>
               Tasks
             </CardTitle>
-            {#if (overview?.task_stats.total ?? 0) > 0}
-              <Badge variant="secondary">{overview?.task_stats.total ?? 0}</Badge>
+            {#if openTasks > 0}
+              <Badge variant="secondary" title={OPEN_TASKS_HINT}>{openTasks}</Badge>
             {/if}
           </div>
           <CardDescription>View and manage your tasks</CardDescription>
         </CardHeader>
         <CardContent>
           <div class="space-y-2">
-            <div class="flex items-center justify-between text-sm">
-              <span class="text-muted-foreground">Total</span>
-              <span class="font-medium">{overview?.task_stats.total ?? 0}</span>
+            <div class="flex items-center justify-between text-sm" title={OPEN_TASKS_HINT}>
+              <span class="text-muted-foreground">Open</span>
+              <span class="font-medium">{openTasks}</span>
             </div>
-            <div class="flex items-center justify-between text-sm">
-              <span class="text-muted-foreground">Completed</span>
+            <div class="flex items-center justify-between text-sm" title={ARCHIVED_TASKS_HINT}>
+              <span class="text-muted-foreground">Archived</span>
+              <span class="font-medium">{archivedTasks}</span>
+            </div>
+            <div class="flex items-center justify-between text-sm" title={COMPLETED_TASKS_HINT}>
+              <span class="text-muted-foreground">Completed (all time)</span>
               <span class="font-medium text-status-success">
                 {overview?.task_stats.completed ?? 0}
               </span>

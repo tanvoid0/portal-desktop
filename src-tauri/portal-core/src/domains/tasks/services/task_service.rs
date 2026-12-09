@@ -60,6 +60,7 @@ impl TaskService {
 
     /// Lightweight stats for dashboard usage.
     /// Counts only "main tasks" (tasks without a parent), plus completion percentage.
+    /// `total` includes archived tasks; `archived` says how many of them there are.
     pub async fn get_main_task_stats(&self) -> Result<MainTaskStats, sea_orm::DbErr> {
         let total = self.repository.count_main_tasks().await?;
 
@@ -80,6 +81,14 @@ impl TaskService {
             .count_main_tasks_by_status("cancelled")
             .await?;
 
+        // What the Tasks page files under Archive (completed more than a week ago, or
+        // cancelled). The badge and Overview show `total - archived` as "open" so they
+        // agree with the page's "All projects" count instead of contradicting it.
+        let archived = self
+            .repository
+            .count_archived_main_tasks(chrono::Utc::now() - chrono::Duration::days(7))
+            .await?;
+
         let completion_percentage = if total > 0 {
             // Keep rounding consistent with the frontend (Math.round).
             ((completed as f64 / total as f64) * 100.0).round() as u64
@@ -93,6 +102,7 @@ impl TaskService {
             in_progress,
             completed,
             cancelled,
+            archived,
             completion_percentage,
         })
     }
@@ -122,5 +132,7 @@ pub struct MainTaskStats {
     pub in_progress: u64,
     pub completed: u64,
     pub cancelled: u64,
+    /// Of `total`, the ones the Tasks page shows under Archive rather than on the board.
+    pub archived: u64,
     pub completion_percentage: u64,
 }

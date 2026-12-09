@@ -25,6 +25,7 @@
     isDueToday,
     isDueThisWeek,
     formatMinutes,
+    statusToggleLabel,
     type TaskDisplay,
   } from '../utils/taskDisplay';
   import type { Task } from '../types';
@@ -223,8 +224,8 @@
                 variant="ghost"
                 size="sm"
                 class="h-8 w-8 p-0"
-                aria-label="Toggle task status"
-                title="Toggle task status"
+                aria-label={statusToggleLabel(display, task)}
+                title={statusToggleLabel(display, task)}
               >
                 <Icon
                   icon={display.icon(task)}

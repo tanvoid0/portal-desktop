@@ -1,16 +1,22 @@
 import type { NavSection } from '$lib/components/shell/nav-types';
+import {
+  openTaskCount,
+  taskBadgeTitle,
+  type TaskCountStats,
+} from '$lib/domains/dashboard/utils/taskCounts';
 
 export interface DashboardNavOverview {
   running_services_count?: number;
   project_stats?: { total_projects?: number };
-  task_stats?: { total?: number };
+  task_stats?: TaskCountStats;
 }
 
 export function buildMainNavSections(
   overview: DashboardNavOverview | null | undefined
 ): NavSection[] {
   const projectCount = overview?.project_stats?.total_projects ?? 0;
-  const taskCount = overview?.task_stats?.total ?? 0;
+  // Open tasks, the number the Tasks page opens on; archived ones are named in the tooltip.
+  const taskCount = openTaskCount(overview?.task_stats);
   const runningServices = overview?.running_services_count ?? 0;
 
   return [
@@ -102,6 +108,7 @@ export function buildMainNavSections(
           icon: 'check-square',
           description: 'Task management',
           badge: taskCount > 0 ? taskCount : null,
+          badgeTitle: taskBadgeTitle(overview?.task_stats),
         },
         {
           title: 'GitHub',

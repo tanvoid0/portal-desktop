@@ -1,12 +1,13 @@
 import { taskStatusLabel, type Task } from '../types';
+import { moveToNextLabel } from './taskStatus';
 
 /**
  * Name of the icon-only control that moves a task along its statuses. The icon shows
- * the status by shape and colour only, so the name says which task and where it is now.
- * Keeps the Kanban card's "Toggle task status" wording.
+ * the status by shape and colour only, so the name says what pressing it does (where
+ * the task goes), which task it is, and where it is now (QA-295, QA-325).
  */
 export function taskStatusToggleLabel(title: string, status: string): string {
-  return `Toggle task status: ${title} (${taskStatusLabel(status)})`;
+  return `${moveToNextLabel(status)}: ${title} (currently ${taskStatusLabel(status)})`;
 }
 
 export function getTaskStatusColor(status: string): string {
@@ -108,6 +109,13 @@ export interface TaskDisplay {
   statusBadge: (status: string) => string;
   priorityColor: (priority: string) => string;
   icon: (task: Task) => string;
+  /** Name of the status button when it does not step a task's status (an issue opens or closes). */
+  toggleLabel?: (task: Task) => string;
+}
+
+/** Name for a task row's icon-only status button, from the list's own wording when it has one. */
+export function statusToggleLabel(display: TaskDisplay, task: Task): string {
+  return display.toggleLabel?.(task) ?? taskStatusToggleLabel(task.title, task.status);
 }
 
 export const defaultDisplay: TaskDisplay = {

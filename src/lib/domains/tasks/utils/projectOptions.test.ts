@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { projectOptions } from './projectOptions';
+import { filterProjectOptions, projectOptions, projectPickerOptions } from './projectOptions';
 
 const labels = (projects: Parameters<typeof projectOptions>[0]) =>
   projectOptions(projects).map((o) => o.label);
@@ -88,5 +88,44 @@ describe('projectOptions', () => {
 
   it('returns nothing for no projects', () => {
     expect(projectOptions([])).toEqual([]);
+  });
+});
+
+describe('projectPickerOptions', () => {
+  it('keeps the labels of projectOptions and adds the folder and the archived flag', () => {
+    const out = projectPickerOptions([
+      { id: 1, name: 'portal', path: ' D:\\projects\\portal ', archived: false },
+      { id: 2, name: 'old', path: null, archived: true },
+      { id: 3, name: 'plain' },
+    ]);
+    expect(out).toEqual([
+      { value: '2', label: 'old', path: '', archived: true },
+      { value: '3', label: 'plain', path: '', archived: false },
+      { value: '1', label: 'portal', path: 'D:\\projects\\portal', archived: false },
+    ]);
+  });
+});
+
+describe('filterProjectOptions', () => {
+  const options = projectPickerOptions([
+    { id: 1, name: '.net', path: 'D:\\dotnet' },
+    { id: 2, name: 'qa-enduser-app', path: 'D:\\qa\\enduser' },
+    { id: 3, name: 'portal', path: 'D:\\projects\\qa-tools' },
+  ]);
+
+  it('returns every project for an empty query, so the list is the whole alphabet', () => {
+    expect(filterProjectOptions(options, '   ')).toHaveLength(3);
+  });
+
+  it('finds a project by part of its name, ignoring case', () => {
+    expect(filterProjectOptions(options, 'QA-END').map((o) => o.label)).toEqual(['qa-enduser-app']);
+  });
+
+  it('also matches the folder', () => {
+    expect(filterProjectOptions(options, 'qa-tools').map((o) => o.label)).toEqual(['portal']);
+  });
+
+  it('returns nothing when nothing matches', () => {
+    expect(filterProjectOptions(options, 'zzz')).toEqual([]);
   });
 });

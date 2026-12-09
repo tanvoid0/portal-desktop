@@ -6,14 +6,14 @@ import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { listen } from '@tauri-apps/api/event';
 import { taskActions, isLoading, error } from '../stores/taskStore';
-import { taskUi, getSubtaskCount, hasProject, isArchived } from './taskUi.svelte';
+import { taskUi, getSubtaskCount, hasProject } from './taskUi.svelte';
 import { createTasksQuery } from '../queries/taskQueries';
 import { invalidateTaskCaches } from '../queries/invalidateTasks';
 import { queryClient } from '$lib/domains/shared/query';
 import { createProjectsQuery } from '$lib/domains/projects/queries/projectQueries';
 import { toastActions } from '$lib/utils/toast';
 import { confirmAction } from '$lib/utils/confirm';
-import { taskStatusLabel, type Task, type TaskStatus, type TaskPriority } from '../types';
+import type { Task, TaskStatus, TaskPriority } from '../types';
 import { copyText } from '$lib/domains/shared/utils/clipboard';
 import { openCoderSession } from '$lib/domains/coder/utils/launch';
 import { openAgentsSession } from '$lib/domains/agents/utils/launch';
@@ -190,10 +190,10 @@ export class TaskManagerState {
     this.typeFilters = [];
   };
 
+  // taskActions announces the move (with an Undo); only a failure is reported here.
   handleTaskStatusToggle = async (taskId: string) => {
-    const before = taskUi.tasks.find((t) => t.id === taskId);
     try {
-      this.noteIfArchived(before, await taskActions.toggleTaskStatus(taskId));
+      await taskActions.toggleTaskStatus(taskId);
     } catch (err) {
       toastActions.error('Failed to update status', errMsg(err));
     }
@@ -219,34 +219,12 @@ export class TaskManagerState {
   }
 
   handleSetStatus = async (taskId: string, status: TaskStatus) => {
-    const before = taskUi.tasks.find((t) => t.id === taskId);
     try {
-      this.noteIfArchived(before, await taskActions.updateTask(taskId, { status }));
+      await taskActions.setTaskStatus(taskId, status);
     } catch (err) {
       toastActions.error('Failed to update status', errMsg(err));
     }
   };
-
-  /**
-   * A status change that files the task under Archive (cancelled) takes the card
-   * off the board, so say where it went and offer the way back (QA-289). Undo
-   * goes through handleSetStatus, and since the task is already archived by then
-   * it raises no second toast.
-   */
-  private noteIfArchived(before: Task | undefined, after: Task) {
-    if (!taskUi.archiveEnabled || !before || isArchived(before) || !isArchived(after)) return;
-    toastActions.info(
-      'Moved to Archive',
-      `"${after.title}" is ${taskStatusLabel(after.status).toLowerCase()}. Find it under Archive in the project list.`,
-      {
-        duration: 10_000,
-        action: {
-          label: 'Undo',
-          onClick: () => void this.handleSetStatus(after.id, before.status),
-        },
-      }
-    );
-  }
 
   handleCopyReference = (task: Task) => {
     void copyText(task.id, 'Task ID copied');

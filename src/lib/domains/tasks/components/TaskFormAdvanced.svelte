@@ -3,7 +3,6 @@
   import FaChevronDown from '~icons/fa6-solid/chevron-down';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
-  import { Textarea } from '$lib/components/ui/textarea';
   import { Separator } from '$lib/components/ui/separator';
   import {
     Collapsible,
@@ -13,6 +12,7 @@
   import Select from '$lib/components/ui/select.svelte';
   import { RecurringPatternEnum } from '../types';
   import TaskFormField from './TaskFormField.svelte';
+  import TaskPicker from './TaskPicker.svelte';
 
   interface Props {
     recurringPattern: string;
@@ -20,6 +20,8 @@
     recurringEndDate: string;
     blockedBy: string[];
     blocks: string[];
+    /** The task being edited; it is left out of the dependency pickers. */
+    taskId?: string;
   }
   let {
     recurringPattern = $bindable(),
@@ -27,23 +29,18 @@
     recurringEndDate = $bindable(),
     blockedBy = $bindable(),
     blocks = $bindable(),
+    taskId,
   }: Props = $props();
 
   const RECURRING_PATTERNS = Object.values(RecurringPatternEnum);
   let open = $state(false);
-
-  const parseIds = (value: string) =>
-    value
-      .split(',')
-      .map((id) => id.trim())
-      .filter((id) => id);
 </script>
 
 <Collapsible bind:open>
   <CollapsibleTrigger>
     <Button variant="outline" class="w-full">
       <FaGear class="mr-2 h-4 w-4" />
-      Advanced Settings
+      Advanced Settings (optional)
       <FaChevronDown class="ml-auto h-4 w-4" />
     </Button>
   </CollapsibleTrigger>
@@ -79,20 +76,22 @@
     <div class="space-y-4">
       <h4 class="text-sm font-medium">Dependencies</h4>
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <TaskFormField label="Blocked By (Task IDs)">
-          <Textarea
-            placeholder="Enter task IDs separated by commas..."
-            rows={3}
-            value={blockedBy.join(', ')}
-            oninput={(e) => (blockedBy = parseIds(e.currentTarget.value))}
+        <TaskFormField label="Blocked by" for="blockedBy">
+          <TaskPicker
+            id="blockedBy"
+            bind:value={blockedBy}
+            excludeId={taskId}
+            taken={blocks}
+            placeholder="Tasks that must finish first…"
           />
         </TaskFormField>
-        <TaskFormField label="Blocks (Task IDs)">
-          <Textarea
-            placeholder="Enter task IDs separated by commas..."
-            rows={3}
-            value={blocks.join(', ')}
-            oninput={(e) => (blocks = parseIds(e.currentTarget.value))}
+        <TaskFormField label="Blocks" for="blocks">
+          <TaskPicker
+            id="blocks"
+            bind:value={blocks}
+            excludeId={taskId}
+            taken={blockedBy}
+            placeholder="Tasks waiting on this one…"
           />
         </TaskFormField>
       </div>

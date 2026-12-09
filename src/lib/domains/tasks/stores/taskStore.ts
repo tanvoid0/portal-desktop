@@ -1,6 +1,7 @@
 import { writable } from 'svelte/store';
 import type {
   Task,
+  TaskStatus,
   TaskFilters,
   CreateTaskRequest,
   UpdateTaskRequest,
@@ -12,10 +13,47 @@ import { queryClient, invalidateDashboardOverview, queryKeys } from '$lib/domain
 import { invalidateTaskCaches } from '../queries/invalidateTasks';
 import { taskUi } from '../state/taskUi.svelte';
 import { toastActions } from '$lib/utils/toast';
+import { nextTaskStatus, statusMoveNotice, undoOutcome } from '../utils/taskStatus';
 
 // Mutation loading/error (list loading comes from TanStack Query)
 export const isLoading = writable(false);
 export const error = writable<string | null>(null);
+
+// Archive lists parent tasks only; a subtask stays under its parent whatever its status.
+const filedInArchive = (task: Task) => !task.parentId && taskUi.archived(task);
+
+function announceStatusMove(before: Task, after: Task): void {
+  const notice = statusMoveNotice(before, after, filedInArchive(before), filedInArchive(after));
+  if (!notice) return;
+  toastActions.info(notice.title, notice.description, {
+    duration: notice.duration,
+    ...(notice.undoable
+      ? { action: { label: 'Undo', onClick: () => void undoStatusMove(before, after) } }
+      : {}),
+  });
+}
+
+/** Puts `before`'s status back, unless the task moved again or went away since. */
+async function undoStatusMove(before: Task, after: Task): Promise<void> {
+  try {
+    const outcome = undoOutcome(await tauriTaskService.getTask(after.id), after);
+    if (outcome === 'gone') {
+      toastActions.warning('Not undone', `"${after.title}" no longer exists.`);
+    } else if (outcome === 'changed') {
+      toastActions.info(
+        'Task changed since; not undone',
+        `"${after.title}" was moved again, so it was left as it is.`
+      );
+    } else {
+      await taskActions.setTaskStatus(after.id, before.status, { announce: false });
+    }
+  } catch (err) {
+    toastActions.error(
+      'Could not undo the move',
+      err instanceof Error ? err.message : 'An unexpected error occurred'
+    );
+  }
+}
 
 // Task mutations
 export const taskActions = {
@@ -182,6 +220,23 @@ export const taskActions = {
     }
   },
 
+  /**
+   * Moves a task to `status` and says so, with an Undo, so a move is never silent even
+   * when the card lands in a column that is scrolled out of view or in Archive.
+   * `announce: false` is for the Undo itself. `before` saves a lookup when the caller
+   * already has the task.
+   */
+  async setTaskStatus(
+    taskId: string,
+    status: TaskStatus,
+    opts: { announce?: boolean; before?: Task } = {}
+  ): Promise<Task> {
+    const before = opts.before ?? taskUi.tasks.find((t) => t.id === taskId);
+    const after = await this.updateTask(taskId, { status });
+    if (opts.announce !== false && before) announceStatusMove(before, after);
+    return after;
+  },
+
   async toggleTaskStatus(taskId: string): Promise<Task> {
     if (!taskId?.trim()) {
       const errorMsg = 'Task ID is required';
@@ -198,11 +253,7 @@ export const taskActions = {
         throw new Error(errorMsg);
       }
 
-      const statusOrder = ['pending', 'in-progress', 'completed', 'cancelled'];
-      const currentIndex = statusOrder.indexOf(task.status);
-      const nextStatus = statusOrder[(currentIndex + 1) % statusOrder.length] as Task['status'];
-
-      return await this.updateTask(taskId, { status: nextStatus });
+      return await this.setTaskStatus(taskId, nextTaskStatus(task.status), { before: task });
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to toggle task status';
       error.set(errorMessage);

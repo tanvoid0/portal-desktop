@@ -20,25 +20,11 @@
     task: Task;
     /** Leading button; hidden when not supplied. */
     onBack?: () => void;
-    isEditing: boolean;
-    isSaving: boolean;
     onEdit: () => void;
-    onCancel: () => void;
-    onSave: () => void;
     onDelete: () => void;
     onResumeSession: (sessionId: string) => void;
   }
-  let {
-    task,
-    onBack,
-    isEditing,
-    isSaving,
-    onEdit,
-    onCancel,
-    onSave,
-    onDelete,
-    onResumeSession,
-  }: Props = $props();
+  let { task, onBack, onEdit, onDelete, onResumeSession }: Props = $props();
 </script>
 
 <div class="mb-6 flex flex-wrap items-center justify-between gap-2">
@@ -72,26 +58,21 @@
   </div>
 
   <div class="flex flex-wrap items-center gap-2">
-    {#if isEditing}
-      <Button variant="outline" onclick={onCancel} disabled={isSaving}>Cancel</Button>
-      <Button onclick={onSave} disabled={isSaving}>Save Changes</Button>
-    {:else}
-      <Button
-        variant="outline"
-        onclick={() => goto(`/tasks/${task.id}/generate`)}
-        class="flex items-center gap-2"
-      >
-        <FaWandMagicSparkles class="h-4 w-4" />
-        Generate Tasks with AI
-      </Button>
-      <Button variant="outline" onclick={onEdit} class="flex items-center gap-2">
-        <FaPencil class="h-4 w-4" />
-        Edit
-      </Button>
-      <Button variant="destructive" onclick={onDelete} class="flex items-center gap-2">
-        <FaTrash class="h-4 w-4" />
-        Delete
-      </Button>
-    {/if}
+    <Button
+      variant="outline"
+      onclick={() => goto(`/tasks/${task.id}/generate`)}
+      class="flex items-center gap-2"
+    >
+      <FaWandMagicSparkles class="h-4 w-4" />
+      Generate Tasks with AI
+    </Button>
+    <Button variant="outline" onclick={onEdit} class="flex items-center gap-2">
+      <FaPencil class="h-4 w-4" />
+      Edit
+    </Button>
+    <Button variant="destructive" onclick={onDelete} class="flex items-center gap-2">
+      <FaTrash class="h-4 w-4" />
+      Delete
+    </Button>
   </div>
 </div>

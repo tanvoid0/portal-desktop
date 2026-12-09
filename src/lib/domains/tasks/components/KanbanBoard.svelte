@@ -83,7 +83,7 @@
       return;
     }
     try {
-      await taskActions.updateTask(taskId, { status: newStatus as TaskStatus });
+      await taskActions.setTaskStatus(taskId, newStatus as TaskStatus);
     } catch (error) {
       console.error('Failed to move task:', error);
       toastActions.error(
@@ -104,11 +104,15 @@
   board grow to its tallest column instead and that scrollbar ends up at the
   foot of a page thousands of pixels tall, which reads as "the right columns
   are cropped and I cannot scroll to them".
+
+  Columns share the width and only stop shrinking at 11rem, so all three fit beside the
+  app sidebar and the project rail from about 1090px up (QA-227). At 300px each, a 1280px
+  window showed Done as a heading and half a card, so a card moved there looked gone.
 -->
 <div class="flex h-full min-h-0 gap-4 overflow-x-auto pb-2">
   {#each taskUi.kanbanColumns as column (column.id)}
     <div
-      class="flex min-h-0 min-w-[300px] flex-1 flex-col gap-3 {getDropZoneClasses(
+      class="flex min-h-0 min-w-[11rem] flex-1 flex-col gap-3 {getDropZoneClasses(
         column.id,
         dragDropState,
         'rounded-lg border-2 border-dashed border-transparent p-2'

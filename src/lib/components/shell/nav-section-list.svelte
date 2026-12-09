@@ -85,6 +85,7 @@
                     {#if item.badge}
                       <Badge
                         variant="secondary"
+                        title={item.badgeTitle}
                         class="mr-6 ml-auto text-xs group-data-[collapsible=icon]:hidden"
                       >
                         {item.badge}
@@ -133,6 +134,7 @@
                 {#if item.badge}
                   <Badge
                     variant="secondary"
+                    title={item.badgeTitle}
                     class="ml-auto text-xs group-data-[collapsible=icon]:hidden"
                   >
                     {item.badge}

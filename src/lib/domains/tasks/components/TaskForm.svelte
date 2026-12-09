@@ -25,6 +25,7 @@
   import TaskFormAdvanced from './TaskFormAdvanced.svelte';
   import TaskProjectSelect from './TaskProjectSelect.svelte';
   import { linkedProjectId, taskLinkPatch } from '../utils/taskProject';
+  import { listForSave } from '../utils/listForSave';
 
   interface Props {
     task?: Task;
@@ -128,10 +129,10 @@
           projectId,
           documentId: linkedDocumentId ? linkedDocumentId.toString() : '',
         }),
-        // New advanced fields
+        // New advanced fields. Lists go out even when empty on an edit (see listForSave).
         estimatedTime: estimatedTime || undefined,
         actualTime: actualTime || undefined,
-        tags: tags.length > 0 ? tags : undefined,
+        tags: listForSave(tags, !!task),
         assignee: assignee.trim() || undefined,
         recurring: recurringPattern
           ? {
@@ -140,8 +141,8 @@
               endDate: recurringEndDate ? new Date(recurringEndDate) : undefined,
             }
           : undefined,
-        blockedBy: blockedBy.length > 0 ? blockedBy : undefined,
-        blocks: blocks.length > 0 ? blocks : undefined,
+        blockedBy: listForSave(blockedBy, !!task),
+        blocks: listForSave(blocks, !!task),
       };
 
       let savedTask: Task;
@@ -243,6 +244,7 @@
       </TaskFormField>
     </div>
 
+    <!-- Time spent only means something once the task exists, so a new task is not asked for it. -->
     <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
       <TaskFormField
         label="Estimated Time (minutes)"
@@ -258,16 +260,18 @@
           class={errors.estimatedTime ? 'border-destructive' : ''}
         />
       </TaskFormField>
-      <TaskFormField label="Actual Time (minutes)" for="actualTime" error={errors.actualTime}>
-        <Input
-          id="actualTime"
-          type="number"
-          min="0"
-          bind:value={actualTime}
-          placeholder="e.g., 90 for 1.5 hours"
-          class={errors.actualTime ? 'border-destructive' : ''}
-        />
-      </TaskFormField>
+      {#if task}
+        <TaskFormField label="Actual Time (minutes)" for="actualTime" error={errors.actualTime}>
+          <Input
+            id="actualTime"
+            type="number"
+            min="0"
+            bind:value={actualTime}
+            placeholder="e.g., 90 for 1.5 hours"
+            class={errors.actualTime ? 'border-destructive' : ''}
+          />
+        </TaskFormField>
+      {/if}
     </div>
 
     <TaskFormField label="Tags">
@@ -300,6 +304,7 @@
       bind:recurringEndDate
       bind:blockedBy
       bind:blocks
+      taskId={task?.id}
     />
 
     <!-- Actions -->

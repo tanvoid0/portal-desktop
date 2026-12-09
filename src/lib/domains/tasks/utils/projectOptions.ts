@@ -47,3 +47,39 @@ export function projectOptions(projects: readonly ProjectLabelSource[]): Project
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
+
+export interface PickerProject extends ProjectLabelSource {
+  /** The manual "don't consider for next work" flag. */
+  archived?: boolean;
+}
+
+export interface ProjectPickerOption extends ProjectOption {
+  path: string;
+  archived: boolean;
+}
+
+/**
+ * Options for the searchable project picker: the same labels as `projectOptions`, plus
+ * the folder (searchable, shown under the name) and whether the project is archived, so
+ * the picker can list archived ones apart instead of mixed into the alphabet.
+ */
+export function projectPickerOptions(projects: readonly PickerProject[]): ProjectPickerOption[] {
+  const byId = new Map(projects.map((p) => [String(p.id), p]));
+  return projectOptions(projects).map((option) => ({
+    ...option,
+    path: byId.get(option.value)?.path?.trim() ?? '',
+    archived: !!byId.get(option.value)?.archived,
+  }));
+}
+
+/** Options whose label or folder contains `query`, ignoring case; everything for an empty query. */
+export function filterProjectOptions(
+  options: readonly ProjectPickerOption[],
+  query: string
+): ProjectPickerOption[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...options];
+  return options.filter(
+    (o) => o.label.toLowerCase().includes(q) || o.path.toLowerCase().includes(q)
+  );
+}

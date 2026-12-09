@@ -6,7 +6,7 @@
   import { Badge } from '$lib/components/ui/badge';
   import Icon from '@iconify/svelte';
   import ContextMenuList from '$lib/components/menu/ContextMenuList.svelte';
-  import type { TaskDisplay } from '../utils/taskDisplay';
+  import { statusToggleLabel, type TaskDisplay } from '../utils/taskDisplay';
   import { taskStatusLabel, type Task } from '../types';
   import type { buildTaskMenu } from '../utils/taskMenu';
   import { stripMarkdown } from '../utils/stripMarkdown';
@@ -74,8 +74,8 @@
               variant="ghost"
               size="sm"
               class="h-8 w-8 shrink-0 p-0"
-              aria-label="Toggle subtask status"
-              title="Toggle subtask status"
+              aria-label={statusToggleLabel(display, subtask)}
+              title={statusToggleLabel(display, subtask)}
             >
               <Icon
                 icon={display.icon(subtask)}

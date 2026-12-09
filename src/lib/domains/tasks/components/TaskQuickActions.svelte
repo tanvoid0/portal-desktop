@@ -1,11 +1,11 @@
 <script lang="ts">
-  import FaHourglassHalf from '~icons/fa6-solid/hourglass-half';
+  import FaArrowRight from '~icons/fa6-solid/arrow-right';
   import FaPlus from '~icons/fa6-solid/plus';
-  import FaPencil from '~icons/fa6-solid/pencil';
-  import { goto } from '$app/navigation';
   import { Button } from '$lib/components/ui/button';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
+  import { toastActions } from '$lib/utils/toast';
   import { taskActions } from '../stores/taskStore';
+  import { moveToNextLabel } from '../utils/taskStatus';
   import type { Task } from '../types';
 
   interface Props {
@@ -15,6 +15,18 @@
   }
 
   let { task, showAddSubtask = $bindable(false) }: Props = $props();
+
+  // taskActions announces the move (with an Undo); only a failure is reported here.
+  async function moveToNextStatus() {
+    try {
+      await taskActions.toggleTaskStatus(task.id);
+    } catch (err) {
+      toastActions.error(
+        'Failed to update status',
+        err instanceof Error ? err.message : 'An unexpected error occurred'
+      );
+    }
+  }
 </script>
 
 <Card>
@@ -22,13 +34,9 @@
     <CardTitle class="text-lg">Quick Actions</CardTitle>
   </CardHeader>
   <CardContent class="space-y-2">
-    <Button
-      variant="outline"
-      onclick={() => taskActions.toggleTaskStatus(task.id)}
-      class="w-full justify-start"
-    >
-      <FaHourglassHalf class="mr-2 h-4 w-4" />
-      Toggle Status
+    <Button variant="outline" onclick={moveToNextStatus} class="w-full justify-start">
+      <FaArrowRight class="mr-2 h-4 w-4" />
+      {moveToNextLabel(task.status)}
     </Button>
 
     {#if !task.parentId}
@@ -41,14 +49,5 @@
         {showAddSubtask ? 'Cancel Add Subtask' : 'Add Subtask'}
       </Button>
     {/if}
-
-    <Button
-      variant="outline"
-      onclick={() => goto(`/tasks/${task.id}/edit`)}
-      class="w-full justify-start"
-    >
-      <FaPencil class="mr-2 h-4 w-4" />
-      Edit Task
-    </Button>
   </CardContent>
 </Card>

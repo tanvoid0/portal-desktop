@@ -2,6 +2,7 @@
   import FaClipboard from '~icons/fa6-solid/clipboard';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { PageLoading, PageError } from '$lib/components/shell';
+  import { goto } from '$app/navigation';
   import { toastActions } from '$lib/utils/toast';
   import { confirmAction } from '$lib/utils/confirm';
   import { taskActions } from '../stores/taskStore';
@@ -9,7 +10,6 @@
   import { createProjectsQuery } from '$lib/domains/projects/queries/projectQueries';
   import { ResourceType } from '$lib/domains/shared/types/resourceType';
   import { openClaudeSession } from '../utils/openClaudeSession';
-  import { linkedDocumentId, linkedProjectId, taskLinkPatch } from '../utils/taskProject';
   import { createQuery } from '@tanstack/svelte-query';
   import { agentSessionsQuery } from '$lib/domains/agents/queries/agentsQueries';
   import { openAgentsSessionById } from '$lib/domains/agents/utils/launch';
@@ -18,9 +18,8 @@
   import TaskLinkedDocument from './TaskLinkedDocument.svelte';
   import TaskQuickActions from './TaskQuickActions.svelte';
   import TaskDetailHeader from './TaskDetailHeader.svelte';
-  import TaskDetailEditForm from './TaskDetailEditForm.svelte';
   import TaskDetailReadView from './TaskDetailReadView.svelte';
-  import type { Task, TaskStatus, TaskPriority, UpdateTaskRequest } from '../types';
+  import type { Task } from '../types';
 
   interface Props {
     taskId: string;
@@ -76,18 +75,6 @@
         : null
   );
 
-  let isEditing = $state(false);
-  let isSaving = $state(false);
-
-  // Edit form state
-  let editTitle = $state('');
-  let editDescription = $state('');
-  let editStatus = $state<TaskStatus>('pending');
-  let editPriority = $state<TaskPriority>('medium');
-  let editType = $state('');
-  let editDueDate = $state('');
-  let editProjectId = $state('');
-
   let showAddSubtask = $state(false);
 
   async function reloadTaskData() {
@@ -105,56 +92,9 @@
     }
   }
 
-  function resetEditForm(t: Task) {
-    editTitle = t.title;
-    editDescription = t.description || '';
-    editStatus = t.status;
-    editPriority = t.priority;
-    editType = t.type || '';
-    editDueDate = t.dueDate ? t.dueDate.toISOString().split('T')[0] : '';
-    editProjectId = linkedProjectId(t);
-  }
-
-  // Keep the edit form in step with the task being shown.
-  $effect(() => {
-    if (task) resetEditForm(task);
-  });
-
-  async function handleSave() {
-    if (!task) return;
-
-    try {
-      isSaving = true;
-      const updateData: UpdateTaskRequest = {
-        title: editTitle.trim(),
-        description: editDescription.trim() || undefined,
-        status: editStatus,
-        priority: editPriority,
-        type: editType.trim() || undefined,
-        dueDate: editDueDate ? new Date(editDueDate) : undefined,
-        ...taskLinkPatch(task, { projectId: editProjectId, documentId: linkedDocumentId(task) }),
-      };
-
-      await taskActions.updateTask(task.id, updateData);
-      toastActions.success('Task updated successfully');
-      isEditing = false;
-    } catch (err) {
-      toastActions.error(
-        'Failed to update task',
-        err instanceof Error ? err.message : 'An unexpected error occurred'
-      );
-    } finally {
-      isSaving = false;
-    }
-  }
-
+  // One editor: the full form at /tasks/<id>/edit, whichever Edit button or shortcut is used.
   function handleEdit() {
-    isEditing = true;
-  }
-
-  function handleCancel() {
-    if (task) resetEditForm(task);
-    isEditing = false;
+    if (task) void goto(`/tasks/${task.id}/edit`);
   }
 
   async function handleDelete() {
@@ -181,17 +121,9 @@
 
   // Keyboard shortcuts
   function handleKeydown(event: KeyboardEvent) {
-    if (event.ctrlKey || event.metaKey) {
-      if (event.key === 'e') {
-        event.preventDefault();
-        if (!isEditing) handleEdit();
-      } else if (event.key === 's' && isEditing) {
-        event.preventDefault();
-        handleSave();
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        if (isEditing) handleCancel();
-      }
+    if ((event.ctrlKey || event.metaKey) && event.key === 'e') {
+      event.preventDefault();
+      handleEdit();
     }
   }
 </script>
@@ -208,11 +140,7 @@
       <TaskDetailHeader
         {task}
         {onBack}
-        {isEditing}
-        {isSaving}
         onEdit={handleEdit}
-        onCancel={handleCancel}
-        onSave={handleSave}
         onDelete={handleDelete}
         onResumeSession={handleResumeSession}
       />
@@ -229,20 +157,7 @@
               </CardTitle>
             </CardHeader>
             <CardContent class="space-y-4">
-              {#if isEditing}
-                <TaskDetailEditForm
-                  bind:title={editTitle}
-                  bind:description={editDescription}
-                  bind:status={editStatus}
-                  bind:priority={editPriority}
-                  bind:type={editType}
-                  bind:dueDate={editDueDate}
-                  bind:projectId={editProjectId}
-                  hasDocumentLink={!!linkedDocumentId(task)}
-                />
-              {:else}
-                <TaskDetailReadView {task} />
-              {/if}
+              <TaskDetailReadView {task} />
             </CardContent>
           </Card>
 
@@ -267,9 +182,7 @@
 
       <!-- Keyboard shortcuts hint -->
       <div class="mt-6 text-center text-xs text-muted-foreground">
-        <kbd class="rounded bg-muted px-1.5 py-0.5 text-xs">Ctrl+E</kbd> to edit,
-        <kbd class="ml-1 rounded bg-muted px-1.5 py-0.5 text-xs">Ctrl+S</kbd> to save,
-        <kbd class="ml-1 rounded bg-muted px-1.5 py-0.5 text-xs">Esc</kbd> to cancel
+        <kbd class="rounded bg-muted px-1.5 py-0.5 text-xs">Ctrl+E</kbd> to edit
       </div>
     </div>
   {/if}

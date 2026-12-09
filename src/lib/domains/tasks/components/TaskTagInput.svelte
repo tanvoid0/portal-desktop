@@ -29,7 +29,7 @@
 
 <div class="flex gap-2">
   <Input placeholder="Add a tag..." bind:value={newTag} onkeydown={handleTagKeydown} />
-  <Button type="button" variant="outline" onclick={addTag}>
+  <Button type="button" variant="outline" onclick={addTag} aria-label="Add tag" title="Add tag">
     <FaPlus class="h-4 w-4" />
   </Button>
 </div>
@@ -43,6 +43,8 @@
           variant="ghost"
           size="sm"
           onclick={() => (tags = tags.filter((t) => t !== tag))}
+          aria-label="Remove tag {tag}"
+          title="Remove tag {tag}"
           class="h-4 w-4 p-0 hover:bg-destructive hover:text-destructive-foreground dark:hover:bg-destructive"
         >
           <FaXmark class="h-3 w-3" />

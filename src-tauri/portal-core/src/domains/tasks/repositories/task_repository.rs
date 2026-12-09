@@ -2,8 +2,8 @@ use crate::domains::tasks::entities::task::{
     ActiveModel, Column, Entity as TaskEntity, Model as TaskModel,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 
@@ -287,6 +287,29 @@ impl TaskRepository {
             .await
     }
 
+    /// Count main tasks the Tasks page files under Archive: cancelled, or completed
+    /// before `completed_before` (or with no completion time at all). Keep this in step
+    /// with `isArchived` in `src/lib/domains/tasks/state/taskUi.svelte.ts`, which draws
+    /// the same line on the page, so the sidebar badge and Overview agree with it.
+    pub async fn count_archived_main_tasks(
+        &self,
+        completed_before: chrono::DateTime<chrono::Utc>,
+    ) -> Result<u64, sea_orm::DbErr> {
+        TaskEntity::find()
+            .filter(Column::ParentId.is_null())
+            .filter(
+                Condition::any().add(Column::Status.eq("cancelled")).add(
+                    Condition::all().add(Column::Status.eq("completed")).add(
+                        Condition::any()
+                            .add(Column::CompletedAt.is_null())
+                            .add(Column::CompletedAt.lt(completed_before)),
+                    ),
+                ),
+            )
+            .count(&self.db)
+            .await
+    }
+
     pub async fn count(&self) -> Result<u64, sea_orm::DbErr> {
         TaskEntity::find().count(&self.db).await
     }
@@ -441,6 +464,48 @@ mod tests {
         );
     }
 
+    /// `None` means "leave unchanged", so the edit form clears the last tag or
+    /// dependency by sending `Some("[]")`, which must be written, not skipped.
+    #[tokio::test]
+    async fn an_empty_list_is_written_and_none_leaves_the_list_alone() {
+        let (repo, _dir) = repo().await;
+        let mut request = new_task("pending");
+        request.tags = Some(r#"["a"]"#.into());
+        request.blocked_by = Some(r#"["1"]"#.into());
+        request.blocks = Some(r#"["2"]"#.into());
+        let task = repo.create(request).await.expect("create");
+
+        let renamed = repo
+            .update(
+                task.id,
+                UpdateTaskRequest {
+                    title: Some("renamed".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("rename");
+        assert_eq!(renamed.tags.as_deref(), Some(r#"["a"]"#));
+        assert_eq!(renamed.blocked_by.as_deref(), Some(r#"["1"]"#));
+        assert_eq!(renamed.blocks.as_deref(), Some(r#"["2"]"#));
+
+        let cleared = repo
+            .update(
+                task.id,
+                UpdateTaskRequest {
+                    tags: Some("[]".into()),
+                    blocked_by: Some("[]".into()),
+                    blocks: Some("[]".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("clear");
+        assert_eq!(cleared.tags.as_deref(), Some("[]"));
+        assert_eq!(cleared.blocked_by.as_deref(), Some("[]"));
+        assert_eq!(cleared.blocks.as_deref(), Some("[]"));
+    }
+
     /// `None` on resource_* means "leave unchanged", so a project link could be
     /// set but never removed; `clear_resource` is how the edit forms remove it (QA-224).
     #[tokio::test]
@@ -479,5 +544,68 @@ mod tests {
             .await
             .expect("clear");
         assert!(cleared.resource_id.is_none() && cleared.resource_type.is_none());
+    }
+
+    /// The sidebar badge and Overview count what the Tasks page calls "open", so
+    /// "archived" here must be the page's rule: cancelled, or completed a week ago
+    /// or with no completion time. Subtasks never count (QA-291).
+    #[tokio::test]
+    async fn archived_main_tasks_follow_the_archive_rule() {
+        let (repo, _dir) = repo().await;
+        let now = chrono::Utc::now();
+        let week_ago = now - chrono::Duration::days(7);
+
+        let parent = repo.create(new_task("pending")).await.expect("pending");
+        repo.create(new_task("in-progress")).await.expect("working");
+        repo.create(new_task("cancelled")).await.expect("cancelled");
+
+        // Completed just now: still on the board.
+        let fresh = repo.create(new_task("pending")).await.expect("fresh");
+        repo.update(
+            fresh.id,
+            UpdateTaskRequest {
+                status: Some("completed".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("complete fresh");
+
+        // Completed eight days ago: archived.
+        let old = repo.create(new_task("pending")).await.expect("old");
+        repo.update(
+            old.id,
+            UpdateTaskRequest {
+                status: Some("completed".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("complete old");
+        let mut backdated: ActiveModel = TaskEntity::find_by_id(old.id)
+            .one(&repo.db)
+            .await
+            .expect("find old")
+            .expect("old exists")
+            .into();
+        backdated.completed_at = Set(Some((now - chrono::Duration::days(8)).into()));
+        backdated.update(&repo.db).await.expect("backdate");
+
+        // Created already completed, so it has no completion time: archived.
+        repo.create(new_task("completed")).await.expect("no stamp");
+
+        // A cancelled subtask is not a main task.
+        let mut sub = new_task("cancelled");
+        sub.parent_id = Some(parent.id);
+        repo.create(sub).await.expect("subtask");
+
+        assert_eq!(
+            repo.count_archived_main_tasks(week_ago)
+                .await
+                .expect("count"),
+            3,
+            "cancelled + completed eight days ago + completed without a time"
+        );
+        assert_eq!(repo.count_main_tasks().await.expect("total"), 6);
     }
 }
