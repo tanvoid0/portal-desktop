@@ -11,6 +11,7 @@
   import { aiChatService } from '$lib/domains/ai/services/aiChatService';
   import { buildTerminalContext, buildExplainPrompt } from '../../services/terminalAiContext';
   import { inputBarAddsBlock, shellSupportsIntegration } from '../../utils/resolveSessionSettings';
+  import { describeSendFailure } from '../../utils/sendFailure';
   import { isTauriEnvironment } from '$lib/utils/tauri';
   import { toast } from '$lib/utils/toast';
 
@@ -105,7 +106,7 @@
       if (blockId) commandBlockStore.completeBlock(tabId, blockId, 1);
       // The service has taken the command back out of history; the user is told, and the
       // failed send is already in the app log.
-      toast.error('Could not send the command', error);
+      toast.error('Could not send the command', describeSendFailure(error));
     }
   }
 
@@ -166,7 +167,7 @@
   function handleStop() {
     if (currentProcess) {
       TerminalService.sendInput(currentProcess.id, '\x03', tabId).catch((e) =>
-        toast.error('Could not send Ctrl+C', e)
+        toast.error('Could not send Ctrl+C', describeSendFailure(e))
       );
     }
   }

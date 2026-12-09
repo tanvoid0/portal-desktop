@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   resizeTerminalProcess: vi.fn(),
   killTerminalProcess: vi.fn(),
   getProcessExitCode: vi.fn(),
+  toastError: vi.fn(),
+  logWarn: vi.fn(),
   registerProcessTab: vi.fn(),
   appendToRunningBlock: vi.fn(),
   /** The data handler xterm was given, the way the app registers it. */
@@ -61,8 +63,11 @@ vi.mock('@xterm/addon-fit', () => ({
 }));
 vi.mock('$lib/utils/tauri', () => ({ isTauriEnvironment: () => true }));
 vi.mock('$lib/domains/shared', () => ({
-  logger: { createScoped: () => ({ debug() {}, info() {}, warn() {}, error() {} }) },
+  logger: {
+    createScoped: () => ({ debug() {}, info() {}, warn: mocks.logWarn, error() {} }),
+  },
 }));
+vi.mock('$lib/utils/toast', () => ({ toast: { error: mocks.toastError } }));
 vi.mock('../theme', () => ({ resolveXtermTheme: () => ({}) }));
 vi.mock('../stores/sessionStore', () => ({
   sessionStore: { saveSession: vi.fn(), loadSession: vi.fn() },
@@ -139,7 +144,9 @@ describe('an interactive session starting a shell', () => {
 
     await session.mount({} as HTMLElement);
 
-    expect(mocks.sendProcessInput).toHaveBeenCalledWith('p1', '\x1b[1;1R', 't1');
+    expect(mocks.sendProcessInput).toHaveBeenCalledWith('p1', '\x1b[1;1R', 't1', {
+      coalesce: true,
+    });
   });
 
   it('answers a query that arrives right after the subscription as well', async () => {
@@ -153,7 +160,9 @@ describe('an interactive session starting a shell', () => {
 
     live(cursorQuery);
 
-    expect(mocks.sendProcessInput).toHaveBeenCalledWith('p1', '\x1b[1;1R', 't1');
+    expect(mocks.sendProcessInput).toHaveBeenCalledWith('p1', '\x1b[1;1R', 't1', {
+      coalesce: true,
+    });
   });
 
   it('is connected and mapped to its tab before the subscription is made', async () => {
@@ -206,7 +215,104 @@ describe('a oneshot session', () => {
     await session.mount({} as HTMLElement);
 
     expect(connectedAtSubscribe).toBe(true);
-    expect(mocks.sendProcessInput).toHaveBeenCalledWith('p1', '\x1b[1;1R', 't1');
+    expect(mocks.sendProcessInput).toHaveBeenCalledWith('p1', '\x1b[1;1R', 't1', {
+      coalesce: true,
+    });
+  });
+});
+
+/**
+ * NEW-A. Keys typed in the terminal may share a write when they queue up behind one still on
+ * its way; a command line sent from outside the keyboard is a write of its own.
+ */
+describe('input from an interactive session', () => {
+  it('lets typed keys be sent together, and a command not be mixed with them', async () => {
+    mocks.subscribeProcessOutput.mockImplementation(async () => () => {});
+    const session = new XtermSession({ tabId: 't1', settings, mode: 'interactive' });
+    await session.mount({} as HTMLElement);
+
+    mocks.onData.current?.('e');
+    await session.sendCommand('ls');
+
+    expect(mocks.sendProcessInput).toHaveBeenNthCalledWith(1, 'p1', 'e', 't1', { coalesce: true });
+    expect(mocks.sendProcessInput).toHaveBeenNthCalledWith(
+      2,
+      'p1',
+      expect.stringMatching(/^ls\r?\n$/),
+      't1'
+    );
+  });
+});
+
+/**
+ * A shell that exited on its own leaves the session connected, so every key typed after it
+ * fails. The log gets each failure; the user is told once, with the reason.
+ */
+describe('keys typed into a shell that has ended', () => {
+  const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  async function mounted(mode: 'interactive' | 'oneshot' = 'interactive') {
+    mocks.subscribeProcessOutput.mockImplementation(async () => () => {});
+    const session = new XtermSession({
+      tabId: 't1',
+      settings,
+      mode,
+      ...(mode === 'oneshot' ? { oneshotCommand: 'echo hi' } : {}),
+    });
+    await session.mount({} as HTMLElement);
+    return session;
+  }
+
+  it('log every failure and show one toast that says why and what to do', async () => {
+    await mounted();
+    mocks.sendProcessInput.mockRejectedValue(new Error('No stdin handle found for process'));
+
+    for (const key of ['a', 'b', 'c']) mocks.onData.current?.(key);
+    await flush();
+
+    expect(mocks.logWarn).toHaveBeenCalledTimes(3);
+    expect(mocks.toastError).toHaveBeenCalledTimes(1);
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      'Could not send input to the terminal',
+      expect.stringContaining('The shell in this tab has ended — open a new tab.')
+    );
+    expect(mocks.toastError.mock.calls[0][1]).toContain('No stdin handle found for process');
+  });
+
+  it('show the toast again only for a different reason', async () => {
+    await mounted();
+    mocks.sendProcessInput.mockRejectedValue(new Error('No stdin handle found for process'));
+    mocks.onData.current?.('a');
+    await flush();
+    mocks.sendProcessInput.mockRejectedValue(new Error('Failed to send input: pipe closed'));
+
+    mocks.onData.current?.('b');
+    mocks.onData.current?.('c');
+    await flush();
+
+    expect(mocks.toastError).toHaveBeenCalledTimes(2);
+    expect(mocks.toastError.mock.calls[1][1]).toBe('Failed to send input: pipe closed');
+  });
+
+  it('show nothing when the keys get through', async () => {
+    await mounted();
+
+    mocks.onData.current?.('a');
+    await flush();
+
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(mocks.logWarn).not.toHaveBeenCalled();
+  });
+
+  it('are logged but not toasted in a script one-shot terminal, which has no tab to reopen', async () => {
+    await mounted('oneshot');
+    mocks.sendProcessInput.mockRejectedValue(new Error('No stdin handle found for process'));
+
+    mocks.onData.current?.('a');
+    await flush();
+
+    expect(mocks.logWarn).toHaveBeenCalledTimes(1);
+    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 });
 

@@ -417,6 +417,125 @@ describe('input sent to a process', () => {
 
     expect(arrived).toEqual(['p1:a', 'p1:b']);
   });
+
+  /**
+   * NEW-A. One send at a time is one key per round trip, about 48 ms on a machine at 90% CPU:
+   * typing faster than that echoed seconds late. Typed keys that wait behind the send on its way
+   * go out together as the next one.
+   */
+  describe('typed keys waiting behind a send on its way', () => {
+    type Service = Awaited<ReturnType<typeof fresh>>['TerminalService'];
+    /** What xterm's `onData` does with a key. */
+    const typed = (service: Service, processId: string, key: string) =>
+      service.sendInput(processId, key, undefined, { coalesce: true });
+
+    it('go out as one write, in the order they were typed', async () => {
+      const { TerminalService } = await fresh();
+      transit = { a: 50 };
+
+      const sent = ['a', 'b', 'c', 'd'].map((key) => typed(TerminalService, 'p1', key));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(arrived).toEqual([]);
+      await vi.advanceTimersByTimeAsync(100);
+      await Promise.all(sent);
+
+      expect(arrived).toEqual(['p1:a', 'p1:bcd']);
+    });
+
+    it('do not join the write that is already on its way, but start the next one', async () => {
+      const { TerminalService } = await fresh();
+      transit = { a: 50, bc: 50 };
+
+      const sent = ['a', 'b', 'c'].map((key) => typed(TerminalService, 'p1', key));
+      await vi.advanceTimersByTimeAsync(60);
+      sent.push(typed(TerminalService, 'p1', 'd'));
+      await vi.advanceTimersByTimeAsync(100);
+      await Promise.all(sent);
+
+      expect(arrived).toEqual(['p1:a', 'p1:bc', 'p1:d']);
+    });
+
+    it('are not glued to a command line or Ctrl+C, which are writes of their own, in order', async () => {
+      const { TerminalService } = await fresh();
+      transit = { a: 50 };
+
+      const sent = [
+        typed(TerminalService, 'p1', 'a'),
+        typed(TerminalService, 'p1', 'b'),
+        // The command bar and the Stop button do not set `coalesce`.
+        TerminalService.sendInput('p1', 'ls\r\n'),
+        typed(TerminalService, 'p1', 'c'),
+        typed(TerminalService, 'p1', 'd'),
+        TerminalService.sendInput('p1', '\x03'),
+        typed(TerminalService, 'p1', 'e'),
+      ];
+      await vi.advanceTimersByTimeAsync(200);
+      await Promise.all(sent);
+
+      expect(arrived).toEqual(['p1:a', 'p1:b', 'p1:ls\r\n', 'p1:cd', 'p1:\x03', 'p1:e']);
+    });
+
+    it('each get the result of the write that carried them, and the writes after it still go', async () => {
+      const { TerminalService } = await fresh();
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      transit = { a: 20 };
+
+      // `b`, `a`, `d` are glued into `bad`, which the mock refuses.
+      const settled = Promise.allSettled([
+        typed(TerminalService, 'p1', 'a'),
+        typed(TerminalService, 'p1', 'b'),
+        typed(TerminalService, 'p1', 'a'),
+        typed(TerminalService, 'p1', 'd'),
+        TerminalService.sendInput('p1', 'e'),
+      ]);
+      await vi.advanceTimersByTimeAsync(100);
+      const results = await settled;
+
+      expect(arrived).toEqual(['p1:a', 'p1:e']);
+      expect(results.map((r) => r.status)).toEqual([
+        'fulfilled',
+        'rejected',
+        'rejected',
+        'rejected',
+        'fulfilled',
+      ]);
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(3);
+      // Every caller's failure is in the app log.
+      expect(logged).toHaveBeenCalledTimes(3);
+    });
+
+    it('are not glued to what is typed into another process', async () => {
+      const { TerminalService } = await fresh();
+      transit = { a: 50, x: 10 };
+
+      const sent = [
+        typed(TerminalService, 'p1', 'a'),
+        typed(TerminalService, 'p1', 'b'),
+        typed(TerminalService, 'p2', 'x'),
+        typed(TerminalService, 'p2', 'y'),
+      ];
+      await vi.advanceTimersByTimeAsync(100);
+      await Promise.all(sent);
+
+      expect(arrived).toEqual(['p2:x', 'p2:y', 'p1:a', 'p1:b']);
+    });
+
+    it('are not held for anything when nothing is on its way', async () => {
+      const { TerminalService } = await fresh();
+
+      const first = typed(TerminalService, 'p1', 'a');
+      // Sent in the same turn, before any timer or round trip.
+      expect(request).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await first;
+      const second = typed(TerminalService, 'p1', 'b');
+      expect(request).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await second;
+
+      expect(arrived).toEqual(['p1:a', 'p1:b']);
+    });
+  });
 });
 
 /**
@@ -450,6 +569,43 @@ describe('a command whose shell went away before it finished', () => {
     expect(env.store.getEntry('t1', id)?.exitCode).toBeUndefined();
     expect(env.blocks.getLatestBlock('t1')).toMatchObject({ command: away, status: 'failed' });
     expect(collectCommandPattern).not.toHaveBeenCalled();
+  });
+
+  it('is marked as ended by its process, not as a result, once its shell is killed', async () => {
+    const env = await fresh();
+    const id = submitTo(env, away, 'p1');
+
+    await env.TerminalService.killProcess('p1');
+
+    expect(env.store.getEntry('t1', id)).toMatchObject({ running: false, endedBy: 'process-exit' });
+  });
+
+  it('is marked as ended by its process when the shell exit gave no code for a typed command', async () => {
+    const env = await fresh();
+    env.TerminalService.startCommandTracking('exit', 't1', 'p1');
+
+    await env.TerminalService.completeCurrentCommand(undefined, 't1', 'p1');
+
+    expect(env.store.getTabHistory('t1')).toMatchObject([
+      { command: 'exit', endedBy: 'process-exit' },
+    ]);
+    expect(env.store.getTabHistory('t1')[0].running).toBeFalsy();
+    expect(env.store.getTabHistory('t1')[0].exitCode).toBeUndefined();
+  });
+
+  it('is marked as reported by the shell, not closed, when the shell ended it without a code', async () => {
+    const env = await fresh();
+    const id = submitTo(env, 'echo hi', 'p1');
+
+    env.TerminalService.recordCompletedCommand('t1', {
+      command: 'echo hi',
+      output: 'hi',
+      duration: 5,
+      processId: 'p1',
+    });
+
+    expect(env.store.getEntry('t1', id)).toMatchObject({ running: false, endedBy: 'shell-report' });
+    expect(env.store.getEntry('t1', id)?.exitCode).toBeUndefined();
   });
 
   it('is not what the next command typed in the tab is recorded as', async () => {

@@ -21,6 +21,12 @@ import {
   toCommandHistoryWire,
 } from '../utils/normalizeCommandHistory';
 
+/**
+ * How a command that has no exit code came to end, when this run knows: its shell process ended
+ * (exited or was killed) before reporting it, or the shell reported the end without a code.
+ */
+export type CommandEndedBy = 'process-exit' | 'shell-report';
+
 export interface CommandHistoryEntry {
   id: string;
   tabId: string;
@@ -32,6 +38,8 @@ export interface CommandHistoryEntry {
   intercepted?: boolean;
   /** Submitted from the command bar and not yet reported finished. Memory only, never stored. */
   running?: boolean;
+  /** Why there is no exit code. Memory only, never stored: a row read back from storage has none. */
+  endedBy?: CommandEndedBy;
   /** The shell process it was sent to; only that shell can report it finished. Memory only, never stored. */
   processId?: string;
 }
@@ -348,7 +356,9 @@ function createCommandHistoryStore() {
       entries: Object.fromEntries(
         Object.entries(state.entries).map(([tabId, entries]) => [
           tabId,
-          entries.map((entry) => (waiting(entry) ? { ...entry, running: false } : entry)),
+          entries.map((entry) =>
+            waiting(entry) ? { ...entry, running: false, endedBy: 'process-exit' as const } : entry
+          ),
         ])
       ),
     }));
@@ -363,12 +373,14 @@ function createCommandHistoryStore() {
    * paste) the oldest submitted entry is completed otherwise, keeping the text the user sent.
    * A result that names its process leaves alone the entries sent to another one: that shell
    * is not the one that will report them (QA-337).
+   * `endedBy` says what ended it, and is kept only when the result has no exit code: that is
+   * what the row says about why there is none.
    * Returns the entry that was completed or added, if any.
    */
   function recordCompleted(
     tabId: string,
     result: CommandResult,
-    options: { anyPending?: boolean } = {}
+    options: { anyPending?: boolean; endedBy?: CommandEndedBy } = {}
   ): CommandHistoryEntry | undefined {
     if (dropped.has(tabId)) return undefined;
     expireStaleRunning(tabId);
@@ -387,6 +399,7 @@ function createCommandHistoryStore() {
       }
     }
     const target = oldestSame ?? (options.anyPending ? oldestPending : undefined);
+    const endedBy = result.exitCode === undefined ? options.endedBy : undefined;
 
     if (target) {
       updateEntry(tabId, target.id, {
@@ -394,6 +407,7 @@ function createCommandHistoryStore() {
         exitCode: result.exitCode,
         duration: result.duration,
         running: false,
+        endedBy,
       });
       return get(store).entries[tabId]?.find((entry) => entry.id === target.id);
     }
@@ -404,6 +418,7 @@ function createCommandHistoryStore() {
       exitCode: result.exitCode,
       duration: result.duration,
       intercepted: false,
+      endedBy,
     });
     return get(store).entries[tabId]?.find((entry) => entry.id === id);
   }

@@ -1,4 +1,4 @@
-import { TerminalService } from '../services/terminalService';
+import { TerminalService, type SendInputOptions } from '../services/terminalService';
 import type { TerminalOutput, TerminalProcess } from '../types';
 import { isTauriEnvironment } from '$lib/utils/tauri';
 
@@ -60,9 +60,10 @@ export async function resizeTerminalProcess(
 export async function sendProcessInput(
   processId: string,
   input: string,
-  tabId?: string
+  tabId?: string,
+  options?: SendInputOptions
 ): Promise<void> {
-  await TerminalService.sendInput(processId, input, tabId);
+  await TerminalService.sendInput(processId, input, tabId, options);
 }
 
 export async function killTerminalProcess(processId: string): Promise<void> {

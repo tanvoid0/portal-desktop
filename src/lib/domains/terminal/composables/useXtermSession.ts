@@ -3,9 +3,11 @@ import { FitAddon } from '@xterm/addon-fit';
 import type { ITheme } from '@xterm/xterm';
 import { logger } from '$lib/domains/shared';
 import { isTauriEnvironment } from '$lib/utils/tauri';
+import { toast } from '$lib/utils/toast';
 import type { TerminalConfig, TerminalOutput, TerminalProcess } from '../types';
 import { sessionStore } from '../stores/sessionStore';
 import { injectOsc8Links } from '../utils/osc8';
+import { describeSendFailure } from '../utils/sendFailure';
 import { resolveXtermTheme } from '../theme';
 import {
   createTerminalProcess,
@@ -54,6 +56,8 @@ export class XtermSession {
   outputBuffer = '';
 
   private osc8Tail = '';
+  /** The process and reason of the last send failure the user was told about. */
+  private lastSendFailureTold = '';
   private osc8FlushTimer: ReturnType<typeof setTimeout> | null = null;
   private sessionSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private resizeHandler: (() => void) | null = null;
@@ -96,8 +100,9 @@ export class XtermSession {
 
     t.onData((data) => {
       if (!this.isConnected || !this.currentProcess) return;
-      sendProcessInput(this.currentProcess.id, data, this.opts.tabId).catch((err) =>
-        this.log.warn('Failed to send input', { err })
+      // Typed keys queued behind a send still on its way go out together (NEW-A).
+      sendProcessInput(this.currentProcess.id, data, this.opts.tabId, { coalesce: true }).catch(
+        (err) => this.reportSendFailure('Failed to send input', err)
       );
     });
 
@@ -105,7 +110,7 @@ export class XtermSession {
       if (e.domEvent.ctrlKey && e.key === 'c' && this.currentProcess) {
         e.domEvent.preventDefault();
         sendProcessInput(this.currentProcess.id, '\x03', this.opts.tabId).catch((err) =>
-          this.log.warn('Failed to interrupt process', { err })
+          this.reportSendFailure('Failed to interrupt process', err)
         );
       } else if (e.domEvent.ctrlKey && e.key === 'l') {
         e.domEvent.preventDefault();
@@ -134,6 +139,22 @@ export class XtermSession {
     // layout settling without the old fire-and-forget setTimeout(100/300) calls
     // that could run after the session was already disposed.
     requestAnimationFrame(() => this.fit());
+  }
+
+  /**
+   * Input that did not reach the shell. Every failure is logged, but the user is told once per
+   * process and reason: a shell that has exited on its own fails every key typed after it, and a
+   * toast for each would bury the screen. The session stays connected so that this is seen.
+   * Only a tab's own shell is told: "open a new tab" means nothing for a script's one-shot terminal.
+   */
+  private reportSendFailure(what: string, err: unknown): void {
+    this.log.warn(what, { err });
+    if ((this.opts.mode ?? 'interactive') !== 'interactive') return;
+    const reason = describeSendFailure(err);
+    const told = `${this.currentProcess?.id ?? ''}\n${reason}`;
+    if (this.lastSendFailureTold === told) return;
+    this.lastSendFailureTold = told;
+    toast.error('Could not send input to the terminal', reason);
   }
 
   /**

@@ -767,3 +767,79 @@ describe('commands sent to a shell that went away', () => {
     expect(saved).not.toHaveProperty('process_id');
   });
 });
+
+/**
+ * QA-337. A row with no exit code says why only if this run knows: its shell process ended, or
+ * the shell reported the end without a code. It is memory only, like `running`.
+ */
+describe('why a command has no exit code', () => {
+  const sent = (store: Awaited<ReturnType<typeof freshStore>>['commandHistoryStore']) =>
+    store.addEntry('t1', {
+      command: 'sleep 6',
+      output: '',
+      duration: 0,
+      running: true,
+      processId: 'p1',
+    });
+
+  it('is the process ending, for a row whose shell is settled', async () => {
+    const { commandHistoryStore: store } = await freshStore();
+    const id = sent(store);
+
+    store.settleProcess('p1');
+
+    expect(store.getEntry('t1', id)).toMatchObject({ running: false, endedBy: 'process-exit' });
+    expect(store.getEntry('t1', id)?.exitCode).toBeUndefined();
+  });
+
+  it('is what the caller says, for a completed row that came back without a code', async () => {
+    const { commandHistoryStore: store } = await freshStore();
+    const id = sent(store);
+
+    store.recordCompleted(
+      't1',
+      { command: 'sleep 6', output: '', duration: 6000 },
+      { anyPending: true, endedBy: 'shell-report' }
+    );
+
+    expect(store.getEntry('t1', id)).toMatchObject({ running: false, endedBy: 'shell-report' });
+  });
+
+  it('is said for a command typed straight into the terminal as well', async () => {
+    const { commandHistoryStore: store } = await freshStore();
+
+    const entry = store.recordCompleted(
+      't1',
+      { command: 'ls', output: '' },
+      { endedBy: 'process-exit' }
+    );
+
+    expect(entry).toMatchObject({ command: 'ls', endedBy: 'process-exit' });
+  });
+
+  it('is left off a row that has an exit code', async () => {
+    const { commandHistoryStore: store } = await freshStore();
+    const id = sent(store);
+
+    store.recordCompleted(
+      't1',
+      { command: 'sleep 6', output: '', exitCode: 0 },
+      { endedBy: 'shell-report' }
+    );
+
+    expect(store.getEntry('t1', id)?.exitCode).toBe(0);
+    expect(store.getEntry('t1', id)?.endedBy).toBeUndefined();
+  });
+
+  it('is not saved, so a row read back from storage does not claim to know', async () => {
+    const { commandHistoryStore: store } = await freshStore();
+    sent(store);
+    store.settleProcess('p1');
+    await vi.advanceTimersByTimeAsync(2000);
+    await settle();
+
+    const saved = callsTo('save_command_history')[0][1].data.entries[0];
+    expect(saved).not.toHaveProperty('endedBy');
+    expect(saved).not.toHaveProperty('ended_by');
+  });
+});

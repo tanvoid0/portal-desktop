@@ -7,6 +7,7 @@
     getDurationBadgeVariant,
     calculateAverageDuration,
   } from '../utils/durationUtils';
+  import { getHistoryStatus } from '../utils/historyStatus';
   import * as Dialog from '$lib/components/ui/dialog';
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
@@ -17,7 +18,7 @@
 
   let { tabId }: Props = $props();
 
-  let selectedEntry = $state<CommandHistoryEntry | null>(null);
+  let selectedId = $state<string | null>(null);
   let showModal = $state(false);
 
   // Get reactive history for the current tab
@@ -33,33 +34,21 @@
   });
 
   const averageDuration = $derived(calculateAverageDuration(tabHistory));
+  // Looked up by id on every change, so an open dialog follows its command (running, then ended).
+  const selectedEntry = $derived(tabHistory.find((entry) => entry.id === selectedId) ?? null);
 
   function formatTimestamp(date: Date): string {
     return date.toLocaleTimeString();
   }
 
-  function getStatusIcon(entry: CommandHistoryEntry): string {
-    if (entry.intercepted) return '🎯';
-    if (entry.exitCode === 0) return '✅';
-    if (entry.exitCode && entry.exitCode !== 0) return '❌';
-    return '⏳';
-  }
-
-  function getStatusColor(entry: CommandHistoryEntry): string {
-    if (entry.intercepted) return 'text-status-info';
-    if (entry.exitCode === 0) return 'text-status-success';
-    if (entry.exitCode && entry.exitCode !== 0) return 'text-status-error';
-    return 'text-status-warning';
-  }
-
   function showEntryDetails(entry: CommandHistoryEntry) {
-    selectedEntry = entry;
+    selectedId = entry.id;
     showModal = true;
   }
 
   function closeModal() {
+    // `selectedId` stays: clearing it would show the "no longer in the history" text while the dialog fades out.
     showModal = false;
-    selectedEntry = null;
   }
 
   function clearHistory() {
@@ -92,6 +81,7 @@
   <!-- History List -->
   <div class="flex-1 overflow-y-auto">
     {#each tabHistory as entry (entry.id)}
+      {@const status = getHistoryStatus(entry)}
       <Button
         variant="ghost"
         class="divider-edge-b divider-edge-full h-auto w-full cursor-pointer justify-start p-3 text-left transition-colors hover:bg-accent/50"
@@ -101,8 +91,13 @@
       >
         <div class="mb-2 flex items-start justify-between">
           <div class="flex items-center space-x-2">
-            <span class="text-xs {getStatusColor(entry)}">
-              {getStatusIcon(entry)}
+            <span
+              class="text-xs {status.color}"
+              role="img"
+              aria-label={status.label}
+              title={status.detail ? `${status.label}: ${status.detail}` : status.label}
+            >
+              {status.icon}
             </span>
             <code class="rounded bg-muted px-2 py-1 font-mono text-sm text-foreground">
               {entry.command}
@@ -138,6 +133,7 @@
 <Dialog.Root bind:open={showModal}>
   <Dialog.Content class="mx-4 flex max-h-[80vh] max-w-4xl flex-col bg-background text-foreground">
     {#if selectedEntry}
+      {@const status = getHistoryStatus(selectedEntry)}
       <Dialog.Header class="divider-edge-b divider-edge-full">
         <Dialog.Title>Command Details</Dialog.Title>
       </Dialog.Header>
@@ -159,16 +155,13 @@
           </div>
           <div>
             <span class="text-muted-foreground">Status:</span>
-            <span class="ml-2 {getStatusColor(selectedEntry)}">
-              {getStatusIcon(selectedEntry)}
-              {selectedEntry.intercepted
-                ? 'Intercepted'
-                : selectedEntry.exitCode === 0
-                  ? 'Success'
-                  : selectedEntry.exitCode
-                    ? `Failed (${selectedEntry.exitCode})`
-                    : 'Running'}
+            <span class="ml-2 {status.color}">
+              {status.icon}
+              {status.label}
             </span>
+            {#if status.detail}
+              <p class="mt-1 text-xs text-muted-foreground">{status.detail}</p>
+            {/if}
           </div>
           {#if selectedEntry.duration}
             <div>
@@ -189,6 +182,15 @@
         </div>
       </div>
 
+      <div class="divider-edge-t divider-edge-full flex justify-end p-4">
+        <Button variant="secondary" onclick={closeModal}>Close</Button>
+      </div>
+    {:else}
+      <!-- The row left the list while this was open (older than the newest 100, or taken back out). -->
+      <Dialog.Header class="divider-edge-b divider-edge-full">
+        <Dialog.Title>Command Details</Dialog.Title>
+      </Dialog.Header>
+      <p class="p-4 text-sm text-muted-foreground">This command is no longer in the history.</p>
       <div class="divider-edge-t divider-edge-full flex justify-end p-4">
         <Button variant="secondary" onclick={closeModal}>Close</Button>
       </div>

@@ -10,6 +10,34 @@ import { commandBlockStore } from '../stores/commandBlockStore';
 import { patternCollector } from '$lib/domains/learning';
 import { subscribeTerminalOutput, ensureTerminalOutputListener } from './terminalOutputBus';
 
+export interface SendInputOptions {
+  /**
+   * The input is typed in the terminal (xterm's `onData`). While an earlier send to the process
+   * is still on its way, such inputs queued next to each other are glued, in order, into one
+   * write. Left off the input is a write of its own: the command bar, Ctrl+C and scripts send
+   * whole lines or control codes that are not mixed with keys.
+   */
+  coalesce?: boolean;
+}
+
+/** The caller of one `sendInput`, told how the write that carried its input went. */
+interface InputWaiter {
+  resolve: () => void;
+  reject: (error: unknown) => void;
+}
+
+/** One `send_terminal_input` call: the input of one caller, or of several glued together. */
+interface InputBatch {
+  input: string;
+  coalesce: boolean;
+  waiters: InputWaiter[];
+}
+
+/** The writes still to go to a process, oldest first; the one on its way is not in it. */
+interface InputQueue {
+  waiting: InputBatch[];
+}
+
 export class TerminalService {
   private static currentCommand: {
     command: string;
@@ -22,8 +50,8 @@ export class TerminalService {
     recorded?: boolean;
   } | null = null;
 
-  /** The last input still on its way to each process; the next one waits for it (QA-336). */
-  private static inputQueues = new Map<string, Promise<void>>();
+  /** A process has a queue for as long as a send to it is on its way; the next waits for it (QA-336). */
+  private static inputQueues = new Map<string, InputQueue>();
 
   /**
    * Processes being killed on purpose, from the moment the kill is asked for until they are
@@ -75,7 +103,12 @@ export class TerminalService {
   /**
    * Send input directly to backend
    */
-  static async sendInput(processId: string, input: string, _tabId?: string): Promise<void> {
+  static async sendInput(
+    processId: string,
+    input: string,
+    _tabId?: string,
+    options: SendInputOptions = {}
+  ): Promise<void> {
     try {
       // Track command line for history (but don't intercept)
       if (input === '\r\n' || input === '\n' || input === '\r') {
@@ -108,7 +141,7 @@ export class TerminalService {
         this.lastCommandLine += input;
       }
 
-      await this.queueInput(processId, input);
+      await this.queueInput(processId, input, options.coalesce === true);
     } catch (error) {
       console.error('Failed to send input:', error);
       throw error;
@@ -120,23 +153,48 @@ export class TerminalService {
    * The backend takes every call on a task of its own, so calls made without waiting for one
    * another can reach the shell in any order (QA-336): `echo qa305` ran as `echo qa035`. Every
    * caller of `sendInput` (keys from xterm, the command bar, Ctrl+C, scripts) comes through here.
+   *
+   * One call is on its way at a time, and a round trip can take tens of milliseconds on a busy
+   * machine, so typing faster than that builds a backlog that echoes seconds late. Typed input
+   * (`coalesce`) that waits behind the call on its way is therefore sent as one call, its bytes
+   * in the order they were typed, when that call returns. An idle process still sends at once.
+   * A failed call rejects every caller whose input it carried, and the calls after it still go.
    */
-  private static queueInput(processId: string, input: string): Promise<void> {
-    const send = () =>
-      invokeClient.request<void>('send_terminal_input', { data: { processId, input } });
-    const previous = this.inputQueues.get(processId);
-    const sent = previous ? previous.then(send) : send();
-    // The next input goes out once this one is through, whether it worked or not; its own
-    // caller still gets the error.
-    const done = sent.then(
-      () => {},
-      () => {}
-    );
-    this.inputQueues.set(processId, done);
-    void done.then(() => {
-      if (this.inputQueues.get(processId) === done) this.inputQueues.delete(processId);
+  private static queueInput(processId: string, input: string, coalesce: boolean): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const waiter: InputWaiter = { resolve, reject };
+      const queue = this.inputQueues.get(processId);
+      if (!queue) {
+        const started: InputQueue = { waiting: [{ input, coalesce, waiters: [waiter] }] };
+        this.inputQueues.set(processId, started);
+        void this.drainInput(processId, started);
+        return;
+      }
+      const last = queue.waiting[queue.waiting.length - 1];
+      if (coalesce && last?.coalesce) {
+        last.input += input;
+        last.waiters.push(waiter);
+      } else {
+        queue.waiting.push({ input, coalesce, waiters: [waiter] });
+      }
     });
-    return sent;
+  }
+
+  /** Sends what waits for `processId`, one call at a time, until nothing is left. Never rejects. */
+  private static async drainInput(processId: string, queue: InputQueue): Promise<void> {
+    for (let batch = queue.waiting.shift(); batch; batch = queue.waiting.shift()) {
+      try {
+        await invokeClient.request<void>('send_terminal_input', {
+          data: { processId, input: batch.input },
+        });
+        for (const waiter of batch.waiters) waiter.resolve();
+      } catch (error) {
+        // The next call goes out all the same; each caller of this one gets the error.
+        for (const waiter of batch.waiters) waiter.reject(error);
+      }
+    }
+    // Nothing is waiting, and nothing ran since the loop looked: the next input starts a queue.
+    this.inputQueues.delete(processId);
   }
 
   /**
@@ -350,7 +408,10 @@ export class TerminalService {
     // The shell may word the command differently from what was submitted, so this completes
     // the oldest submitted entry, which keeps the submitted text. That text, not the shell's,
     // is what identifies the tracked command below.
-    const entry = commandHistoryStore.recordCompleted(tabId, result, { anyPending: true });
+    const entry = commandHistoryStore.recordCompleted(tabId, result, {
+      anyPending: true,
+      endedBy: 'shell-report',
+    });
     if (!entry) return;
     if (this.currentCommand?.command === entry.command.trim()) {
       this.currentCommand.recorded = true;
@@ -400,13 +461,18 @@ export class TerminalService {
       // end there is.
       if (!current.recorded) {
         if (tabId) {
-          commandHistoryStore.recordCompleted(tabId, {
-            command: current.command,
-            output: current.output,
-            exitCode: detectedExitCode,
-            duration,
-            processId: current.processId,
-          });
+          commandHistoryStore.recordCompleted(
+            tabId,
+            {
+              command: current.command,
+              output: current.output,
+              exitCode: detectedExitCode,
+              duration,
+              processId: current.processId,
+            },
+            // The process ending is the only end this command gets: with no exit code, that is why.
+            { endedBy: 'process-exit' }
+          );
         }
         await this.learnCommand(current.command, detectedExitCode);
       }
