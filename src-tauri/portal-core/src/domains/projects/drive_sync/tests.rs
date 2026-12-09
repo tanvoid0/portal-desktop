@@ -992,6 +992,108 @@ fn a_failed_adoption_leaves_no_repository_behind() {
     }
 }
 
+/// QA-351: a folder that became a repository on the drive copy (`git init`, nothing
+/// committed) has no commit to be ahead by, so it arrived as plain files, and the next
+/// update mirrored this PC's folder over the drive and removed its `.git`.
+#[test]
+fn a_drive_only_repository_without_commits_arrives_as_a_repository() {
+    let f = Fx::git();
+    f.push();
+    let there = f.replica().join("tool");
+    init(&there);
+    write(&there, "t.txt", "staged");
+    sh(&there, &["add", "t.txt"]);
+    write(&there, "t.txt", "edited after staging");
+    write(&there, "u.txt", "untracked");
+    assert_eq!(f.state().drive_ahead, 0);
+
+    f.pull();
+    let here = f.local.join("tool");
+    assert!(here.join(".git").is_dir(), "arrived as plain files");
+    assert_eq!(read(&here, "t.txt"), "edited after staging");
+    assert_eq!(read(&here, "u.txt"), "untracked");
+
+    // Edit on this PC, then "Update drive": the drive's repository is still one, and
+    // the files in it are what the drive had.
+    write(&f.local, "a.txt", "two");
+    f.push();
+    assert!(there.join(".git/HEAD").is_file());
+    assert_eq!(read(&there, "t.txt"), "edited after staging");
+    assert_eq!(read(&there, "u.txt"), "untracked");
+    assert_eq!(f.state().state, S::InSync);
+
+    // Known gap, not asserted: the drive's index is not carried (`create_repo` makes none
+    // without a HEAD), so t.txt arrives untracked, and the update then deletes from the
+    // drive the version that was staged when it differs from the file on disk (checked by
+    // hand while writing this: `git cat-file -e` of the staged blob fails afterwards).
+}
+
+/// The same, once the files are already here and only the drive's `.git` is not: the
+/// drive's repository is left alone, not mirrored away.
+#[test]
+fn a_drive_only_repository_is_not_removed_by_updating_the_drive() {
+    let f = Fx::git();
+    f.push();
+    let there = f.replica().join("tool");
+    init(&there);
+    write(&there, "t.txt", "staged");
+    sh(&there, &["add", "t.txt"]);
+    // This PC has the same files, without the repository.
+    write(&f.local, "tool/t.txt", "staged");
+
+    write(&f.local, "a.txt", "two");
+    let r = to_drive(&f.local, f.drive.path(), "proj", false, u64::MAX);
+    assert!(there.join(".git/HEAD").is_file(), "{r:?}");
+}
+
+/// A repository only the drive has that "Update this PC" cannot set up here must say
+/// which one and why, on the card and in the refusal to update the drive, with a way out
+/// that is not "Overwrite" (which would delete it from the drive).
+#[test]
+fn a_drive_only_repository_that_cannot_be_set_up_says_which_and_why() {
+    let f = Fx::git();
+    f.push();
+    let there = f.replica().join("tool");
+    init(&there);
+    write(&there, "t.txt", "staged");
+    sh(&there, &["add", "t.txt"]);
+    // This PC has a `.git` there that is not a repository: adopting would have to replace it.
+    fs::create_dir_all(f.local.join("tool/.git")).unwrap();
+
+    let r = to_local(&f.local, f.drive.path()).unwrap();
+    let conflict = r
+        .conflicts
+        .iter()
+        .find(|c| c.starts_with("tool: "))
+        .unwrap();
+    assert!(
+        conflict.contains(".git") && conflict.contains("by hand"),
+        "{r:?}"
+    );
+    assert!(!f.local.join("tool/.git/HEAD").exists());
+
+    // Still not agreed on, so "Update drive" is refused: naming the repository and the
+    // cause, and what to do. Nothing on the drive is touched.
+    let s = f.state();
+    assert_eq!(s.state, S::LocalBehind, "{s:?}");
+    let before = walk(&f.replica(), true).unwrap().files;
+    for msg in [s.note.unwrap(), f.push_err()] {
+        assert!(msg.contains("tool"), "{msg}");
+        assert!(msg.contains("not a usable repository"), "{msg}");
+        assert!(msg.contains("by hand"), "{msg}");
+        assert!(msg.contains("would delete it"), "{msg}");
+    }
+    assert_eq!(walk(&f.replica(), true).unwrap().files, before);
+    assert!(there.join(".git/HEAD").is_file());
+
+    // Setting it up by hand is the way out: the drive's repository is then merged, not deleted.
+    fs::remove_dir_all(f.local.join("tool/.git")).unwrap();
+    f.pull();
+    assert!(f.local.join("tool/.git/HEAD").is_file());
+    f.push();
+    assert!(there.join(".git/HEAD").is_file());
+}
+
 #[test]
 fn a_status_error_is_not_reported_as_drive_behind() {
     let f = Fx::git();

@@ -56,10 +56,8 @@
     try {
       let allPreferences: UserPreference[];
       [patterns, events, allPreferences] = await Promise.all([
-        learningService
-          .getAllPatterns(100)
-          .catch(warnAndUse('Could not load learned patterns', [])),
-        learningService.getRecentEvents(50).catch(warnAndUse('Could not load learning events', [])),
+        learningService.getAllPatterns().catch(warnAndUse('Could not load learned patterns', [])),
+        learningService.getRecentEvents().catch(warnAndUse('Could not load learning events', [])),
         learningService
           .getAllPreferences()
           .catch(warnAndUse('Could not load learned preferences', [])),
@@ -82,7 +80,7 @@
     try {
       await learningService.markPatternImportant(patternId, isImportant);
       patterns = await learningService
-        .getAllPatterns(100)
+        .getAllPatterns()
         .catch(warnAndUse('Could not reload learned patterns', patterns));
       toast.success(isImportant ? 'Protected from cleanup' : 'Cleanup may remove this again');
       onChanged();
@@ -102,13 +100,13 @@
     }
     toast.success('Forgotten', forgottenOneText(removedEntries));
     patterns = patterns.filter((p) => p.id !== patternId);
-    // Reload without the loading placeholder, so the list keeps its place: it is capped, so
-    // another item may move in, and the activity entries holding it went too.
+    // Reload without the loading placeholder, so the list keeps its place: the activity
+    // entries holding the item went too.
     [patterns, events] = await Promise.all([
       learningService
-        .getAllPatterns(100)
+        .getAllPatterns()
         .catch(warnAndUse('Could not reload learned patterns', patterns)),
-      learningService.getRecentEvents(50).catch(warnAndUse('Could not reload activity', events)),
+      learningService.getRecentEvents().catch(warnAndUse('Could not reload activity', events)),
     ]);
     onChanged();
   }

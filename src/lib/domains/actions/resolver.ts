@@ -5,9 +5,11 @@
 
 import { invokeClient } from '$lib/utils/invokeClient';
 import type { Project } from '$lib/domains/projects/types';
+import { logger } from '$lib/domains/shared/services/logger';
 import { buildDefaultActions, buildDefaultWorkflows } from './defaults';
 import { loadPortalPipelineFile, parsePortalPipelineFile } from './pipelineFile';
 import { profileFromDirectory, profileFromProject } from './profile';
+import { isInsideProject, resolvePath } from './projectScope';
 import type {
   PortalPipelineFile,
   ProjectAutomationProfile,
@@ -15,6 +17,8 @@ import type {
   UnifiedAction,
   UnifiedWorkflow,
 } from './types';
+
+const log = logger.createScoped('ActionResolver');
 
 export interface ResolveCatalogOptions {
   /** Custom actions from Portal UI / DB (mid priority) */
@@ -50,20 +54,66 @@ function mergeById<T extends { id: string }>(layers: T[][]): T[] {
   return [...map.values()];
 }
 
+/** A YAML scalar as the text the backend reads it as (`3000` is "3000"); null for a list or map. */
+function scalarText(value: unknown): string | null {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+    ? String(value)
+    : null;
+}
+
+/**
+ * `rel` under the project `root`, as the Rust runner's `Path::join` makes it (an absolute
+ * `rel` stands alone), with `.` and `..` resolved so the folder a run is filed under is
+ * the one it executes in. Written with the root's separators.
+ */
+function joinProjectPath(root: string, rel: string): string {
+  const absolute = /^([A-Za-z]:|[\\/])/.test(rel);
+  const resolved = resolvePath(absolute ? rel : `${root}/${rel}`);
+  return root.includes('\\') ? resolved.replace(/\//g, '\\') : resolved;
+}
+
 /** `run:` keeps its `${VAR}` placeholders: the backend fills them at run time,
- *  quoted for the shell, so a value can never become shell syntax. */
-function fileActionsToUnified(file: PortalPipelineFile): UnifiedAction[] {
+ *  quoted for the shell, so a value can never become shell syntax. `env` keeps its too
+ *  (filled in raw when the run starts). `cwd` is relative to the project root in the file
+ *  and absolute on the action, which is what a run is started in (QA-327). */
+function fileActionsToUnified(
+  file: PortalPipelineFile,
+  root: string,
+  warnings: string[]
+): UnifiedAction[] {
   if (!file.actions) return [];
-  return Object.entries(file.actions).map(([id, def]) => ({
-    id,
-    name: def.name ?? id,
-    description: def.description,
-    source: 'file' as const,
-    runner: 'local' as const,
-    category: def.category,
-    command: def.run,
-    longRunning: def.longRunning,
-  }));
+  return Object.entries(file.actions).map(([id, def]) => {
+    const declared = scalarText(def.cwd)?.trim();
+    const cwd = declared ? joinProjectPath(root, declared) : undefined;
+    // The release runner lets a cwd leave the project, so this does too: but the run is then
+    // filed under another project or none, so say so where the catalog's warnings show.
+    if (cwd && !isInsideProject(cwd, root)) {
+      const warning = `Action "${id}": cwd ${declared} is outside the project (${cwd}), so its runs are not listed under this project`;
+      warnings.push(warning);
+      log.warn(warning, { root });
+    }
+    const env: Record<string, string> = {};
+    for (const [name, value] of Object.entries(def.env ?? {})) {
+      const text = scalarText(value);
+      if (text === null) {
+        warnings.push(`Action "${id}": env ${name} must be text, so it is left out`);
+      } else {
+        env[name] = text;
+      }
+    }
+    return {
+      id,
+      name: def.name ?? id,
+      description: def.description,
+      source: 'file' as const,
+      runner: 'local' as const,
+      category: def.category,
+      command: def.run,
+      longRunning: def.longRunning,
+      ...(cwd && { cwd }),
+      ...(Object.keys(env).length > 0 && { env }),
+    };
+  });
 }
 
 function fileWorkflowsToUnified(workflows: PortalPipelineFile['workflows']): UnifiedWorkflow[] {
@@ -97,7 +147,7 @@ export function mergeCatalog(
   const customWorkflows = options.customWorkflows ?? [];
 
   const file = options.file ?? null;
-  const fromFileActions = file ? fileActionsToUnified(file) : [];
+  const fromFileActions = file ? fileActionsToUnified(file, profile.path, warnings) : [];
   const fromFileWorkflows = fileWorkflowsToUnified(file?.workflows);
   const skippedWorkflows = fileWorkflowsToUnified(file?.skippedWorkflows);
 

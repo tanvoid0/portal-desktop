@@ -67,6 +67,47 @@ describe('isInsideProject', () => {
   });
 });
 
+// QA-327: an action's `cwd` may carry `..`, which must not read as inside the project.
+describe('isInsideProject with . and .. segments', () => {
+  it('resolves them before comparing, with either separator', () => {
+    expect(isInsideProject('D:/proj/../other', 'D:/proj')).toBe(false);
+    expect(isInsideProject('D:\\proj\\..\\other', 'D:/proj')).toBe(false);
+    expect(isInsideProject('D:\\proj\\../other', 'D:\\proj')).toBe(false);
+    expect(isInsideProject('D:/proj/apps/../../other', 'D:/proj')).toBe(false);
+    expect(isInsideProject('D:/proj/..', 'D:/proj')).toBe(false);
+    expect(isInsideProject('D:/proj/apps/../web', 'D:/proj')).toBe(true);
+    expect(isInsideProject('D:/proj/./apps/./web', 'D:/proj')).toBe(true);
+    expect(isInsideProject('D:/proj/../proj/apps', 'D:/proj')).toBe(true);
+    expect(isInsideProject('D:/proj/../project2', 'D:/proj')).toBe(false);
+  });
+
+  it('resolves them in the project path too', () => {
+    expect(isInsideProject('D:/proj/apps', 'D:/x/../proj')).toBe(true);
+    expect(isInsideProject('D:/x', 'D:/proj/../x')).toBe(true);
+  });
+
+  it('never climbs above a drive, a share or the root', () => {
+    expect(isInsideProject('D:/../proj/apps', 'D:/proj')).toBe(true);
+    expect(isInsideProject('D:/proj/../../../other', 'D:/proj')).toBe(false);
+    expect(isInsideProject('/../home/me/proj', '/home/me/proj')).toBe(true);
+    expect(isInsideProject('//srv/share/../proj', '//srv/share/proj')).toBe(true);
+  });
+
+  it('works for UNC and POSIX paths', () => {
+    const share = '\\\\srv\\share\\proj';
+    expect(isInsideProject('\\\\srv\\share\\proj\\apps', share)).toBe(true);
+    expect(isInsideProject('\\\\srv\\share\\proj\\..\\other', share)).toBe(false);
+    expect(isInsideProject('\\\\srv\\other\\proj\\apps', share)).toBe(false);
+    expect(isInsideProject('/home/me/proj/../other', '/home/me/proj')).toBe(false);
+    expect(isInsideProject('/home/me/proj/a/../b', '/home/me/proj')).toBe(true);
+  });
+
+  it('keeps a run that left the project out of its runs', () => {
+    expect(isProjectRun('D:/proj/../other', 'D:/proj', ['D:/proj'])).toBe(false);
+    expect(isProjectRun('D:/proj/../other', 'D:/other', ['D:/proj', 'D:/other'])).toBe(true);
+  });
+});
+
 describe('isProjectRun with nested registered projects', () => {
   const paths = ['D:/repo', 'D:\\repo\\apps\\web\\', 'D:/other'];
 

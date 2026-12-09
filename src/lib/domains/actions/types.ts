@@ -23,9 +23,9 @@ export interface UnifiedAction {
   /** n8n webhook / workflow id */
   webhookId?: string;
   framework?: string;
-  /** Set on a node of a fanned-out workflow (see `WorkflowPlanNode`); not on catalog actions. */
+  /** Set by a pipeline-file action's `env` and on a node of a fanned-out workflow (see `WorkflowPlanNode`). */
   env?: Record<string, string>;
-  /** Absolute working directory of such a node. */
+  /** Absolute working directory of such an action or node; a run without one starts in the project. */
   cwd?: string;
   /** The `foreach` item this node runs for, injected as env var `var`. */
   item?: { var: string; value: string };

@@ -445,13 +445,13 @@ class LearningService {
   }
 
   /**
-   * Get recent learning events
+   * Get learning events, newest first; every stored event unless `limit` is given
    */
-  async getRecentEvents(limit: number = 50): Promise<LearningEvent[]> {
+  async getRecentEvents(limit?: number): Promise<LearningEvent[]> {
     try {
       log.debug('Getting recent events', { limit });
       const events = await invoke<LearningEvent[]>('get_recent_events', {
-        limit,
+        limit: limit ?? null,
       });
       return events;
     } catch (error) {

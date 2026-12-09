@@ -344,6 +344,48 @@ describe('workflow with foreach (QA-199)', () => {
     expect(h.plan).not.toHaveBeenCalled();
   });
 
+  it('starts a catalog action in its own cwd with its env, in a plain run and a plain workflow (QA-327)', async () => {
+    const where = {
+      id: 'where',
+      name: 'where',
+      source: 'file' as const,
+      runner: 'local' as const,
+      command: 'node where.js',
+      cwd: 'D:/demo/server',
+      env: { FOO: 'bar' },
+    };
+    const base = catalog();
+    h.catalog = {
+      ...base,
+      actions: [...base.actions, where],
+      workflows: [
+        ...base.workflows,
+        {
+          id: 'w',
+          name: 'W',
+          source: 'file',
+          runner: 'local',
+          steps: [{ action: 'prep' }, { action: 'where', needs: ['prep'] }],
+        },
+      ],
+    };
+
+    await actionsService.run('where', { project });
+    await actionsService.run('w', { project });
+
+    const [single, prep, inWorkflow] = sent();
+    for (const call of [single, inWorkflow]) {
+      expect(call).toMatchObject({
+        command: 'node where.js',
+        workingDirectory: 'D:/demo/server',
+        env: { CI: 'true', FOO: 'bar' },
+      });
+    }
+    // An action without them still starts in the project, with CI only.
+    expect(prep).toMatchObject({ workingDirectory: 'D:/demo', env: { CI: 'true' } });
+    expect(h.plan).not.toHaveBeenCalled();
+  });
+
   it('runs an external step from the catalog as-is and fans out the rest', async () => {
     h.plan.mockResolvedValue(mixedPlan());
 

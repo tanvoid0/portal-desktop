@@ -23,7 +23,9 @@
     patternGroup,
     timesSeen,
   } from './describe';
+  import { PAGE_SIZE, filterPatternRows } from './list';
   import RawData from './RawData.svelte';
+  import ShowMore from './ShowMore.svelte';
 
   interface Props {
     patterns: LearnedPattern[];
@@ -50,25 +52,17 @@
     ...[...new Set(rows.map((r) => r.group))].map((t) => ({ value: t, label: kindLabel(t) })),
   ]);
 
-  const filteredRows = $derived.by(() => {
-    let filtered = rows;
+  // Search and the kind filter run over every stored item; only the rows drawn are paged.
+  const filteredRows = $derived(filterPatternRows(rows, kind, searchQuery));
 
-    if (kind !== 'all') {
-      filtered = filtered.filter((r) => r.group === kind);
-    }
+  let shown = $state(PAGE_SIZE);
+  const visibleRows = $derived(filteredRows.slice(0, shown));
 
-    const query = searchQuery.trim().toLowerCase();
-    if (query) {
-      filtered = filtered.filter((r) =>
-        [r.view.summary, r.view.appliesTo, r.view.usedFor]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase()
-          .includes(query)
-      );
-    }
-
-    return filtered;
+  // A new search or kind starts again from the first page.
+  $effect(() => {
+    void kind;
+    void searchQuery;
+    shown = PAGE_SIZE;
   });
 </script>
 
@@ -94,7 +88,7 @@
   </div>
 
   <div class="max-h-[600px] space-y-2 overflow-y-auto">
-    {#each filteredRows as { pattern, view, group } (pattern.id)}
+    {#each visibleRows as { pattern, view, group } (pattern.id)}
       <Card class="p-4">
         <div class="min-w-0 space-y-2">
           <div class="flex flex-wrap items-center gap-2">
@@ -160,6 +154,12 @@
       </Card>
     {/each}
   </div>
+
+  <ShowMore
+    visible={visibleRows.length}
+    total={filteredRows.length}
+    onMore={() => (shown += PAGE_SIZE)}
+  />
 
   {#if filteredRows.length === 0 && patterns.length > 0}
     <div class="py-4 text-center text-sm text-muted-foreground">Nothing matches your search</div>

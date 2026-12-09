@@ -168,6 +168,89 @@ workflows:
     );
   });
 
+  // QA-327: the catalog dropped a file action's `cwd` and `env`, so a plain run (and a
+  // workflow without `foreach`) ran in the project root with none of the env, while a
+  // `foreach` workflow, planned by the backend, had both.
+  describe('cwd and env of a file action', () => {
+    const catalogFor = (path: string, yaml: string) =>
+      resolveCatalogFromFileContent(nodeProfile({ path }), yaml, { includeLint: false });
+    const where = (path: string, def: string) =>
+      catalogFor(
+        path,
+        `version: 1\nactions:\n  where:\n    run: node where.js\n${def}`
+      ).actions.find((a) => a.id === 'where');
+
+    it('makes cwd absolute under the project, as the release runner does', () => {
+      expect(where('D:/demo', '    cwd: server\n')?.cwd).toBe('D:/demo/server');
+      expect(where('D:\\demo\\', '    cwd: apps/gym\n')?.cwd).toBe('D:\\demo\\apps\\gym');
+      expect(where('/home/demo', '    cwd: server\n')?.cwd).toBe('/home/demo/server');
+    });
+
+    it('keeps an absolute cwd as it is', () => {
+      expect(where('D:/demo', '    cwd: E:/elsewhere\n')?.cwd).toBe('E:/elsewhere');
+    });
+
+    it('resolves . and .. in cwd, so the run is filed where it executes', () => {
+      expect(where('D:/demo', '    cwd: apps/../server\n')?.cwd).toBe('D:/demo/server');
+      expect(where('D:\\demo', '    cwd: ./apps/./web\n')?.cwd).toBe('D:\\demo\\apps\\web');
+      expect(where('D:\\demo', '    cwd: ..\\other\n')?.cwd).toBe('D:\\other');
+      expect(where('\\\\srv\\share\\demo', '    cwd: ../x\n')?.cwd).toBe('\\\\srv\\share\\x');
+      // Never above the drive: a bare "D:" would mean the drive's current folder.
+      expect(where('D:/demo', '    cwd: ../../..\n')?.cwd).toBe('D:/');
+    });
+
+    it('lets a cwd that leaves the project run, with a visible warning naming it', () => {
+      for (const [path, cwd] of [
+        ['D:/demo', '../other'],
+        ['D:\\demo', 'apps\\..\\..\\other'],
+        ['D:/demo', 'E:/elsewhere'],
+        ['/home/demo', '/srv/x'],
+      ]) {
+        const catalog = catalogFor(
+          path,
+          `version: 1\nactions:\n  where:\n    run: x\n    cwd: ${cwd}\n`
+        );
+        const action = catalog.actions.find((a) => a.id === 'where');
+        expect(action?.cwd, cwd).toBeTruthy();
+        const warning = catalog.warnings.find((w) => w.includes('where'));
+        expect(warning, cwd).toContain('outside the project');
+        expect(warning, cwd).toContain(cwd);
+      }
+    });
+
+    it('does not warn about a cwd inside the project', () => {
+      const catalog = catalogFor(
+        'D:/demo',
+        'version: 1\nactions:\n  where:\n    run: x\n    cwd: apps/../server\n'
+      );
+      expect(catalog.warnings).toEqual([]);
+    });
+
+    it('carries env, scalars as the text the backend reads', () => {
+      const env = where(
+        'D:/demo',
+        '    env:\n      FOO: bar\n      PORT: 3000\n      FLAG: true\n'
+      )?.env;
+      expect(env).toEqual({ FOO: 'bar', PORT: '3000', FLAG: 'true' });
+    });
+
+    it('leaves cwd and env off an action that declares none', () => {
+      const action = where('D:/demo', '');
+      expect(action).toBeDefined();
+      expect(action).not.toHaveProperty('cwd');
+      expect(action).not.toHaveProperty('env');
+    });
+
+    it('says so when an env value is not text, and leaves that variable out', () => {
+      const catalog = catalogFor(
+        'D:/demo',
+        'version: 1\nactions:\n  where:\n    run: x\n    env:\n      OK: "1"\n      BAD: [a, b]\n'
+      );
+      expect(catalog.actions.find((a) => a.id === 'where')?.env).toEqual({ OK: '1' });
+      expect(catalog.warnings.some((w) => w.includes('where') && w.includes('BAD'))).toBe(true);
+    });
+  });
+
   it('warns on unknown workflow action refs', () => {
     const catalog = mergeCatalog(profileFromDirectory('/tmp/x'), {
       file: {

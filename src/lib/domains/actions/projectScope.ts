@@ -4,9 +4,24 @@
  * `<project>/<cwd>` (not the project root itself).
  */
 
-/** Forward slashes, no trailing separator, lower-case: Windows paths are case-insensitive. */
+/**
+ * `path` with its `.` and `..` segments resolved and empty ones dropped: forward slashes,
+ * case kept. A `..` stops at the root (a drive `D:/`, a share `//host/share/`, or `/`).
+ */
+export function resolvePath(path: string): string {
+  const slashed = path.trim().replace(/\\/g, '/');
+  const root = /^(?:\/\/[^/]+\/[^/]+|[A-Za-z]:)?\/?/.exec(slashed)?.[0] ?? '';
+  const parts: string[] = [];
+  for (const part of slashed.slice(root.length).split('/')) {
+    if (part === '..') parts.pop();
+    else if (part !== '' && part !== '.') parts.push(part);
+  }
+  return root + parts.join('/');
+}
+
+/** Resolved (see `resolvePath`), no trailing separator, lower-case: Windows paths are case-insensitive. */
 function normalizePath(path: string): string {
-  return path.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  return resolvePath(path).replace(/\/+$/, '').toLowerCase();
 }
 
 /** True when `workingDirectory` is the project's folder or any folder inside it. */

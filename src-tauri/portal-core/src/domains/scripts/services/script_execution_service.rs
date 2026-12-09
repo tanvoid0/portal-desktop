@@ -116,6 +116,18 @@ impl From<Model> for ScriptExecutionInfo {
     }
 }
 
+/// `env` with each value's `${NAME}` placeholders filled from `parameters`, raw (an
+/// environment variable is no shell text). A release step's env is expanded the same
+/// way, so an action of `.portal/pipeline.yml` reads alike whichever run starts it.
+fn expand_env(
+    env: HashMap<String, String>,
+    parameters: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    env.into_iter()
+        .map(|(name, value)| (name, shell_template::expand_raw(&value, parameters)))
+        .collect()
+}
+
 /// Action and terminal runs, as the `*_script_*` commands speak them, over the
 /// shared pipeline runner: a run is a one-step `kind = 'action'` row in
 /// `pipeline_executions` (see docs/development/UNIFIED_RUNNER_PLAN.md).
@@ -174,6 +186,7 @@ impl ScriptExecutionService {
             step_id: request.step_id,
             workflow_plan_json: request.workflow_plan.map(|p| p.to_string()),
         };
+        let env = expand_env(request.env.unwrap_or_default(), &request.parameters);
         // The progress bar's ETA: the median of this action's own past runs.
         let expected = self.exec.action_expected(&action, &step_id).await;
         self.exec
@@ -187,7 +200,7 @@ impl ScriptExecutionService {
                         "config": { "command": request.command },
                     })],
                     variables: request.parameters,
-                    env: request.env.unwrap_or_default(),
+                    env,
                     triggered_by: request.triggered_by.unwrap_or_else(|| "user".to_string()),
                     expected,
                     action: Some(action),
@@ -546,6 +559,59 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         panic!("run {id} did not get there within {secs}s");
+    }
+
+    /// QA-327: an action of `.portal/pipeline.yml` run from the Actions catalog starts in
+    /// its own folder and with its `env`, whose `${NAME}` placeholders are filled from the
+    /// run's parameters, as a release step's env is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn script_facade_runs_in_its_folder_with_env_filled_from_parameters() {
+        let (svc, _db, dir) = service().await;
+        let server = dir.path().join("server");
+        std::fs::create_dir(&server).unwrap();
+        let command = if cfg!(windows) {
+            "cd & echo %FOO%"
+        } else {
+            "pwd; echo $FOO"
+        };
+        let request = ExecuteScriptRequest {
+            block_id: None,
+            command: command.into(),
+            parameters: HashMap::from([("NAME".to_string(), "hello".to_string())]),
+            working_directory: Some(server.display().to_string()),
+            env: Some(HashMap::from([(
+                "FOO".to_string(),
+                "x-${NAME}".to_string(),
+            )])),
+            triggered_by: None,
+            workflow_run_id: None,
+            workflow_id: None,
+            step_id: None,
+            workflow_plan: None,
+        };
+        let id = svc.execute_script(request, Arc::new(Quiet)).await.unwrap();
+        let run = wait_for(&svc, &id, 10, |r| {
+            matches!(r.status.as_str(), "success" | "failed" | "cancelled")
+        })
+        .await;
+        assert_eq!(run.status, "success", "{:?}", run.error);
+        assert!(run.output.contains("server"), "{:?}", run.output);
+        assert!(run.output.contains("x-hello"), "{:?}", run.output);
+    }
+
+    #[test]
+    fn expand_env_fills_values_and_leaves_unknown_names() {
+        let parameters = HashMap::from([("NAME".to_string(), "a b".to_string())]);
+        let env = HashMap::from([
+            ("PLAIN".to_string(), "1".to_string()),
+            ("FILLED".to_string(), "x-${NAME}".to_string()),
+            ("UNKNOWN".to_string(), "${OTHER}".to_string()),
+        ]);
+        let out = expand_env(env, &parameters);
+        assert_eq!(out["PLAIN"], "1");
+        // Raw: a value is no shell text, so no quoting.
+        assert_eq!(out["FILLED"], "x-a b");
+        assert_eq!(out["UNKNOWN"], "${OTHER}");
     }
 
     /// A Stop wins: the run ends `cancelled` with the Stop's message and no exit

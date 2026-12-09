@@ -1271,6 +1271,11 @@ struct Repo {
     drive: Option<Tips>,
     local_ahead: u64,
     drive_ahead: u64,
+    /// A repo the drive has, that this PC lacks and did not remove: it arrived on the
+    /// drive since we last agreed. `drive_ahead` cannot say so for one with no commits
+    /// (`git init`), which would then arrive as plain files and have its `.git` mirrored
+    /// away by the next update (QA-351).
+    new_there: bool,
     local_dirty: Option<HashSet<String>>,
     drive_dirty: Option<HashSet<String>>,
 }
@@ -1301,7 +1306,7 @@ impl Cmp {
         let holds = |rel| repo_of(&self.repos, rel).is_some_and(|(o, _)| o.rel == r.rel);
         r.local.is_none()
             && r.drive.is_some()
-            && (r.drive_ahead > 0 || self.drive_only.iter().any(|rel| holds(rel)))
+            && (r.new_there || r.drive_ahead > 0 || self.drive_only.iter().any(|rel| holds(rel)))
     }
 }
 
@@ -1425,7 +1430,7 @@ fn compare(
         let (lp, dp) = (join(local, rel), join(replica, rel));
         let lt = is_repo(&lp).then(|| tips(&lp)).transpose()?;
         let dt = is_repo(&dp).then(|| tips(&dp)).transpose()?;
-        let (mut local_ahead, mut drive_ahead) = (0, 0);
+        let (mut local_ahead, mut drive_ahead, mut new_there) = (0, 0, false);
         match (&lt, &dt) {
             (Some(l), Some(d)) => {
                 fetch_missing(&lp, &dp, &d.all())?;
@@ -1436,6 +1441,7 @@ fn compare(
             (None, Some(d)) => {
                 // Unchanged since we last agreed: it was removed here, not added there.
                 let known = base.and_then(|b| b.repos.get(rel));
+                new_there = known.is_none();
                 let all = d.all();
                 if !all.iter().all(|s| known.is_some_and(|k| k.contains(s))) {
                     drive_ahead = count(&dp, &all, &[])?;
@@ -1451,6 +1457,7 @@ fn compare(
             drive: dt,
             local_ahead,
             drive_ahead,
+            new_there,
         });
     }
 
@@ -1495,7 +1502,12 @@ fn compare(
     })
 }
 
-fn report(local: &Path, cmp: &Cmp, unfinished: bool) -> Result<DriveProjectStatus, String> {
+fn report(
+    local: &Path,
+    replica: &Path,
+    cmp: &Cmp,
+    unfinished: bool,
+) -> Result<DriveProjectStatus, String> {
     let mut s = DriveProjectStatus::of(DriveSyncState::InSync);
     for r in &cmp.repos {
         s.local_ahead += r.local_ahead;
@@ -1539,7 +1551,8 @@ fn report(local: &Path, cmp: &Cmp, unfinished: bool) -> Result<DriveProjectStatu
         .iter()
         .filter(|rel| !unfinished || cmp.drive.files.contains_key(*rel))
         .count();
-    let unpulled = s.drive_only_files > 0 || s.drive_ahead > 0;
+    let unpulled =
+        s.drive_only_files > 0 || s.drive_ahead > 0 || cmp.repos.iter().any(|r| r.new_there);
     let unpushed = s.local_only_files > 0 || s.local_ahead > 0;
     s.state = match (unpulled, unpushed) {
         (true, true) => DriveSyncState::Diverged,
@@ -1547,6 +1560,15 @@ fn report(local: &Path, cmp: &Cmp, unfinished: bool) -> Result<DriveProjectStatu
         (false, true) => DriveSyncState::DriveBehind,
         (false, false) => DriveSyncState::InSync,
     };
+    let fresh: Vec<String> = cmp
+        .repos
+        .iter()
+        .filter(|r| r.new_there)
+        .map(|r| bring_note(local, replica, &r.rel))
+        .collect();
+    if !fresh.is_empty() {
+        s.note = Some(cap(fresh).join(" "));
+    }
     Ok(s)
 }
 
@@ -1681,23 +1703,29 @@ pub fn status(local: &Path, mount: &Path) -> Result<DriveProjectStatus, String> 
             Some(host) => stranded(local, &replica, &c, host)?,
             None => None,
         };
-        Ok((report(local, &c, entry.in_progress)?, held))
+        let new_repo = c.repos.iter().any(|r| r.new_there);
+        Ok((
+            report(local, &replica, &c, entry.in_progress)?,
+            held,
+            new_repo,
+        ))
     });
     let mut s = match compared {
-        Ok((mut s, held)) if entry.in_progress => {
+        Ok((mut s, held, new_repo)) if entry.in_progress => {
             // A half-finished copy, ours or another PC's, is just stale unless the
             // drive has something we lack. Then updating the drive loses nothing, so
             // it must be offered: were only the writer's own PC trusted, merge and
             // update would each tell the other PC to go first (QA-240).
-            s.state = if held.is_none() && s.drive_ahead == 0 && s.drive_only_files == 0 {
-                S::DriveBehind
-            } else {
-                S::Diverged
-            };
+            s.state =
+                if held.is_none() && !new_repo && s.drive_ahead == 0 && s.drive_only_files == 0 {
+                    S::DriveBehind
+                } else {
+                    S::Diverged
+                };
             s.note = held.or_else(|| Some(unfinished_note(other)));
             s
         }
-        Ok((mut s, _)) => {
+        Ok((mut s, ..)) => {
             if !entry.failed.is_empty() {
                 if s.state == S::InSync {
                     s.state = S::DriveBehind;
@@ -1980,7 +2008,8 @@ pub fn to_drive_confirmed(
         // Part of another project's copy: take it over only if nothing is lost.
         if !force {
             let c = compare(local, &replica, &foreign, None)?;
-            if !c.drive_only.is_empty() || c.repos.iter().any(|r| r.drive_ahead > 0) {
+            if !c.drive_only.is_empty() || c.repos.iter().any(|r| r.drive_ahead > 0 || r.new_there)
+            {
                 return Err(format!(
                     "{} belongs to another project's drive copy and has changes this PC does not have. Move it away first.",
                     replica.display()
@@ -1998,10 +2027,11 @@ pub fn to_drive_confirmed(
                 return Err(s.note.unwrap_or_default());
             }
             DriveSyncState::LocalBehind | DriveSyncState::Diverged => {
-                return Err(
-                    "The drive has changes this PC does not have. Update this PC first, or overwrite the drive."
-                        .into(),
-                );
+                // A repository that "Update this PC" cannot set up is named here, with why.
+                let which = s.note.map(|n| format!(" {n}")).unwrap_or_default();
+                return Err(format!(
+                    "The drive has changes this PC does not have. Update this PC first, or overwrite the drive.{which}"
+                ));
             }
             DriveSyncState::Error => {
                 return Err(format!(
@@ -2619,12 +2649,46 @@ fn pull_repo(local: &Path, drive: &Path, label: &str, log: &mut Log) -> Result<(
     Ok(())
 }
 
+/// Why [`adopt_repo`] cannot set `drive`'s repository up at `local`, when it cannot.
+fn adopt_blocker(local: &Path, drive: &Path) -> Option<&'static str> {
+    if !drive.join(".git").is_dir() {
+        Some("its .git on the drive is a file, not a folder")
+    } else if !gone(&local.join(".git")) {
+        Some("a .git is already there on this PC, but it is not a usable repository")
+    } else {
+        None
+    }
+}
+
+/// What to tell about a repo only the drive has: how it comes here, or what stops it and
+/// what to do, so that overwriting the drive (which deletes it there) is never the only way out.
+fn bring_note(local: &Path, replica: &Path, rel: &str) -> String {
+    let name = if rel.is_empty() {
+        "The project's repository".to_string()
+    } else {
+        format!("The repository {rel}")
+    };
+    let why = if has_link(local, rel) {
+        Some("a link is in the way")
+    } else {
+        adopt_blocker(&join(local, rel), &join(replica, rel))
+    };
+    match why {
+        None => format!(
+            "{name} exists only on the drive. Update this PC to bring it; if that fails, set it up on this PC by hand."
+        ),
+        Some(why) => format!(
+            "{name} exists only on the drive and cannot be set up here ({why}). Set it up on this PC by hand, or move it off the drive copy; overwriting the drive would delete it."
+        ),
+    }
+}
+
 /// A repo that exists only on the drive. A fresh `init` plus fetch, so the
 /// drive's config and hooks never reach this PC.
 fn adopt_repo(local: &Path, drive: &Path, label: &str, log: &mut Log) -> Result<(), String> {
-    if !drive.join(".git").is_dir() || !gone(&local.join(".git")) {
+    if let Some(why) = adopt_blocker(local, drive) {
         log.conflicts.push(format!(
-            "{label}this repository exists only on the drive. Set it up here by hand."
+            "{label}this repository exists only on the drive and cannot be set up here ({why}). Set it up here by hand, or move it off the drive copy."
         ));
         return Ok(());
     }
@@ -2741,7 +2805,7 @@ pub fn to_local(local: &Path, mount: &Path) -> Result<DriveSyncResult, String> {
             || before
                 .repos
                 .iter()
-                .any(|r| r.drive_ahead > 0 && (r.local.is_some() || !theirs));
+                .any(|r| (r.drive_ahead > 0 || r.new_there) && (r.local.is_some() || !theirs));
         if !adds {
             if let Some(host) = other {
                 if let Some(why) = stranded(local, &replica, &before, host)? {
@@ -2764,7 +2828,9 @@ pub fn to_local(local: &Path, mount: &Path) -> Result<DriveSyncResult, String> {
     }
 
     let mut log = Log::default();
-    let bring = |r: &&Repo| r.drive_ahead > 0 || (other.is_some() && before.only_there(r));
+    // A repo only the drive has comes whole, as a repository, with or without commits:
+    // as plain files its `.git` would be mirrored away by the next update (QA-351).
+    let bring = |r: &&Repo| r.drive_ahead > 0 || before.only_there(r);
     for r in before.repos.iter().filter(bring) {
         let (lp, dp) = (join(local, &r.rel), join(&replica, &r.rel));
         let label = if r.rel.is_empty() {
@@ -2908,7 +2974,8 @@ pub fn to_local(local: &Path, mount: &Path) -> Result<DriveSyncResult, String> {
         }
     }
     for r in &end.repos {
-        if let (0, Some(d)) = (r.drive_ahead, &r.drive) {
+        // A repo still missing here is not agreed on, or it would read as removed here.
+        if let (0, false, Some(d)) = (r.drive_ahead, r.new_there, &r.drive) {
             next.repos.insert(r.rel.clone(), d.all());
         }
     }

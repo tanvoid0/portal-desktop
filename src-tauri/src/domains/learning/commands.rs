@@ -200,13 +200,14 @@ pub async fn get_all_patterns(
 
 #[portal_rpc_macro::rpc]
 pub async fn get_recent_events(
-    limit: u64,
+    // None: every stored event, newest first (the Activity tab pages them itself).
+    limit: Option<u64>,
     db_manager: tauri::State<'_, Arc<DatabaseManager>>,
 ) -> Result<Vec<Value>, String> {
     use crate::domains::learning::repositories::LearningEventRepository;
 
     let db = db_manager.get_connection();
-    let events = LearningEventRepository::get_recent(db, limit)
+    let events = LearningEventRepository::get_recent(db, limit.unwrap_or(u64::MAX))
         .await
         .map_err(|e| format!("Failed to get events: {}", e))?;
 
