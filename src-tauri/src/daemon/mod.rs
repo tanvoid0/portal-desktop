@@ -17,28 +17,19 @@
 //! Every HTTP/WS request passes through [`classify`], which decides what the
 //! peer is:
 //!
-//! - **Loopback peer, no `Origin`/`Sec-Fetch-Site` header, and a `Host` that
-//!   names the peer → `Local`**: the machine itself, unrestricted.
-//! - **Any of those three fails → the free loopback pass above does not
-//!   apply.** A browser cannot suppress `Origin` and WebSockets ignore CORS, so
-//!   without the first two a visited web page could
-//!   `fetch('http://127.0.0.1:18420/...')` and inherit full local trust with no
-//!   token at all; `Sec-Fetch-Site` closes the same hole for a same-origin,
-//!   same-method request (e.g. a page served by this daemon's own thin-client
-//!   static route calling `fetch('/whoami')` on itself) — browsers omit
-//!   `Origin` there but still send `Sec-Fetch-Site`, and no native Tauri/
-//!   reqwest client ever sends either. Both are still opt-in, though: a page
-//!   whose own hostname has been DNS-rebound to 127.0.0.1 dials loopback with
-//!   neither set (same-origin by its own name, and a browser that never
-//!   implemented Fetch Metadata sends no `Sec-Fetch-Site` at all), but `Host`
-//!   still carries that attacker-controlled name rather than `127.0.0.1`/
-//!   `localhost` — requiring it to actually name the peer closes that gap
-//!   regardless of which optional header a given client sends. A page-
-//!   originated request (loopback or remote) instead falls through to the same
-//!   bearer-token check below — a page cannot forge a token it was never
-//!   handed, so this is what actually keeps it off a port that exposes
-//!   terminal execution and a credential vault, not any of these headers'
-//!   values.
+//! - **Loopback peer, a `Host` that names the peer, and nothing saying the request
+//!   comes from elsewhere → `Local`**: the machine itself, unrestricted. That is a
+//!   native client (no `Origin`, no `Sec-Fetch-Site`). **In a debug build only**
+//!   ([`crate::app_paths::DEV`], the dev daemon) it is also a page served from a
+//!   loopback host on **any port** (`localhost`, `127.0.0.1`, `[::1]`), such as the
+//!   dev server's forward: trust goes by host, not port, so every web app running
+//!   on this machine is trusted with the terminal and the vault. The installed
+//!   release keeps the native-client rule alone, so a page on `localhost` (a
+//!   notebook, a mail preview, a static server) gets no free pass to its daemon.
+//! - **Anything else loses that pass.** Another site's page cannot suppress or forge
+//!   `Origin` (and WebSockets ignore CORS), and a page whose own hostname has been
+//!   DNS-rebound to 127.0.0.1 still carries that name in `Host`. Such a request
+//!   falls through to the bearer-token check below.
 //! - **A live bearer token (header, or `?token=` on `/events` and `/control` —
 //!   a browser `WebSocket` cannot set a custom header) → `Remote { caps }`**: a
 //!   paired device, allowed only the commands/events its granted capabilities
@@ -69,13 +60,14 @@ use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Extension, Path as AxumPath, Request, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::database::DatabaseManager;
@@ -313,8 +305,23 @@ fn router(state: AppState) -> Router {
         .route("/rpc/{command}", post(rpc))
         .route("/pair/request", post(pairing::pair_request))
         .route("/control", get(control::control))
-        .layer(middleware::from_fn_with_state(state.clone(), guard))
-        .with_state(state);
+        .layer(middleware::from_fn_with_state(state.clone(), guard));
+    // A dev-server page on this machine calls from another port, which a browser
+    // only allows if the answer says so. `guard` still decides what it may do. The
+    // release has no such page to answer, so it sends no CORS headers at all.
+    let router = if crate::app_paths::DEV {
+        router.layer(
+            CorsLayer::new()
+                .allow_origin(AllowOrigin::predicate(|origin, _| {
+                    origin.to_str().is_ok_and(is_loopback_origin)
+                }))
+                .allow_methods([Method::GET, Method::POST])
+                .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION]),
+        )
+    } else {
+        router
+    };
+    let router = router.with_state(state);
 
     // The web client's own files: unauthenticated on purpose, same as any
     // other static site — it is just the app shell, no data. Added after
@@ -373,14 +380,54 @@ fn host_matches_peer(headers: &HeaderMap, peer: IpAddr) -> bool {
     let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok()) else {
         return false;
     };
-    let host = match host.strip_prefix('[') {
+    let host = without_port(host);
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().map(|ip| ip == peer).unwrap_or(false)
+}
+
+/// `host:port` or `[v6]:port` without its port.
+fn without_port(authority: &str) -> &str {
+    match authority.strip_prefix('[') {
         // IPv6 literal: "[::1]" or "[::1]:18420" — the port colon sits after
         // the closing bracket, not inside the address itself.
         Some(rest) => rest.split_once(']').map_or(rest, |(ip, _)| ip),
-        None => host.rsplit_once(':').map_or(host, |(h, _)| h),
+        None => authority.rsplit_once(':').map_or(authority, |(h, _)| h),
+    }
+}
+
+/// An `Origin` naming this machine's own loopback, on any port.
+fn is_loopback_origin(origin: &str) -> bool {
+    let Some(authority) = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+    else {
+        return false;
     };
+    let host = without_port(authority);
     host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().map(|ip| ip == peer).unwrap_or(false)
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Whether the browser headers, if any, say the request comes from this machine.
+///
+/// A native client sends neither `Origin` nor `Sec-Fetch-Site`, and always passes.
+/// A page does only with `loopback_pages`, which is the dev daemon alone: see the
+/// module docs for why the release does not take it.
+fn from_this_machine(headers: &HeaderMap, loopback_pages: bool) -> bool {
+    let native = !headers.contains_key(header::ORIGIN) && !headers.contains_key("sec-fetch-site");
+    if native {
+        return true;
+    }
+    if !loopback_pages {
+        return false;
+    }
+    match headers.get(header::ORIGIN) {
+        Some(origin) => origin.to_str().is_ok_and(is_loopback_origin),
+        // A browser omits `Origin` on a same-origin GET, but still says it was one.
+        None => headers
+            .get("sec-fetch-site")
+            .is_some_and(|site| site == "same-origin"),
+    }
 }
 
 /// Paths an unauthenticated remote peer may reach: health and the pairing
@@ -400,25 +447,11 @@ fn classify(
     query_token: Option<&str>,
     resolve: impl Fn(&str) -> Option<(String, Vec<String>)>,
 ) -> Result<Trust, Box<Response>> {
-    // Loopback with no Origin AND no Sec-Fetch-Site is the machine itself
-    // calling its own daemon (every native command does this). A page's own
-    // `fetch`/WebSocket carries `Sec-Fetch-Site` even on a same-origin, same-
-    // method GET where browsers omit `Origin` entirely — so once the daemon
-    // started serving its own page (the thin-client static route), a script
-    // on that page could otherwise `fetch('/whoami')` from loopback and get
-    // unscoped `Local` trust with no token at all. No native Tauri/reqwest
-    // client ever sends this header, so its mere presence is page-originated,
-    // same as `Origin` — see the module doc for why that doesn't get the pass.
-    //
-    // Both headers are still opt-in, though: a page whose own hostname has
-    // been DNS-rebound to 127.0.0.1 dials loopback with neither one set (it's
-    // same-origin by its own name, and a browser that never implemented Fetch
-    // Metadata sends no Sec-Fetch-Site at all), but `Host` still carries that
-    // attacker-controlled name rather than `127.0.0.1`/`localhost` — so the
-    // free pass also requires `Host` to actually say so.
+    // This machine: a native caller or, on the dev daemon, a page served from this
+    // machine on any port. Another site's page names itself in `Origin`, a
+    // DNS-rebound one in `Host`.
     if peer.is_loopback()
-        && !headers.contains_key(header::ORIGIN)
-        && !headers.contains_key("sec-fetch-site")
+        && from_this_machine(headers, crate::app_paths::DEV)
         && host_matches_peer(headers, peer)
     {
         return Ok(Trust::Local);
@@ -783,17 +816,12 @@ mod tests {
         assert!(classify(local, &h, "/control", None, |_| None).is_err());
     }
 
-    /// `Sec-Fetch-Site` closes the same hole for a same-origin request a
-    /// browser sends with no `Origin` header at all (e.g. the thin-client
-    /// static page's own `fetch('/whoami')` back at loopback) — this is the
-    /// case `loopback_with_origin_does_not_get_the_free_local_pass` above
-    /// doesn't cover, since there `Origin` is present.
+    /// A browser sends no `Origin` on some requests; `Sec-Fetch-Site` then says
+    /// whether another site made it.
     #[test]
-    fn loopback_with_sec_fetch_site_does_not_get_the_free_local_pass() {
-        let h = with_header(
-            axum::http::HeaderName::from_static("sec-fetch-site"),
-            "same-origin",
-        );
+    fn loopback_request_from_another_site_without_origin_is_not_local() {
+        let mut h = with_header(header::HOST, "127.0.0.1:18420");
+        h.insert("sec-fetch-site", "cross-site".parse().unwrap());
         let local = "127.0.0.1".parse().unwrap();
         assert!(matches!(
             classify(local, &h, "/health", None, |_| None).unwrap(),
@@ -802,6 +830,72 @@ mod tests {
         assert!(classify(local, &h, "/rpc/decrypt_credential", None, |_| None).is_err());
         assert!(classify(local, &h, "/whoami", None, |_| None).is_err());
         assert!(classify(local, &h, "/control", None, |_| None).is_err());
+    }
+
+    /// Trust goes by the page's host, not its port.
+    #[test]
+    fn pages_on_this_machine_are_local_on_any_port_and_other_sites_are_not() {
+        let is_local = |peer: &str, origin: Option<&str>, site: Option<&str>| {
+            let mut h = with_header(header::HOST, "127.0.0.1:18420");
+            if let Some(origin) = origin {
+                h.insert(header::ORIGIN, origin.parse().unwrap());
+            }
+            if let Some(site) = site {
+                h.insert("sec-fetch-site", site.parse().unwrap());
+            }
+            let t = classify(peer.parse().unwrap(), &h, "/whoami", None, |_| None);
+            matches!(t, Ok(Trust::Local))
+        };
+        for origin in [
+            "http://localhost:1420",
+            "http://localhost",
+            "http://127.0.0.1:3000",
+            "http://[::1]:8080",
+        ] {
+            assert!(is_local("127.0.0.1", Some(origin), Some("same-site")), "{origin}");
+        }
+        assert!(is_local("127.0.0.1", None, Some("same-origin")));
+
+        for origin in [
+            "https://evil.example",
+            "http://localhost.evil.example",
+            "http://127.0.0.1.evil.example",
+            "chrome-extension://abc",
+            "null",
+        ] {
+            assert!(!is_local("127.0.0.1", Some(origin), None), "{origin}");
+        }
+        assert!(!is_local("127.0.0.1", None, Some("same-site")));
+        // Another device, whatever it claims to be.
+        assert!(!is_local("192.168.1.9", Some("http://localhost:1420"), None));
+    }
+
+    /// The installed release keeps the native-client rule alone: a page on
+    /// `localhost` (a notebook, a mail preview, any static server) must not reach
+    /// the terminal and the vault by naming a loopback `Origin`.
+    #[test]
+    fn the_release_trusts_native_clients_and_no_page() {
+        let from = |origin: Option<&str>, site: Option<&str>| {
+            let mut h = HeaderMap::new();
+            if let Some(origin) = origin {
+                h.insert(header::ORIGIN, origin.parse().unwrap());
+            }
+            if let Some(site) = site {
+                h.insert("sec-fetch-site", site.parse().unwrap());
+            }
+            from_this_machine(&h, false)
+        };
+        assert!(from(None, None));
+        for origin in [
+            "http://localhost:8000",
+            "http://127.0.0.1:18420",
+            "http://[::1]:8080",
+        ] {
+            assert!(!from(Some(origin), None), "{origin}");
+            assert!(!from(Some(origin), Some("same-site")), "{origin}");
+        }
+        assert!(!from(None, Some("same-origin")));
+        assert!(!from(None, Some("cross-site")));
     }
 
     /// The fix for #556: a page whose own hostname has been DNS-rebound to

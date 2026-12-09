@@ -167,6 +167,8 @@ class Bridge {
   private live = false;
   private generation = 0;
   private socket: WebSocket | null = null;
+  /** Set by `follow`: used instead of a paired connection, and never stored. */
+  private fixed: StoredConn | null = null;
   /** The one `/control` socket: opened by the first `mobile_control_send`, reused until it closes. */
   private control: WebSocket | null = null;
   /** Frames sent while it is still opening — a socket cannot `send()` before `open`. */
@@ -183,7 +185,7 @@ class Bridge {
   }
 
   status(): MobileStatus {
-    const conn = loadConn();
+    const conn = this.fixed ?? loadConn();
     return {
       connected: conn !== null && this.live,
       host: conn?.host ?? null,
@@ -202,6 +204,7 @@ class Bridge {
   /** Stop the bridge and forget the connection — mirrors Rust's `Mobile::clear`. */
   clear(): void {
     this.generation++;
+    this.fixed = null;
     this.socket?.close();
     this.socket = null;
     this.closeControl();
@@ -209,6 +212,12 @@ class Bridge {
     this.live = false;
     saveConn(null);
     this.emit('mobile://connection', this.status());
+  }
+
+  /** A page the daemon takes as this PC: there is no token to pair for. */
+  follow(conn: StoredConn): void {
+    this.fixed = conn;
+    void this.run(conn, this.generation);
   }
 
   /** Store `conn`, persist it, (re)start the events bridge — mirrors Rust's `Mobile::set`. */
@@ -408,7 +417,7 @@ class Bridge {
   }
 
   async forward(cmd: string, args: unknown): Promise<unknown> {
-    const conn = loadConn();
+    const conn = this.fixed ?? loadConn();
     if (!conn) throw 'not connected to a Portal Desktop';
     let res: Response;
     try {
@@ -478,10 +487,31 @@ async function local(bridge: Bridge, cmd: string, args: Record<string, unknown>)
 /** True once {@link installBrowserShim} has actually installed the shim — i.e. this is
  * the thin-client build running in a plain browser, not the real Android Tauri runtime.
  * `/connect` reads this to know a daemon's host:port can only ever be its own origin
- * (no CORS layer on the daemon, so any other origin's `fetch` fails before it leaves). */
+ * (the release daemon has no CORS layer, so any other origin's `fetch` fails before it
+ * leaves; the dev daemon answers only loopback pages, which `follow` below uses). */
 export let isBrowserClient = false;
 
-/** The desktop build opened in a plain browser (`pnpm dev`): there is no Rust behind it,
+/** Plugin subscriptions have nothing behind them in a browser; refusing them only throws. */
+const PLUGIN_LISTENER = /^plugin:[\w-]+\|(register|remove)_?[lL]istener/;
+
+/** Whether the daemon behind this page's own origin takes it as this PC, so there is
+ * nothing to pair: only the dev daemon does, reached through the dev server's forward
+ * (vite.config.ts). The release daemon answers `local: false` to any page. */
+function daemonTakesPageAsLocal(): boolean {
+  if (!isMobileShell && import.meta.env.MODE !== 'development') return false;
+  // Synchronous on purpose: the internals must exist before anything else runs.
+  try {
+    const probe = new XMLHttpRequest();
+    probe.open('GET', '/whoami', false);
+    probe.send();
+    if (probe.status !== 200) return false;
+    return (JSON.parse(probe.responseText) as { local?: boolean }).local === true;
+  } catch {
+    return false;
+  }
+}
+
+/** The desktop build opened in a plain browser with no daemon: there is no Rust behind it,
  * but `@tauri-apps/api` reads `__TAURI_INTERNALS__` unchecked. This stands in just enough
  * for listeners to subscribe to nothing and `invoke()` to reject with the reason.
  * `__PORTAL_NO_BACKEND__` keeps `isTauriEnvironment()` false. */
@@ -495,7 +525,7 @@ function installNoBackendStub(): void {
       transformCallback: () => ++id,
       unregisterCallback: () => {},
       invoke: (cmd: string) =>
-        /^plugin:(event\||[\w-]+\|(register|remove)_?[lL]istener)/.test(cmd)
+        cmd.startsWith('plugin:event|') || PLUGIN_LISTENER.test(cmd)
           ? Promise.resolve(++id)
           : Promise.reject(new Error(`"${cmd}" needs the desktop app (pnpm tauri:dev)`)),
     },
@@ -503,8 +533,9 @@ function installNoBackendStub(): void {
 }
 
 /** Installs `window.__TAURI_INTERNALS__` when nothing is there already — i.e. never on a
- * real Tauri runtime: the full shim in the thin-client build, the no-backend stub
- * otherwise. Call once, as early as possible (before any `invoke()`/`listen()` can fire). */
+ * real Tauri runtime: the full shim in the thin-client build and on the dev server with a
+ * daemon, the no-backend stub otherwise. Call once, as early as possible (before any
+ * `invoke()`/`listen()` can fire). */
 export function installBrowserShim(): void {
   if (typeof window === 'undefined') return;
   const w = window as unknown as {
@@ -512,12 +543,16 @@ export function installBrowserShim(): void {
     __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown;
   };
   if (w.__TAURI_INTERNALS__) return;
-  if (!isMobileShell) return installNoBackendStub();
+  const thisPc = daemonTakesPageAsLocal();
+  if (!isMobileShell && !thisPc) return installNoBackendStub();
   isBrowserClient = true;
 
   const bridge = new Bridge();
   const saved = loadConn();
-  if (saved) bridge.set(saved); // mirrors Rust's setup(): read connection.json, reconnect
+  if (thisPc) {
+    const { hostname: host, port } = window.location;
+    bridge.follow({ host, port: Number(port), token: '', name: 'This PC' });
+  } else if (saved) bridge.set(saved); // mirrors Rust's setup(): read connection.json, reconnect
 
   // `@tauri-apps/api/event`'s `_unlisten` calls this directly (ahead of the
   // `plugin:event|unlisten` invoke below) rather than going through `invoke` for it.
@@ -538,6 +573,7 @@ export function installBrowserShim(): void {
         return Promise.resolve(null);
       }
       if (cmd.startsWith('mobile_')) return local(bridge, cmd, a);
+      if (PLUGIN_LISTENER.test(cmd)) return Promise.resolve(0);
       if (!isForwardableCommand(cmd)) {
         return Promise.reject(`command "${cmd}" has no browser client equivalent`);
       }
