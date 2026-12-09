@@ -94,6 +94,21 @@ pub enum DriveSyncState {
     Error,
 }
 
+/// Why "Copy to drive" is refused for a project that is not on the drive yet. The way out
+/// differs: moving the folder is right for `NotPortals` and harmful for `HoldsChanges`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/domains/projects/generated/")]
+pub enum FolderOccupied {
+    /// The folder holds files Portal did not put there: move or rename it.
+    NotPortals,
+    /// The folder is part of another project's drive copy, which has changes this PC lacks:
+    /// bring them to this PC first. Moving the folder would take files out of that copy.
+    HoldsChanges,
+    /// The folder could not be compared, so nothing is known (the note says why).
+    Unchecked,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../src/lib/domains/projects/generated/")]
@@ -128,6 +143,12 @@ pub struct DriveProjectStatus {
     pub drive_only_files: usize,
     pub covered_by: Option<String>,
     pub note: Option<String>,
+    /// Set when "Copy to drive" is refused because the folder on the drive is already in
+    /// use, and why. Only for `NotOnDrive`.
+    pub folder_occupied: Option<FolderOccupied>,
+    /// The host of the other PC that has to finish its unfinished copy before this PC can
+    /// fix the drive copy ("Update drive" there); the note says the same in words.
+    pub finish_on: Option<String>,
 }
 
 impl DriveProjectStatus {
@@ -145,6 +166,8 @@ impl DriveProjectStatus {
             drive_only_files: 0,
             covered_by: None,
             note: None,
+            folder_occupied: None,
+            finish_on: None,
         }
     }
 
@@ -1252,6 +1275,47 @@ fn shared(manifest: &Manifest, key: &str, foreign: &[String]) -> bool {
     })
 }
 
+/// Why a project with no copy of its own cannot be written into a folder on the drive that is
+/// already in use.
+enum Taken {
+    /// Files Portal did not put there.
+    NotPortals,
+    /// Part of another project's copy, which holds changes this PC lacks (only without `force`).
+    HoldsChanges,
+}
+
+impl From<Taken> for FolderOccupied {
+    fn from(taken: Taken) -> Self {
+        match taken {
+            Taken::NotPortals => Self::NotPortals,
+            Taken::HoldsChanges => Self::HoldsChanges,
+        }
+    }
+}
+
+/// What stops a project with no entry in the manifest from being copied into `replica`, which
+/// is not empty: `to_drive` refuses both, and `status` says so before the click.
+fn taken(
+    local: &Path,
+    replica: &Path,
+    manifest: &Manifest,
+    key: &str,
+    foreign: &[String],
+    force: bool,
+) -> Result<Option<Taken>, String> {
+    if !shared(manifest, key, foreign) {
+        return Ok(Some(Taken::NotPortals));
+    }
+    // Part of another project's copy: take it over only if nothing is lost.
+    if force {
+        return Ok(None);
+    }
+    let c = compare(local, replica, foreign, None)?;
+    let holds =
+        !c.drive_only.is_empty() || c.repos.iter().any(|r| r.drive_ahead > 0 || r.new_there);
+    Ok(holds.then_some(Taken::HoldsChanges))
+}
+
 /// Drops other projects' copies from a replica listing, except what `ours` also
 /// has (tracked files in a skipped folder).
 fn prune(w: &mut Walk, foreign: &[String], ours: &Walk) {
@@ -1675,12 +1739,32 @@ pub fn status(local: &Path, mount: &Path) -> Result<DriveProjectStatus, String> 
     let fresh = vacant(&replica, "", &foreign);
     let Some(entry) = t.entry else {
         let mut s = DriveProjectStatus::of(S::NotOnDrive);
-        if !fresh && !shared(&t.manifest, &t.key, &foreign) {
-            s.note = Some(format!(
-                "{} on the drive has files Portal did not put there",
-                t.key
-            ));
+        if !fresh {
+            let key = &t.key;
+            match taken(local, &replica, &t.manifest, key, &foreign, false) {
+                Ok(Some(Taken::NotPortals)) => {
+                    s.folder_occupied = Some(FolderOccupied::NotPortals);
+                    s.note = Some(format!(
+                        "{key} on the drive has files Portal did not put there"
+                    ));
+                }
+                Ok(Some(Taken::HoldsChanges)) => {
+                    s.folder_occupied = Some(FolderOccupied::HoldsChanges);
+                    s.note = Some(format!(
+                        "{key} on the drive is part of another project's copy, which has changes this PC does not have"
+                    ));
+                }
+                Ok(None) => {}
+                // The row keeps its folder and says why; copying stays off until it can be told.
+                Err(e) => {
+                    crate::log_warn!("DriveSync", "Cannot check {} on the drive: {}", key, e);
+                    s.folder_occupied = Some(FolderOccupied::Unchecked);
+                    s.note = Some(format!("{key} on the drive could not be checked: {e}"));
+                }
+            }
         }
+        // Where "Copy to drive" will put it, so the row can say so before the click.
+        s.drive_folder = Some(t.key);
         return Ok(s);
     };
     // A removed or emptied replica must not read as "everything was deleted".
@@ -1722,6 +1806,8 @@ pub fn status(local: &Path, mount: &Path) -> Result<DriveProjectStatus, String> 
                 } else {
                     S::Diverged
                 };
+            // Held back: the way out is on the PC that started the copy.
+            s.finish_on = held.is_some().then(|| other.map(str::to_string)).flatten();
             s.note = held.or_else(|| Some(unfinished_note(other)));
             s
         }
@@ -1739,13 +1825,15 @@ pub fn status(local: &Path, mount: &Path) -> Result<DriveProjectStatus, String> 
             }
             s
         }
-        Err(e) if entry.in_progress => DriveProjectStatus::noted(
-            S::Error,
-            match other {
+        Err(e) if entry.in_progress => {
+            let note = match other {
                 Some(host) => unchecked(host, &e),
                 None => format!("{UNFINISHED}: {e}"),
-            },
-        ),
+            };
+            let mut s = DriveProjectStatus::noted(S::Error, note);
+            s.finish_on = other.map(str::to_string);
+            s
+        }
         Err(e) => DriveProjectStatus::noted(S::Error, e),
     };
     s.drive_folder = Some(t.key);
@@ -1999,22 +2087,20 @@ pub fn to_drive_confirmed(
     let foreign = foreign(&t.manifest, &t.key, local);
     let occupied = !vacant(&replica, "", &foreign);
     if t.entry.is_none() && occupied {
-        if !shared(&t.manifest, &t.key, &foreign) {
-            return Err(format!(
-                "{} already exists on the drive and was not created by Portal. Move or rename it first.",
-                replica.display()
-            ));
-        }
-        // Part of another project's copy: take it over only if nothing is lost.
-        if !force {
-            let c = compare(local, &replica, &foreign, None)?;
-            if !c.drive_only.is_empty() || c.repos.iter().any(|r| r.drive_ahead > 0 || r.new_there)
-            {
+        match taken(local, &replica, &t.manifest, &t.key, &foreign, force)? {
+            Some(Taken::NotPortals) => {
                 return Err(format!(
-                    "{} belongs to another project's drive copy and has changes this PC does not have. Move it away first.",
+                    "{} already exists on the drive and was not created by Portal. Move or rename it first.",
                     replica.display()
                 ));
             }
+            Some(Taken::HoldsChanges) => {
+                return Err(format!(
+                    "{} belongs to another project's drive copy and has changes this PC does not have. Bring them to this PC first (Update this PC on that project), then copy.",
+                    replica.display()
+                ));
+            }
+            None => {}
         }
     } else if !force && occupied {
         let s = status(local, mount)?;

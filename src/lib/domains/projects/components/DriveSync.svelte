@@ -8,7 +8,9 @@
   import { formatFileSize } from '$lib/utils/fileSize';
   import { confirmAction } from '$lib/utils/confirm';
   import { applyDriveSync } from '../api/driveSyncApi';
+  import type { DriveProjectStatus } from '../generated/DriveProjectStatus';
   import type { DriveSyncDirection } from '../generated/DriveSyncDirection';
+  import { atPath, copiedLine, drivePath } from '../utils/driveSyncText';
 
   interface Outcome {
     lines: string[];
@@ -53,12 +55,15 @@
   ): Promise<{ ok: boolean; error?: string }> {
     job.busy = id;
     const status = queryKeys.driveSync.status(drive, id);
+    // The row's status already knows the folder, even before the first copy.
+    const folder = (s?: DriveProjectStatus) => drivePath(drive, s?.driveFolder);
+    const known = folder(queryClient.getQueryData<DriveProjectStatus>(status));
     try {
       let result = await applyDriveSync(drive, id, direction, force);
       if (result.pendingRemovals.length > 0) {
         // Nothing was copied. Show exactly what would be deleted and ask first.
         const ok = await confirmAction(
-          `Updating the drive copy deletes this git data that exists only on the drive:\n\n${result.pendingRemovals.join('\n')}\n\nContinue?`,
+          `Updating the drive copy${atPath(known)} deletes this git data that exists only on the drive:\n\n${result.pendingRemovals.join('\n')}\n\nContinue?`,
           'Delete drive-only git data',
           { destructive: true, confirmLabel: 'Update and delete' }
         );
@@ -78,7 +83,12 @@
       const problems = [...result.failures, ...result.conflicts];
       outcomes[outcomeKey(drive, id)] = {
         lines: [
-          `Copied ${result.filesCopied} files (${formatFileSize(result.bytesCopied, 1)})`,
+          copiedLine(
+            direction,
+            result.filesCopied,
+            formatFileSize(result.bytesCopied, 1),
+            folder(result.status) ?? known
+          ),
           ...problems,
           ...result.notes,
         ],
@@ -129,7 +139,15 @@
   import RefreshCw from '~icons/fa6-solid/rotate';
   import { fetchDriveStatus, fetchSyncDrives } from '../api/driveSyncApi';
   import { createProjectsQuery } from '../queries/projectQueries';
-  import type { DriveProjectStatus } from '../generated/DriveProjectStatus';
+  import {
+    actionHint,
+    describeDetails,
+    destinationLine,
+    driveCopyHint,
+    isCopyable,
+    skipReason,
+    summarizeSelection,
+  } from '../utils/driveSyncText';
 
   interface Props {
     /**
@@ -237,19 +255,9 @@
   });
   const checking = $derived(drive ? rows.filter((r) => !r.status && !r.error).length : 0);
   const picked = $derived(rows.filter((r) => selected.has(r.id)));
-  const copyable = $derived(
-    picked.filter((r) => r.status?.state === 'notOnDrive' || r.status?.state === 'driveBehind')
-  );
-  const needAttention = $derived(
-    picked.filter(
-      (r) =>
-        r.error ||
-        ['localBehind', 'diverged', 'unsupported', 'missing', 'error'].includes(
-          r.status?.state ?? ''
-        )
-    ).length
-  );
-  const stillChecking = $derived(picked.filter((r) => !r.status && !r.error).length);
+  const copyable = $derived(picked.filter(isCopyable));
+  // Why the button's count is smaller than "N selected": the rest, by reason.
+  const summary = $derived(summarizeSelection(picked));
   const allShown = $derived(shown.length > 0 && shown.every((r) => selected.has(r.id)));
   const someShown = $derived(!allShown && shown.some((r) => selected.has(r.id)));
   const idle = $derived(job.busy === null && !job.bulk);
@@ -257,52 +265,6 @@
   function toggle(id: number, on: boolean) {
     if (on) selected.add(id);
     else selected.delete(id);
-  }
-
-  /** "3 commits and 2 files " (trailing space), or nothing. */
-  function amount(commits: number, files: number): string {
-    const parts = [
-      commits ? `${commits} commit${commits === 1 ? '' : 's'}` : '',
-      files ? `${files} file${files === 1 ? '' : 's'}` : '',
-    ].filter(Boolean);
-    return parts.length ? `${parts.join(' and ')} ` : '';
-  }
-
-  function describe(s: DriveProjectStatus): string {
-    const pc = amount(s.localAhead, s.localOnlyFiles);
-    const dr = amount(s.driveAhead, s.driveOnlyFiles);
-    switch (s.state) {
-      case 'notOnDrive':
-        return 'Not on drive';
-      case 'inSync':
-        return 'In sync';
-      case 'driveBehind':
-        return `Drive is ${pc}behind`;
-      case 'localBehind':
-        return `PC is ${dr}behind`;
-      case 'diverged':
-        return `Diverged: PC has ${pc || 'changes '}the drive lacks, drive has ${dr || 'changes '}the PC lacks`;
-      case 'covered':
-        return `Included in ${s.coveredBy}`;
-      case 'unsupported':
-        return 'Not supported';
-      case 'missing':
-        return 'Folder missing on this PC';
-      case 'error':
-        return 'Cannot check the drive copy';
-    }
-  }
-
-  function details(s: DriveProjectStatus): string {
-    const unpulled = s.state === 'localBehind' || s.state === 'diverged';
-    return [
-      describe(s),
-      s.localDirty ? `${s.localDirty} uncommitted` : '',
-      unpulled && s.driveDirty ? `${s.driveDirty} uncommitted on drive` : '',
-      s.note ?? '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
   }
 
   const branchList = (s: DriveProjectStatus) =>
@@ -313,10 +275,10 @@
     if (error) toast.error(error);
   }
 
-  async function overwrite(id: number, name: string) {
+  async function overwrite(id: number, name: string, dest: string | null) {
     const mount = drive;
     const ok = await confirmAction(
-      `Replace the drive copy of "${name}" with the one on this PC? Commits and edits that exist only on the drive will be permanently deleted.`,
+      `Replace the drive copy of "${name}"${atPath(dest)} with the one on this PC? Commits and edits that exist only on the drive will be permanently deleted.`,
       'Overwrite drive',
       { destructive: true, confirmLabel: 'Overwrite drive' }
     );
@@ -326,16 +288,10 @@
   }
 
   function copySelected() {
-    const skipped = [
-      needAttention ? `${needAttention} skipped: need attention` : '',
-      stillChecking ? `${stillChecking} skipped: still checking` : '',
-    ]
-      .filter(Boolean)
-      .join(', ');
     void copyAll(
       drive,
       copyable.map((r) => r.id),
-      skipped
+      summary.skipped ? `Not copied: ${summary.skipped}` : ''
     );
   }
 
@@ -350,7 +306,12 @@
       {job.stop ? 'Stopping after this one' : 'Stop'}
     </Button>
   {:else}
-    <Button onclick={copySelected} disabled={!idle || copyable.length === 0}>
+    <!-- A disabled button shows no tooltip, so the reason is the line next to "N selected". -->
+    <Button
+      onclick={copySelected}
+      disabled={!idle || copyable.length === 0}
+      aria-describedby={drive && summary.text ? 'drive-selection-summary' : undefined}
+    >
       <HardDrive class="mr-2 h-4 w-4" /> Copy / update selected ({copyable.length})
     </Button>
   {/if}
@@ -374,8 +335,9 @@
     </Button>
   </div>
   <p class="text-sm text-muted-foreground">
-    <code>.env</code> and other ignored files are copied to the drive in plain text. Build folders are
-    skipped.
+    A project usually goes to the same path as on this PC, without its drive letter; each row shows
+    the exact folder. <code>.env</code> and other ignored files are copied to the drive in plain text.
+    Build folders are skipped.
   </p>
 
   {#if drivesQuery.isPending || projectsQuery.isPending}
@@ -415,8 +377,10 @@
         <span class="text-sm tabular-nums" role="status">
           Copying {Math.min(job.done + 1, job.total)} of {job.total}
         </span>
-      {:else if needAttention}
-        <span class="text-sm text-muted-foreground">{needAttention} need attention</span>
+      {:else if summary.text}
+        <span id="drive-selection-summary" class="text-sm text-muted-foreground"
+          >{summary.text}</span
+        >
       {/if}
       {#if checking}
         <span class="text-sm text-muted-foreground tabular-nums">Checking {checking}...</span>
@@ -430,6 +394,9 @@
       {#each shown as row (row.id)}
         {@const s = row.status}
         {@const outcome = outcomes[outcomeKey(drive, row.id)]}
+        {@const dest = drivePath(drive, s?.driveFolder)}
+        {@const destination = s ? destinationLine(s, dest) : null}
+        {@const skipped = selected.has(row.id) ? skipReason(row) : null}
         <li class="flex flex-wrap items-start gap-3 p-3">
           <Checkbox
             class="mt-0.5"
@@ -440,6 +407,9 @@
           <div class="min-w-0 flex-1 basis-56 space-y-0.5">
             <p class="truncate text-sm font-medium" title={row.name}>{row.name}</p>
             <p class="truncate text-xs text-muted-foreground" title={row.path}>{row.path}</p>
+            {#if destination}
+              <p class="text-xs wrap-anywhere text-muted-foreground">{destination}</p>
+            {/if}
             {#if job.busy === row.id}
               <p class="text-xs" role="status">Syncing...</p>
             {:else if row.error}
@@ -449,10 +419,15 @@
                 class="text-xs wrap-anywhere {s.state === 'error' ? 'text-destructive' : ''}"
                 title={branchList(s)}
               >
-                {details(s)}
+                {describeDetails(s)}
               </p>
             {:else}
               <p class="text-xs text-muted-foreground">Checking...</p>
+            {/if}
+            {#if skipped}
+              <p class="text-xs wrap-anywhere text-muted-foreground">
+                Copy / update selected skips this project: {skipped}
+              </p>
             {/if}
             {#if outcome}
               <ul
@@ -468,12 +443,22 @@
           </div>
           <div class="flex flex-wrap gap-2">
             {#if s?.state === 'notOnDrive' || s?.state === 'driveBehind'}
-              <Button size="sm" disabled={!idle} onclick={() => sync(row.id, 'toDrive')}>
+              <Button
+                size="sm"
+                disabled={!idle || !!s.folderOccupied}
+                title={driveCopyHint(s, dest)}
+                onclick={() => sync(row.id, 'toDrive')}
+              >
                 {s.state === 'notOnDrive' ? 'Copy to drive' : 'Update drive'}
               </Button>
             {:else if s?.state === 'localBehind' || s?.state === 'diverged' || s?.state === 'error'}
               {#if s.state !== 'error'}
-                <Button size="sm" disabled={!idle} onclick={() => sync(row.id, 'toLocal')}>
+                <Button
+                  size="sm"
+                  disabled={!idle}
+                  title={actionHint(s.state === 'localBehind' ? 'updatePc' : 'mergePc', dest)}
+                  onclick={() => sync(row.id, 'toLocal')}
+                >
                   {s.state === 'localBehind' ? 'Update this PC' : 'Merge into this PC'}
                 </Button>
               {/if}
@@ -481,7 +466,8 @@
                 size="sm"
                 variant="outline"
                 disabled={!idle}
-                onclick={() => overwrite(row.id, row.name)}
+                title={actionHint('overwrite', dest)}
+                onclick={() => overwrite(row.id, row.name, dest)}
               >
                 Overwrite drive
               </Button>

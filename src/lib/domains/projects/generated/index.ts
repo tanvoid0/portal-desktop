@@ -28,6 +28,7 @@ export type { EnvLinkView } from './EnvLinkView';
 export type { EnvOutcome } from './EnvOutcome';
 export type { EnvRestoreItem } from './EnvRestoreItem';
 export type { EnvVarView } from './EnvVarView';
+export type { FolderOccupied } from './FolderOccupied';
 export type { MoveSummary } from './MoveSummary';
 export type { NestedProject } from './NestedProject';
 export type { OrphanEnvLink } from './OrphanEnvLink';

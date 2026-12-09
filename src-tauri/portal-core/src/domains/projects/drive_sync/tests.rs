@@ -115,6 +115,22 @@ fn a_file_with_a_device_name_is_copied() {
     assert_eq!(f.state().state, S::InSync);
 }
 
+/// QA-206: the row names the drive folder before "Copy to drive" is pressed, and it is
+/// the folder the copy then lands in.
+#[test]
+fn not_on_drive_names_the_folder_it_will_go_to() {
+    let f = Fx::git();
+    let key = rel_key(&f.local).unwrap();
+    let s = f.state();
+    assert_eq!(
+        (s.state, s.drive_folder.as_deref()),
+        (S::NotOnDrive, Some(key.as_str()))
+    );
+    f.push();
+    assert!(f.replica().is_dir());
+    assert_eq!(f.state().drive_folder.as_deref(), Some(key.as_str()));
+}
+
 #[test]
 fn mirror_then_local_commit_round_trip() {
     let f = Fx::git();
@@ -345,12 +361,16 @@ fn unmanaged_folder_on_drive_is_refused() {
     let f = Fx::git();
     let rep = f.replica();
     write(&rep, "precious.txt", "mine");
-    assert!(f.state().note.is_some());
+    // The row can tell before the click that "Copy to drive" would be refused.
+    let s = f.state();
+    assert!(s.note.is_some(), "{s:?}");
+    assert_eq!(s.folder_occupied, Some(FolderOccupied::NotPortals), "{s:?}");
     assert!(f.push_err().contains("was not created by Portal"));
     assert_eq!(read(&rep, "precious.txt"), "mine");
     assert!(!rep.join("a.txt").exists());
     // An empty folder is fine.
     fs::remove_file(rep.join("precious.txt")).unwrap();
+    assert_eq!(f.state().folder_occupied, None);
     f.push();
 }
 
@@ -700,6 +720,8 @@ fn another_pcs_unfinished_copy_with_drive_changes_merges_then_updates() {
     unfinished_by_another_pc(&f);
     let s = f.state();
     assert_eq!((s.state, s.drive_ahead), (S::Diverged, 1), "{s:?}");
+    // Merging works here, so nothing points to the other PC.
+    assert_eq!(s.finish_on, None, "{s:?}");
     assert!(f.push_err().contains("Update this PC first"));
 
     let r = f.pull();
@@ -778,6 +800,7 @@ fn an_unfinished_copy_is_not_adopted_as_a_repository() {
 
     let s = f.state();
     assert_eq!(s.state, S::Diverged, "{s:?}");
+    assert_eq!(s.finish_on.as_deref(), Some("OTHER-PC"), "{s:?}");
     for msg in [s.note.unwrap(), pull_err(&f), f.push_err()] {
         assert!(msg.contains("Finish the copy on OTHER-PC"), "{msg}");
         assert!(msg.contains("or overwrite the drive"), "{msg}");
@@ -797,6 +820,7 @@ fn own_unfinished_copy_with_a_drive_only_repository_adopts_it() {
     unfinished_by(&f, &owner(&f.local));
     let s = f.state();
     assert_eq!(s.state, S::Diverged, "{s:?}");
+    assert_eq!(s.finish_on, None, "{s:?}");
     assert!(!s.note.unwrap().contains("started on"));
     // By host: a copy from a folder since moved on this PC is not another PC's.
     assert_eq!(other_pc(Some("PC|d:/old"), "PC|d:/new"), None);
@@ -830,6 +854,7 @@ fn another_pcs_unfinished_copy_with_drive_only_refs_is_not_updated_over() {
 
         let s = f.state();
         assert_eq!(s.state, S::Diverged, "{set:?}: {s:?}");
+        assert_eq!(s.finish_on.as_deref(), Some("OTHER-PC"), "{set:?}: {s:?}");
         let before = walk(&f.replica(), true).unwrap().files;
         for msg in [s.note.unwrap(), pull_err(&f), f.push_err()] {
             assert!(msg.contains("Finish the copy on OTHER-PC"), "{msg}");
@@ -1142,13 +1167,51 @@ fn project_inside_another_copy_is_taken_over_only_without_loss() {
     f.push();
     let child = f.local.join("apps/web");
     let push_child = || to_drive(&child, f.drive.path(), "web", false, u64::MAX);
+    let child_status = || status(&child, f.drive.path()).unwrap();
+    // Nothing would be lost, so "Copy to drive" is offered.
+    let s = child_status();
+    assert_eq!((s.state, s.folder_occupied), (S::NotOnDrive, None), "{s:?}");
     write(&f.replica(), "apps/web/x", "edited on the drive");
+    // With drive-only changes it is refused, and the row says so before the click.
+    let s = child_status();
+    assert_eq!(
+        (s.state, s.folder_occupied),
+        (S::NotOnDrive, Some(FolderOccupied::HoldsChanges)),
+        "{s:?}"
+    );
+    assert!(s.note.unwrap().contains("another project's copy"));
     let e = push_child().unwrap_err();
     assert!(e.contains("changes this PC does not have"), "{e}");
+    // The way out is bringing them here, never moving the folder out of that copy.
+    assert!(e.contains("Update this PC on that project"), "{e}");
+    assert!(!e.contains("Move"), "{e}");
     assert_eq!(read(&f.replica(), "apps/web/x"), "edited on the drive");
 
-    write(&child, "x", "edited on the drive");
+    // Updating this PC from that project's copy, as the message says, clears the block.
+    f.pull();
+    assert_eq!(read(&child, "x"), "edited on the drive");
+    assert_eq!(child_status().folder_occupied, None);
     assert_eq!(push_child().unwrap().status.state, S::InSync);
+}
+
+/// A nested project whose comparison fails keeps its row: the folder and the reason, with
+/// copying off, rather than a failed status that loses both.
+#[test]
+fn a_nested_project_that_cannot_be_compared_stays_readable() {
+    let f = Fx::git();
+    write(&f.local, "apps/web/x", "x");
+    f.push();
+    let child = f.local.join("apps/web");
+    // A `.git` that is no repository: reading the child's tips fails.
+    write(&child, ".git/HEAD", "garbage");
+    let s = status(&child, f.drive.path()).unwrap();
+    assert_eq!(
+        (s.state, s.folder_occupied),
+        (S::NotOnDrive, Some(FolderOccupied::Unchecked)),
+        "{s:?}"
+    );
+    assert_eq!(s.drive_folder, Some(rel_key(&child).unwrap()), "{s:?}");
+    assert!(s.note.unwrap().contains("could not be checked"));
 }
 
 #[test]
