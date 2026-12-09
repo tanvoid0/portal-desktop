@@ -105,6 +105,7 @@
     {:else}
       <ModelTreeList
         models={m.availableModels}
+        installedModels={m.models.map((model) => model.name)}
         error={m.error}
         installingModel={m.installingModel}
         installationProgress={m.installationProgress}

@@ -16,6 +16,7 @@
 
   let {
     models = {},
+    installedModels = [],
     loading = false,
     error = null,
     installingModel = null,
@@ -27,6 +28,8 @@
     onCancel = undefined,
   }: {
     models?: Record<string, LibraryModel[]>;
+    /** Names as the runtime lists them, e.g. `llama3:latest`. */
+    installedModels?: string[];
     loading?: boolean;
     error?: string | null;
     installingModel?: string | null;
@@ -37,8 +40,6 @@
     onRetry?: (() => void) | undefined;
     onCancel?: (() => void) | undefined;
   } = $props();
-
-  // Debug: Log props on mount and changes (removed for build compatibility)
 
   // Search functionality
   let searchQuery = $state('');
@@ -83,9 +84,11 @@
     }
   }
 
-  function isInstalled(_modelName: string): boolean {
-    // This would need to be passed from parent or checked against local models
-    return false; // Placeholder - would need actual implementation
+  const installed = $derived(new Set(installedModels));
+
+  function isInstalled(modelName: string): boolean {
+    // The runtime lists an untagged pull as `name:latest`.
+    return installed.has(modelName) || installed.has(`${modelName}:latest`);
   }
 </script>
 
@@ -102,10 +105,6 @@
     {/if}
   </div>
 {:else if Object.keys(filteredModels).length > 0 || installingModel}
-  <!-- Debug info -->
-  <div class="rounded bg-gray-100 p-2 text-xs text-muted-foreground">
-    Debug: filteredModels keys: {Object.keys(filteredModels).length}, installingModel: {installingModel}
-  </div>
   <div class="space-y-4">
     <!-- Search -->
     <div class="relative">
@@ -327,11 +326,6 @@
     </div>
   </div>
 {:else}
-  <!-- Debug info -->
-  <div class="rounded bg-yellow-100 p-2 text-xs text-muted-foreground">
-    Debug: No models condition - filteredModels keys: {Object.keys(filteredModels).length},
-    installingModel: {installingModel}
-  </div>
   <div class="p-8 text-center">
     <p class="text-muted-foreground">No models available.</p>
     {#if onRetry}

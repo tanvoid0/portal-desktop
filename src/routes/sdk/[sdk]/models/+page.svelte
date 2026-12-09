@@ -67,7 +67,7 @@
   // Models
   let modelsLoading = $state(false);
   let modelsError = $state<string | null>(null);
-  let models = $state<unknown[]>([]);
+  let models = $state<{ name: string }[]>([]);
 
   let availableModelsLoading = $state(false);
   let availableModelsError = $state<string | null>(null);
@@ -129,7 +129,7 @@
         return;
       }
 
-      const result = await invokeClient.post<unknown[]>('get_runtime_models', {
+      const result = await invokeClient.post<{ name: string }[]>('get_runtime_models', {
         sdkType: sdkId,
       });
       models = result || [];
@@ -334,6 +334,7 @@
             <CardContent>
               <ModelTreeList
                 models={availableModels}
+                installedModels={models.map((model) => model.name)}
                 loading={availableModelsLoading}
                 error={availableModelsError}
                 {installingModel}
