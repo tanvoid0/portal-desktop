@@ -5,7 +5,6 @@ use crate::entities::terminal_command_history as terminal_command_history_entity
 use crate::entities::terminal_note as terminal_note_entity;
 use crate::entities::terminal_session as terminal_session_entity;
 use crate::events::Events;
-use crate::process_ext::NoWindowExt;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -133,58 +132,24 @@ pub async fn get_system_info() -> Result<serde_json::Value, String> {
 
 async fn get_available_shells() -> Vec<String> {
     let mut shells = Vec::new();
-    println!("Detecting available shells on Windows...");
 
     if cfg!(target_os = "windows") {
-        // Check for specific terminal shells only
-        let terminal_shells = vec![
+        let known = [
             "cmd.exe",
             "powershell.exe",
             "powershell_ise.exe",
             "pwsh.exe",
             "bash.exe",
             "wsl.exe",
+            "zsh.exe",
+            "fish.exe",
         ];
-
-        for shell in terminal_shells {
-            if Command::new("where")
-                .no_window()
-                .arg(shell)
-                .output()
-                .is_ok()
-                && !shells.contains(&shell.to_string())
-            {
-                shells.push(shell.to_string());
-                println!("Found terminal shell: {}", shell);
-            }
-        }
-
-        // Also check PATH environment for common shells
-        if let Ok(path_env) = std::env::var("PATH") {
-            for path_dir in path_env.split(';') {
-                if let Ok(entries) = std::fs::read_dir(path_dir) {
-                    for entry in entries.flatten() {
-                        if let Some(name) = entry.file_name().to_str() {
-                            // Only include known terminal shells
-                            if name.ends_with(".exe")
-                                && (name == "cmd.exe"
-                                    || name == "powershell.exe"
-                                    || name == "powershell_ise.exe"
-                                    || name == "pwsh.exe"
-                                    || name == "bash.exe"
-                                    || name == "wsl.exe"
-                                    || name == "zsh.exe"
-                                    || name == "fish.exe")
-                                && !shells.contains(&name.to_string())
-                            {
-                                shells.push(name.to_string());
-                                println!("Found terminal shell in PATH: {}", name);
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        shells.extend(
+            known
+                .into_iter()
+                .filter(|shell| which::which(shell).is_ok())
+                .map(String::from),
+        );
     } else {
         // Read /etc/shells for available shells
         if let Ok(contents) = std::fs::read_to_string("/etc/shells") {
