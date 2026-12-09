@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TerminalOutput } from '../types';
 
 const mocks = vi.hoisted(() => ({
@@ -110,6 +110,7 @@ beforeEach(() => {
   mocks.createTerminalProcess.mockResolvedValue({ id: 'p1' });
   mocks.sendProcessInput.mockResolvedValue(undefined);
   mocks.resizeTerminalProcess.mockResolvedValue(undefined);
+  mocks.killTerminalProcess.mockResolvedValue(undefined);
   vi.stubGlobal('window', { addEventListener() {}, removeEventListener() {} });
   vi.stubGlobal(
     'ResizeObserver',
@@ -253,6 +254,85 @@ describe('the cursor position the session gives the backend', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/**
+ * QA-329. Output is linkified a path at a time, so the last stretch of each chunk is held back
+ * in case a path continues in the next one. When the shell then goes quiet nothing comes to push
+ * it out: 60 lines stopped at line 41, with no prompt, until the shell printed again.
+ */
+describe('output held back while looking for file paths', () => {
+  const stdout = (content: string): TerminalOutput => ({
+    process_id: 'p1',
+    output_type: 'stdout',
+    content,
+    timestamp: 't',
+  });
+  const shown = () => mocks.written.join('');
+
+  async function started() {
+    const session = new XtermSession({ tabId: 't1', settings, mode: 'interactive' });
+    await session.mount({} as HTMLElement);
+    mocks.written.length = 0;
+    vi.useFakeTimers();
+    return session;
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('is written out once the shell goes quiet, prompt included', async () => {
+    const session = await started();
+    const lines = 'line of output\n'.repeat(60);
+
+    session.handleOutput(stdout(lines));
+    session.handleOutput(stdout('PS C:\\work> '));
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(shown()).toBe(`${lines}PS C:\\work> `);
+  });
+
+  it('shows a short chunk at once, without waiting for the shell to go quiet', async () => {
+    const session = await started();
+
+    session.handleOutput(stdout('$ '));
+
+    expect(shown()).toBe('$ ');
+  });
+
+  it('writes what it held only once, when more output follows it', async () => {
+    const session = await started();
+
+    session.handleOutput(stdout('a'.repeat(300)));
+    session.handleOutput(stdout('b'.repeat(10)));
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(shown()).toBe('a'.repeat(300) + 'b'.repeat(10));
+  });
+
+  it('keeps a path that continues in the next chunk in one link', async () => {
+    const session = await started();
+    const path = '/home/dev/projects/portal/src/main.rs';
+    const split = path.length - 7;
+
+    session.handleOutput(stdout('x'.repeat(300) + path.slice(0, split)));
+    session.handleOutput(stdout(path.slice(split) + '\n'));
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(shown()).toContain(`\x1b]8;;file://${path}\x07${path}\x1b]8;;\x07`);
+  });
+
+  it('writes nothing to a terminal that was closed meanwhile', async () => {
+    const session = await started();
+
+    session.handleOutput(stdout('a'.repeat(300)));
+    const before = shown();
+    await session.destroy();
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(shown()).toBe(before);
   });
 });
 

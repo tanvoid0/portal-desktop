@@ -6,6 +6,7 @@
 import { invokeClient } from '$lib/utils/invokeClient';
 import type { TerminalProcess, TerminalOutput, CreateProcessRequest } from '../types';
 import { commandHistoryStore, type CommandResult } from '../stores/commandHistoryStore';
+import { commandBlockStore } from '../stores/commandBlockStore';
 import { patternCollector } from '$lib/domains/learning';
 import { subscribeTerminalOutput, ensureTerminalOutputListener } from './terminalOutputBus';
 
@@ -15,9 +16,21 @@ export class TerminalService {
     startTime: number;
     output: string;
     exitCode?: number;
+    /** The shell process it was sent to, when known. */
+    processId?: string;
     /** The shell already reported this command ended and history has it. */
     recorded?: boolean;
   } | null = null;
+
+  /** The last input still on its way to each process; the next one waits for it (QA-336). */
+  private static inputQueues = new Map<string, Promise<void>>();
+
+  /**
+   * Processes being killed on purpose, from the moment the kill is asked for until they are
+   * settled. Their exit event can be handled before the kill call returns, and what they were
+   * running was cut short: it has no outcome to record or learn (QA-337).
+   */
+  private static killing = new Set<string>();
 
   /**
    * Create a new terminal process with full control
@@ -75,6 +88,7 @@ export class TerminalService {
             command: commandLine,
             startTime: Date.now(),
             output: '',
+            processId,
           };
         }
 
@@ -94,13 +108,7 @@ export class TerminalService {
         this.lastCommandLine += input;
       }
 
-      // Send input directly to backend
-      await invokeClient.request('send_terminal_input', {
-        data: {
-          processId,
-          input,
-        },
-      });
+      await this.queueInput(processId, input);
     } catch (error) {
       console.error('Failed to send input:', error);
       throw error;
@@ -108,14 +116,42 @@ export class TerminalService {
   }
 
   /**
+   * Send `input` to the backend after whatever was sent to the process before it has arrived.
+   * The backend takes every call on a task of its own, so calls made without waiting for one
+   * another can reach the shell in any order (QA-336): `echo qa305` ran as `echo qa035`. Every
+   * caller of `sendInput` (keys from xterm, the command bar, Ctrl+C, scripts) comes through here.
+   */
+  private static queueInput(processId: string, input: string): Promise<void> {
+    const send = () =>
+      invokeClient.request<void>('send_terminal_input', { data: { processId, input } });
+    const previous = this.inputQueues.get(processId);
+    const sent = previous ? previous.then(send) : send();
+    // The next input goes out once this one is through, whether it worked or not; its own
+    // caller still gets the error.
+    const done = sent.then(
+      () => {},
+      () => {}
+    );
+    this.inputQueues.set(processId, done);
+    void done.then(() => {
+      if (this.inputQueues.get(processId) === done) this.inputQueues.delete(processId);
+    });
+    return sent;
+  }
+
+  /**
    * Kill process with full cleanup
    */
   static async killProcess(processId: string): Promise<void> {
+    this.killing.add(processId);
     try {
       await invokeClient.request('kill_terminal_process', {
         data: { processId },
       });
+      this.endProcess(processId);
     } catch (error) {
+      // Not killed, so whatever it was running may still end by itself and be recorded.
+      this.killing.delete(processId);
       console.error('Failed to kill process:', error);
       throw error;
     }
@@ -211,6 +247,9 @@ export class TerminalService {
    * Handle process exit and get the actual exit code
    */
   private static async handleProcessExit(processId: string): Promise<void> {
+    // Looked at when the exit arrives and again before recording: the kill that caused it can
+    // return, and settle the process, in between.
+    let killed = this.killing.has(processId);
     try {
       // Get the process to extract tab_id
       const process = await this.getProcess(processId);
@@ -223,22 +262,74 @@ export class TerminalService {
       console.log(`Process ${processId} exited with code:`, exitCode);
 
       // Complete the current command with the real exit code
-      await this.completeCurrentCommand(exitCode ?? undefined, tabId);
+      killed ||= this.killing.has(processId);
+      if (!killed) await this.completeCurrentCommand(exitCode ?? undefined, tabId, processId);
+      this.endProcess(processId, exitCode ?? undefined);
     } catch (error) {
       console.error('Failed to get process exit code:', error);
       // Fallback to output-based detection
       const process = await this.getProcess(processId);
       const tabId = process?.tab_id;
-      await this.completeCurrentCommand(undefined, tabId);
+      killed ||= this.killing.has(processId);
+      if (!killed) await this.completeCurrentCommand(undefined, tabId, processId);
+      this.endProcess(processId);
     }
+  }
+
+  /**
+   * A process is gone (it exited, or was killed, as every session's is when its page is left),
+   * so whatever it was still running will never report its end. Rows and blocks that waited for
+   * that report stop waiting, and a command tracked for it is dropped. Left pending, the next
+   * report from the tab's next shell completed the oldest pending row: the command typed there
+   * was recorded nowhere, and the old one was learned as a success (QA-337).
+   */
+  private static endProcess(processId: string, exitCode?: number): void {
+    this.killing.delete(processId);
+    if (this.currentCommand?.processId === processId) this.currentCommand = null;
+    commandHistoryStore.settleProcess(processId);
+    commandBlockStore.endProcess(processId, exitCode);
   }
 
   private static lastCommandLine: string = '';
 
   /**
+   * Send a command from the command bar: tracked and listed as running first, completed when
+   * the shell reports its end. If it cannot be sent nothing will ever report it, so it is taken
+   * back out rather than left waiting for (and being completed by) the shell's next report; the
+   * error goes to the caller (QA-337).
+   */
+  static async submitCommand(
+    tabId: string,
+    processId: string,
+    command: string,
+    payload: string
+  ): Promise<void> {
+    this.startCommandTracking(command, tabId, processId);
+    const entryId = commandHistoryStore.addEntry(tabId, {
+      command,
+      output: '',
+      duration: 0,
+      running: true,
+      processId,
+    });
+    try {
+      await this.sendInput(processId, payload, tabId);
+    } catch (error) {
+      commandHistoryStore.removeEntry(tabId, entryId);
+      if (
+        this.currentCommand?.processId === processId &&
+        this.currentCommand.command === command.trim()
+      ) {
+        this.currentCommand = null;
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Start tracking a command for history (used by quick commands)
    */
-  static startCommandTracking(command: string, tabId?: string): void {
+  static startCommandTracking(command: string, tabId?: string, processId?: string): void {
     // The text stays out of the console: it can be a command the user asked not to keep.
     console.log('Starting command tracking, tabId:', tabId);
     patternCollector.noteTyped(command);
@@ -246,6 +337,7 @@ export class TerminalService {
       command: command.trim(),
       startTime: Date.now(),
       output: '',
+      processId,
     };
     this.lastCommandLine = command.trim();
   }
@@ -279,11 +371,19 @@ export class TerminalService {
   }
 
   /**
-   * Complete the current command and add it to history
+   * Complete the current command and add it to history. `processId` names the process whose end
+   * this is: a command tracked for another process stays as it is, since it did not end (the
+   * slot is shared by every tab, and a script or one-shot process can exit while a shell has
+   * a command typed into it).
    */
-  static async completeCurrentCommand(exitCode?: number, tabId?: string): Promise<void> {
+  static async completeCurrentCommand(
+    exitCode?: number,
+    tabId?: string,
+    processId?: string
+  ): Promise<void> {
     // console.log('Completing current command:', this.currentCommand?.command, 'tabId:', tabId);
     const current = this.currentCommand;
+    if (current && processId && current.processId && current.processId !== processId) return;
     if (current) {
       // Taken off the shared slot before anything awaits: learning below can take a
       // while, and a command started in the meantime must not be wiped when it ends.
@@ -305,6 +405,7 @@ export class TerminalService {
             output: current.output,
             exitCode: detectedExitCode,
             duration,
+            processId: current.processId,
           });
         }
         await this.learnCommand(current.command, detectedExitCode);

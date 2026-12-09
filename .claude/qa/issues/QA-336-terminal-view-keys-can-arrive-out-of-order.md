@@ -1,7 +1,7 @@
 ---
 id: QA-336
 title: "Keys typed in the Terminal view can reach the shell out of order, so a different command runs"
-status: open
+status: fixed
 severity: major
 kind: bug
 area: terminal
@@ -38,7 +38,13 @@ manual - steps above
 
 ## Fix
 
-<!-- coder -->
+Cause: every key was its own `send_terminal_input` invoke, started without waiting for the one before, and the backend runs each invoke on a task of its own, so under load two keys could reach the PTY writer in the other order. The Rust side cannot repair that (it has no sequence), so the order has to be kept before the call.
+
+Change: `TerminalService.sendInput` (`terminalService.ts`) now sends through a per-process queue (`queueInput`): an input goes out once the one before it for that process has been answered, whether that one worked or not; each caller still gets its own result and error, and the queue entry is dropped when it drains. Every sender goes through `sendInput` (xterm keys and Ctrl+C, the command bar, `sendCommand`, the script runner), so one place covers them. No Rust change, no RPC change.
+
+Test: `terminalService.test.ts`, "input sent to a process" (keys with uneven transit times arrive in typing order, a failed key does not stop the ones after it, one process does not wait for another, an idle queue sends at once). The order test failed before the change with `3, 5, 0`.
+
+Checks: vitest `src/lib/domains/terminal` (187 passed), `pnpm check`, `pnpm lint`. Not run live: re-type the 28 lines under CPU load in a Git Bash Terminal view and compare what ran with what was typed (screen and learning activity).
 
 ## Verification
 

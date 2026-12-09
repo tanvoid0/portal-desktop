@@ -348,3 +348,59 @@ describe('startShellIntegrationListener', () => {
     expect(listen).toHaveBeenCalledTimes(2);
   });
 });
+
+/** QA-337. A process that ended will not report the commands it was still running. */
+describe('endProcess', () => {
+  async function fresh() {
+    vi.resetModules();
+    return (await import('./commandBlockStore')).commandBlockStore;
+  }
+  const running = (processId: string | undefined, command = 'sleep 6') => ({
+    command,
+    output: '',
+    source: 'pty' as const,
+    status: 'running' as const,
+    processId,
+  });
+
+  it('stops the blocks the process was running from spinning, as failed when no code is known', async () => {
+    const store = await fresh();
+    store.addBlock('t1', running('p1'));
+
+    store.endProcess('p1');
+
+    expect(store.getBlocksForTab('t1')[0]).toMatchObject({ status: 'failed' });
+    expect(store.getBlocksForTab('t1')[0].exitCode).toBeUndefined();
+  });
+
+  it('takes the shell exit code when there is one', async () => {
+    const store = await fresh();
+    store.addBlock('t1', running('p1', 'exit'));
+    store.addBlock('t2', running('p2', 'exit'));
+
+    store.endProcess('p1', 0);
+    store.endProcess('p2', 3);
+
+    expect(store.getBlocksForTab('t1')[0]).toMatchObject({ status: 'completed', exitCode: 0 });
+    expect(store.getBlocksForTab('t2')[0]).toMatchObject({ status: 'failed', exitCode: 3 });
+  });
+
+  it('leaves other processes, finished blocks and AI blocks alone, and tells nobody when nothing changed', async () => {
+    const store = await fresh();
+    store.addBlock('t1', running('p2'));
+    store.addBlock('t1', { ...running('p1', 'done'), status: 'completed', exitCode: 0 });
+    store.addBlock('t1', { ...running(undefined, '/ai why'), source: 'ai' });
+    const seen = vi.fn();
+    store.subscribeToBlocks('t1', seen);
+    seen.mockClear();
+
+    store.endProcess('p1');
+
+    expect(seen).not.toHaveBeenCalled();
+    expect(store.getBlocksForTab('t1').map((b) => [b.command, b.status])).toEqual([
+      ['/ai why', 'running'],
+      ['done', 'completed'],
+      ['sleep 6', 'running'],
+    ]);
+  });
+});

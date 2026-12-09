@@ -32,6 +32,8 @@ export interface CommandHistoryEntry {
   intercepted?: boolean;
   /** Submitted from the command bar and not yet reported finished. Memory only, never stored. */
   running?: boolean;
+  /** The shell process it was sent to; only that shell can report it finished. Memory only, never stored. */
+  processId?: string;
 }
 
 export interface CommandHistoryState {
@@ -47,6 +49,8 @@ export interface CommandResult {
   output: string;
   exitCode?: number;
   duration?: number;
+  /** The shell process that ran it, when known: it only completes rows sent to that process. */
+  processId?: string;
 }
 
 const initialState: CommandHistoryState = {
@@ -299,6 +303,19 @@ function createCommandHistoryStore() {
     scheduleSave(tabId);
   }
 
+  /** Takes an entry out, e.g. a command that was listed as running and could not be sent. */
+  function removeEntry(tabId: string, id: string) {
+    if (dropped.has(tabId)) return;
+    update((state) => ({
+      ...state,
+      entries: {
+        ...state.entries,
+        [tabId]: (state.entries[tabId] ?? []).filter((entry) => entry.id !== id),
+      },
+    }));
+    scheduleSave(tabId);
+  }
+
   /** Entries still `running` long after they were submitted will never be reported: stop waiting for them. */
   function expireStaleRunning(tabId: string) {
     const cutoff = Date.now() - STALE_RUNNING_MS;
@@ -319,12 +336,33 @@ function createCommandHistoryStore() {
   }
 
   /**
+   * The shell process ended (it exited or was killed): what was sent to it and never reported
+   * finished will not be, so those entries stop waiting. The exit code stays unknown. Memory
+   * only, so nothing is saved for this.
+   */
+  function settleProcess(processId: string) {
+    const waiting = (entry: CommandHistoryEntry) => entry.running && entry.processId === processId;
+    if (!Object.values(get(store).entries).some((entries) => entries.some(waiting))) return;
+    update((state) => ({
+      ...state,
+      entries: Object.fromEntries(
+        Object.entries(state.entries).map(([tabId, entries]) => [
+          tabId,
+          entries.map((entry) => (waiting(entry) ? { ...entry, running: false } : entry)),
+        ])
+      ),
+    }));
+  }
+
+  /**
    * A command ended. Completes the entry added when it was submitted, the oldest one first
    * (commands run in order), or adds one for a command typed straight into the terminal.
    *
    * The entry for the same text is preferred. With `anyPending` (the shell itself reported the
    * end, and it may word the command differently: `grep x` for `ls | grep x`, a multi-line
    * paste) the oldest submitted entry is completed otherwise, keeping the text the user sent.
+   * A result that names its process leaves alone the entries sent to another one: that shell
+   * is not the one that will report them (QA-337).
    * Returns the entry that was completed or added, if any.
    */
   function recordCompleted(
@@ -341,6 +379,7 @@ function createCommandHistoryStore() {
     for (let i = tabEntries.length - 1; i >= 0; i--) {
       const entry = tabEntries[i];
       if (!entry.running) continue;
+      if (result.processId && entry.processId && entry.processId !== result.processId) continue;
       oldestPending ??= entry;
       if (entry.command.trim() === command) {
         oldestSame = entry;
@@ -435,7 +474,11 @@ function createCommandHistoryStore() {
 
     updateEntry,
 
+    removeEntry,
+
     recordCompleted,
+
+    settleProcess,
 
     getTabHistory: (tabId: string): CommandHistoryEntry[] => {
       return get(store).entries[tabId] || [];

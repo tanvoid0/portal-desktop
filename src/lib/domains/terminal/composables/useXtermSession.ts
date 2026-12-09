@@ -19,6 +19,13 @@ import { commandBlockStore } from '../stores/commandBlockStore';
 
 export type XtermSessionMode = 'interactive' | 'oneshot' | 'display';
 
+/**
+ * How long output may be quiet before the stretch held back for path links is written anyway.
+ * Without it the last 256 characters of a burst, prompt included, stay unseen until the shell
+ * prints again (QA-329).
+ */
+export const OSC8_IDLE_FLUSH_MS = 50;
+
 export interface XtermSessionOptions {
   tabId: string;
   settings: TerminalConfig;
@@ -47,6 +54,7 @@ export class XtermSession {
   outputBuffer = '';
 
   private osc8Tail = '';
+  private osc8FlushTimer: ReturnType<typeof setTimeout> | null = null;
   private sessionSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private resizeHandler: (() => void) | null = null;
   private resizeObserver: ResizeObserver | null = null;
@@ -268,12 +276,7 @@ export class XtermSession {
     }
 
     if (output.output_type === 'exit') {
-      const flushed = injectOsc8Links('', this.osc8Tail, {
-        maxTailChars: 256,
-        flush: true,
-      });
-      this.osc8Tail = '';
-      if (flushed.transformed) this.terminal.write(flushed.transformed);
+      this.flushOsc8Tail();
 
       // Report the real exit code from the backend rather than always null.
       const processId = this.currentProcess?.id;
@@ -284,9 +287,28 @@ export class XtermSession {
       } else {
         this.opts.onComplete?.(null, this.outputBuffer);
       }
+    } else {
+      this.armOsc8Flush();
     }
 
     this.scheduleSessionSave();
+  }
+
+  /** Writes what is held back for path links, linkified as far as it goes. */
+  private flushOsc8Tail(): void {
+    if (this.osc8FlushTimer) clearTimeout(this.osc8FlushTimer);
+    this.osc8FlushTimer = null;
+    const flushed = injectOsc8Links('', this.osc8Tail, { maxTailChars: 256, flush: true });
+    this.osc8Tail = '';
+    if (flushed.transformed) this.terminal?.write(flushed.transformed);
+  }
+
+  /** Output going quiet with something still held back writes it out after a short wait. */
+  private armOsc8Flush(): void {
+    if (this.osc8FlushTimer) clearTimeout(this.osc8FlushTimer);
+    this.osc8FlushTimer = null;
+    if (!this.osc8Tail) return;
+    this.osc8FlushTimer = setTimeout(() => this.flushOsc8Tail(), OSC8_IDLE_FLUSH_MS);
   }
 
   private scheduleSessionSave() {
@@ -370,6 +392,9 @@ export class XtermSession {
     }
     this.resizeObserver?.disconnect();
     if (this.sessionSaveTimer) clearTimeout(this.sessionSaveTimer);
+    if (this.osc8FlushTimer) clearTimeout(this.osc8FlushTimer);
+    this.osc8FlushTimer = null;
+    this.osc8Tail = '';
 
     try {
       if (this.terminal && this.isTauri) await this.saveSession();

@@ -461,6 +461,36 @@ function createCommandBlockStore() {
       });
     },
 
+    /**
+     * The process ended (it exited or was killed): the commands it was still running will not
+     * report their end, so their blocks stop spinning. Without an exit code a block counts as
+     * failed: it was cut short.
+     */
+    endProcess(processId: string, exitCode?: number) {
+      const waiting = (b: CapturedCommand) =>
+        b.processId === processId && b.source === 'pty' && b.status === 'running';
+      update((state) => {
+        const blocksByTab = { ...state.blocksByTab };
+        let changed = false;
+        for (const [tabId, blocks] of Object.entries(state.blocksByTab)) {
+          if (!blocks.some(waiting)) continue;
+          changed = true;
+          const next = blocks.map((b) =>
+            waiting(b)
+              ? {
+                  ...b,
+                  exitCode,
+                  status: exitCode === 0 ? ('completed' as const) : ('failed' as const),
+                }
+              : b
+          );
+          blocksByTab[tabId] = next;
+          notifyTab(tabId, next);
+        }
+        return changed ? { ...state, blocksByTab } : state;
+      });
+    },
+
     captureReadonlyResult(
       tabId: string,
       result: TerminalCommand | { command: string; output?: string; exitCode?: number }

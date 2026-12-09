@@ -204,7 +204,9 @@ export class ScriptRunnerState {
         instance.outputUnsubscribe = this.outputUnsubscribe;
       }
 
-      TerminalService.startCommandTracking(this.command, tabId);
+      // With its process, so that stopping the script drops it instead of the kill's exit
+      // recording it and learning it as a success (QA-337).
+      TerminalService.startCommandTracking(this.command, tabId, process.id);
 
       // sudo/admin is already included in the command if requires_sudo is true
       await TerminalService.sendInput(process.id, `${this.command}\n`);

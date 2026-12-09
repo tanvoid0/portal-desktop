@@ -695,3 +695,75 @@ describe('closing a tab', () => {
     );
   });
 });
+
+/** QA-337. A report completes only what was sent to the shell that made it. */
+describe('commands sent to a shell that went away', () => {
+  const sent = (
+    store: Awaited<ReturnType<typeof freshStore>>['commandHistoryStore'],
+    processId?: string
+  ) =>
+    store.addEntry('t1', { command: 'sleep 6', output: '', duration: 0, running: true, processId });
+
+  it('are not completed by a report from another shell', async () => {
+    const { commandHistoryStore: store } = await freshStore();
+    const id = sent(store, 'p1');
+
+    store.recordCompleted(
+      't1',
+      { command: 'echo typed', output: '', exitCode: 0, processId: 'p2' },
+      { anyPending: true }
+    );
+
+    expect(store.getEntry('t1', id)?.running).toBe(true);
+    expect(store.getTabHistory('t1').map((e) => e.command)).toEqual(['echo typed', 'sleep 6']);
+  });
+
+  it('are not completed by a report of the same text from another shell either', async () => {
+    const { commandHistoryStore: store } = await freshStore();
+    const id = sent(store, 'p1');
+
+    store.recordCompleted('t1', { command: 'sleep 6', output: '', exitCode: 0, processId: 'p2' });
+
+    expect(store.getEntry('t1', id)?.running).toBe(true);
+    expect(store.getTabHistory('t1')).toHaveLength(2);
+  });
+
+  it('are completed by a report that names no process, as before', async () => {
+    const { commandHistoryStore: store } = await freshStore();
+    const id = sent(store, 'p1');
+
+    store.recordCompleted('t1', { command: 'sleep 6', output: '', exitCode: 0 });
+
+    expect(store.getEntry('t1', id)).toMatchObject({ running: false, exitCode: 0 });
+  });
+
+  it('stop waiting when their shell is settled, in every tab, and no other shell does', async () => {
+    const { commandHistoryStore: store } = await freshStore();
+    const mine = sent(store, 'p1');
+    const theirs = sent(store, 'p2');
+    const elsewhere = store.addEntry('t2', {
+      command: 'ls',
+      output: '',
+      duration: 0,
+      running: true,
+      processId: 'p1',
+    });
+
+    store.settleProcess('p1');
+
+    expect(store.getEntry('t1', mine)?.running).toBe(false);
+    expect(store.getEntry('t2', elsewhere)?.running).toBe(false);
+    expect(store.getEntry('t1', theirs)?.running).toBe(true);
+  });
+
+  it('are not saved with the process they were sent to', async () => {
+    const { commandHistoryStore: store } = await freshStore();
+    sent(store, 'p1');
+    await vi.advanceTimersByTimeAsync(2000);
+    await settle();
+
+    const saved = callsTo('save_command_history')[0][1].data.entries[0];
+    expect(saved).not.toHaveProperty('processId');
+    expect(saved).not.toHaveProperty('process_id');
+  });
+});

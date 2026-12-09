@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TerminalOutput } from '../types';
 
 const { request, collectCommandPattern, listen } = vi.hoisted(() => ({
   request: vi.fn(),
@@ -339,5 +340,363 @@ describe('creating a process', () => {
 
     expect(request).not.toHaveBeenCalledWith('create_terminal_process', expect.anything());
     expect(logged).toHaveBeenCalled();
+  });
+});
+
+/**
+ * QA-336. Each key was its own `send_terminal_input` invoke, started without waiting for the one
+ * before, and the backend takes every invoke on a task of its own: on a busy machine `echo qa305`
+ * reached the shell as `echo qa035`.
+ */
+describe('input sent to a process', () => {
+  type Send = { data: { processId: string; input: string } };
+  /** How long each key takes to get to the shell, by what it types: a busy machine is uneven. */
+  let transit: Record<string, number>;
+  let arrived: string[];
+
+  beforeEach(() => {
+    transit = {};
+    arrived = [];
+    request.mockImplementation(async (command: string, config?: Send) => {
+      if (command !== 'send_terminal_input' || !config) return [];
+      const { processId, input } = config.data;
+      if (input === 'bad') throw new Error('write failed');
+      await new Promise<void>((resolve) => setTimeout(resolve, transit[input] ?? 0));
+      arrived.push(`${processId}:${input}`);
+    });
+  });
+
+  it('reaches the shell in the order it was typed, however long each key takes', async () => {
+    const { TerminalService } = await fresh();
+    transit = { '0': 30, '3': 0, '5': 10 };
+
+    const sent = ['0', '3', '5'].map((key) => TerminalService.sendInput('p1', key));
+    await vi.advanceTimersByTimeAsync(200);
+    await Promise.all(sent);
+
+    expect(arrived).toEqual(['p1:0', 'p1:3', 'p1:5']);
+  });
+
+  it('goes on with the keys after one that failed, and tells each caller its own result', async () => {
+    const { TerminalService } = await fresh();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const settled = Promise.allSettled(
+      ['a', 'bad', 'c'].map((key) => TerminalService.sendInput('p1', key))
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    const results = await settled;
+
+    expect(arrived).toEqual(['p1:a', 'p1:c']);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected', 'fulfilled']);
+    expect(logged).toHaveBeenCalled();
+  });
+
+  it('does not make one process wait for another', async () => {
+    const { TerminalService } = await fresh();
+    transit = { slow: 100 };
+
+    const sent = [TerminalService.sendInput('p1', 'slow'), TerminalService.sendInput('p2', 'x')];
+    await vi.advanceTimersByTimeAsync(10);
+    expect(arrived).toEqual(['p2:x']);
+
+    await vi.advanceTimersByTimeAsync(200);
+    await Promise.all(sent);
+    expect(arrived).toEqual(['p2:x', 'p1:slow']);
+  });
+
+  it('sends at once when nothing is in flight', async () => {
+    const { TerminalService } = await fresh();
+
+    const first = TerminalService.sendInput('p1', 'a');
+    await vi.advanceTimersByTimeAsync(1);
+    await first;
+    const second = TerminalService.sendInput('p1', 'b');
+    await vi.advanceTimersByTimeAsync(1);
+    await second;
+
+    expect(arrived).toEqual(['p1:a', 'p1:b']);
+  });
+});
+
+/**
+ * QA-337. Leaving the Terminal page tears its sessions down and kills their shells, so a command
+ * still running then never reports its end. Its history row and block stayed pending for good,
+ * and the next report, from the tab's new shell, completed that row instead of adding a row of
+ * its own: the typed command was recorded nowhere and the old one was learned as a success.
+ */
+describe('a command whose shell went away before it finished', () => {
+  /** What TerminalSession does when a command is sent from the command bar. */
+  function submitTo(
+    { TerminalService, store, blocks }: Awaited<ReturnType<typeof fresh>>,
+    command: string,
+    processId: string,
+    tabId = 't1'
+  ) {
+    TerminalService.startCommandTracking(command, tabId, processId);
+    blocks.addBlock(tabId, { command, output: '', source: 'pty', status: 'running', processId });
+    return store.addEntry(tabId, { command, output: '', duration: 0, running: true, processId });
+  }
+
+  const away = 'sleep 6; echo qa305-away-page';
+
+  it('is no longer pending once its shell is killed, and is not learned', async () => {
+    const env = await fresh();
+    const id = submitTo(env, away, 'p1');
+
+    await env.TerminalService.killProcess('p1');
+
+    expect(env.store.getEntry('t1', id)?.running).toBe(false);
+    expect(env.store.getEntry('t1', id)?.exitCode).toBeUndefined();
+    expect(env.blocks.getLatestBlock('t1')).toMatchObject({ command: away, status: 'failed' });
+    expect(collectCommandPattern).not.toHaveBeenCalled();
+  });
+
+  it('is not what the next command typed in the tab is recorded as', async () => {
+    const env = await fresh();
+    const id = submitTo(env, away, 'p1');
+    await env.TerminalService.killProcess('p1');
+
+    // The tab's new shell reports the command typed into its Terminal view.
+    env.TerminalService.recordCompletedCommand('t1', {
+      command: 'echo qa305-typed-after-lost',
+      output: 'qa305-typed-after-lost',
+      exitCode: 0,
+      duration: 3,
+      processId: 'p2',
+    });
+
+    const entries = env.store.getTabHistory('t1');
+    expect(entries.map((e) => [e.command, e.exitCode])).toEqual([
+      ['echo qa305-typed-after-lost', 0],
+      [away, undefined],
+    ]);
+    expect(env.store.getEntry('t1', id)?.running).toBe(false);
+    expect(collectCommandPattern.mock.calls).toEqual([
+      ['echo qa305-typed-after-lost', true, undefined],
+    ]);
+  });
+
+  it('is not completed by a report from another shell, even when nothing said its shell ended', async () => {
+    const env = await fresh();
+    const id = submitTo(env, away, 'p1');
+
+    env.TerminalService.recordCompletedCommand('t1', {
+      command: 'echo typed',
+      output: 'typed',
+      exitCode: 0,
+      processId: 'p2',
+    });
+
+    expect(env.store.getEntry('t1', id)?.running).toBe(true);
+    expect(env.store.getTabHistory('t1').map((e) => e.command)).toEqual(['echo typed', away]);
+    expect(collectCommandPattern.mock.calls.map((c) => c[0])).toEqual(['echo typed']);
+  });
+
+  it('is still completed by its own shell, worded differently or not', async () => {
+    const env = await fresh();
+    const id = submitTo(env, 'ls | grep x', 'p1');
+
+    env.TerminalService.recordCompletedCommand('t1', {
+      command: 'grep x',
+      output: 'x.txt',
+      exitCode: 0,
+      processId: 'p1',
+    });
+
+    expect(env.store.getTabHistory('t1')).toHaveLength(1);
+    expect(env.store.getEntry('t1', id)).toMatchObject({ running: false, exitCode: 0 });
+  });
+
+  it('does not wipe what another tab is tracking when this shell is killed', async () => {
+    const env = await fresh();
+    submitTo(env, away, 'p1', 't1');
+    const other = submitTo(env, 'npm run build', 'p2', 't2');
+
+    await env.TerminalService.killProcess('p1');
+    await env.TerminalService.completeCurrentCommand(0, 't2');
+
+    expect(env.store.getEntry('t2', other)).toMatchObject({ running: false, exitCode: 0 });
+    expect(collectCommandPattern.mock.calls.map((c) => c[0])).toEqual(['npm run build']);
+  });
+
+  it('is settled when the shell exits, with the shell exit code for a block it left running', async () => {
+    const env = await fresh();
+    const bus = await import('./terminalOutputBus');
+    let emit!: (output: TerminalOutput) => void;
+    // An earlier test left the listener registration failing: mocks outlive `resetModules`.
+    vi.mocked(bus.ensureTerminalOutputListener).mockResolvedValue(undefined);
+    vi.mocked(bus.subscribeTerminalOutput).mockImplementation(async (_id, handler) => {
+      emit = handler;
+      return () => {};
+    });
+    request.mockImplementation(async (command: string) => {
+      if (command === 'get_terminal_process') return { id: 'p1', tab_id: 't1' };
+      if (command === 'get_process_exit_code') return 3;
+      return [];
+    });
+    const pending = submitTo(env, 'sleep 100', 'p1');
+    await env.TerminalService.subscribeToOutput('p1', () => {});
+    // Typed straight into the terminal: the shell leaves with it.
+    env.TerminalService.startCommandTracking('exit 3', 't1', 'p1');
+
+    emit({ process_id: 'p1', output_type: 'exit', content: '', timestamp: 't' });
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(env.store.getEntry('t1', pending)?.running).toBe(false);
+    expect(env.blocks.getBlocksForTab('t1')[0]).toMatchObject({ status: 'failed', exitCode: 3 });
+    expect(env.store.getTabHistory('t1').map((e) => [e.command, e.exitCode])).toEqual([
+      ['exit 3', 3],
+      ['sleep 100', undefined],
+    ]);
+  });
+
+  /**
+   * Processes that can report an exit: `exit(id)` is the backend's exit event for one of them,
+   * handled as `TerminalService` handles it (its tab and exit code looked up from the backend).
+   */
+  async function watching(
+    { TerminalService }: Awaited<ReturnType<typeof fresh>>,
+    processes: Record<string, { tab: string; code: number | null }>
+  ) {
+    const bus = await import('./terminalOutputBus');
+    // An earlier test left the listener registration failing: mocks outlive `resetModules`.
+    vi.mocked(bus.ensureTerminalOutputListener).mockResolvedValue(undefined);
+    const handlers = new Map<string, (output: TerminalOutput) => void>();
+    vi.mocked(bus.subscribeTerminalOutput).mockImplementation(async (id, handler) => {
+      handlers.set(id, handler);
+      return () => {};
+    });
+    request.mockImplementation(
+      async (command: string, config?: { data: { processId: string } }) => {
+        const process = config ? processes[config.data.processId] : undefined;
+        if (command === 'get_terminal_process') {
+          return process ? { id: config?.data.processId, tab_id: process.tab } : null;
+        }
+        if (command === 'get_process_exit_code') return process?.code ?? null;
+        return [];
+      }
+    );
+    for (const id of Object.keys(processes)) await TerminalService.subscribeToOutput(id, () => {});
+    return async (id: string) => {
+      handlers.get(id)?.({ process_id: id, output_type: 'exit', content: '', timestamp: 't' });
+      await vi.advanceTimersByTimeAsync(1);
+    };
+  }
+
+  it('is not written into another process own history when that process exits', async () => {
+    const env = await fresh();
+    const exit = await watching(env, {
+      script: { tab: 'script-tab', code: 0 },
+      shell: { tab: 't1', code: null },
+    });
+    // The tab's shell has a command typed into it; a script process ends meanwhile.
+    env.TerminalService.startCommandTracking('echo typed', 't1', 'shell');
+
+    await exit('script');
+
+    expect(env.store.getTabHistory('script-tab')).toEqual([]);
+    expect(collectCommandPattern).not.toHaveBeenCalled();
+    // Still tracked for its own shell.
+    await env.TerminalService.completeCurrentCommand(0, 't1', 'shell');
+    expect(env.store.getTabHistory('t1').map((e) => e.command)).toEqual(['echo typed']);
+    expect(collectCommandPattern.mock.calls.map((c) => c[0])).toEqual(['echo typed']);
+  });
+
+  it('is not recorded or learned when the exit comes while the kill is still going out', async () => {
+    const env = await fresh();
+    const exit = await watching(env, { p1: { tab: 't1', code: 1 } });
+    const id = submitTo(env, away, 'p1');
+    const lookups = request.getMockImplementation()!;
+    let finishKill!: () => void;
+    request.mockImplementation(async (command: string, config?: never) => {
+      if (command === 'kill_terminal_process') {
+        await new Promise<void>((resolve) => (finishKill = resolve));
+        return undefined;
+      }
+      return lookups(command, config);
+    });
+
+    const killing = env.TerminalService.killProcess('p1');
+    await exit('p1');
+    finishKill();
+    await killing;
+
+    expect(env.store.getEntry('t1', id)?.running).toBe(false);
+    expect(env.store.getEntry('t1', id)?.exitCode).toBeUndefined();
+    expect(env.store.getTabHistory('t1')).toHaveLength(1);
+    expect(collectCommandPattern).not.toHaveBeenCalled();
+    expect(env.blocks.getLatestBlock('t1')).toMatchObject({ status: 'failed' });
+  });
+
+  it('is recorded as usual when the kill failed and the process then ended by itself', async () => {
+    const env = await fresh();
+    const exit = await watching(env, { p1: { tab: 't1', code: 0 } });
+    const id = submitTo(env, 'sleep 1', 'p1');
+    const lookups = request.getMockImplementation()!;
+    request.mockImplementation(async (command: string, config?: never) => {
+      if (command === 'kill_terminal_process') throw new Error('access denied');
+      return lookups(command, config);
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(env.TerminalService.killProcess('p1')).rejects.toThrow('access denied');
+    await exit('p1');
+
+    expect(env.store.getEntry('t1', id)).toMatchObject({ running: false, exitCode: 0 });
+    expect(collectCommandPattern.mock.calls.map((c) => c[0])).toEqual(['sleep 1']);
+  });
+});
+
+/**
+ * A command sent from the command bar is listed as running before it is sent. When it cannot
+ * be sent nothing will ever report it, and the row would wait for, and be completed by, the
+ * shell's next report (QA-337, review).
+ */
+describe('a command that could not be sent', () => {
+  const sendFails = () =>
+    request.mockImplementation(async (command: string) => {
+      if (command === 'send_terminal_input') throw new Error('No stdin handle found for process');
+      return [];
+    });
+
+  it('is not left in history waiting, and says why to its caller', async () => {
+    const { TerminalService, store } = await fresh();
+    sendFails();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const sent = TerminalService.submitCommand('t1', 'p1', 'ls', 'ls\r\n');
+    await expect(sent).rejects.toThrow('No stdin handle found');
+
+    expect(store.getTabHistory('t1')).toEqual([]);
+    expect(logged).toHaveBeenCalled();
+  });
+
+  it('is not what the next report completes, and is not tracked for the exit', async () => {
+    const { TerminalService, store } = await fresh();
+    sendFails();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(TerminalService.submitCommand('t1', 'p1', 'ls', 'ls\r\n')).rejects.toThrow();
+
+    TerminalService.recordCompletedCommand('t1', {
+      command: 'echo typed',
+      output: '',
+      exitCode: 0,
+      processId: 'p1',
+    });
+    await TerminalService.completeCurrentCommand(0, 't1', 'p1');
+
+    expect(store.getTabHistory('t1').map((e) => e.command)).toEqual(['echo typed']);
+    expect(collectCommandPattern.mock.calls.map((c) => c[0])).toEqual(['echo typed']);
+  });
+
+  it('is listed as running once it is sent', async () => {
+    const { TerminalService, store } = await fresh();
+
+    await TerminalService.submitCommand('t1', 'p1', 'ls', 'ls\r\n');
+
+    expect(store.getTabHistory('t1')).toMatchObject([
+      { command: 'ls', running: true, processId: 'p1' },
+    ]);
   });
 });
