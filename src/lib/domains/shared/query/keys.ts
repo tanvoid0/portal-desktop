@@ -20,6 +20,7 @@ export const queryKeys = {
   },
   actions: {
     workflowRun: (runId: string) => ['actions', 'workflow-run', runId] as const,
+    recentRuns: ['actions', 'recent-runs'] as const,
   },
   github: {
     status: ['github', 'status'] as const,

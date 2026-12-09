@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -39,11 +39,15 @@ use uuid::Uuid;
 const READER_IDLE_GRACE: Duration = Duration::from_secs(3);
 /// The most [`drain_log_readers`] waits in all, however busy the readers are.
 const READER_DRAIN_CAP: Duration = Duration::from_secs(30);
-/// A [`LogReader`] writes its pending lines to the DB when this many have
+/// A step's log writer saves its pending lines to the DB when this many have
 /// piled up, or when the oldest has waited [`LOG_FLUSH_EVERY`]. Each write
 /// rewrites the whole step blob, so one write per line was the hot spot.
 const LOG_FLUSH_LINES: usize = 64;
 const LOG_FLUSH_EVERY: Duration = Duration::from_millis(250);
+/// Lines queued between a step's [`LogReader`]s and its log writer. Full, a
+/// reader waits, so a process printing faster than the DB saves is slowed
+/// (its pipe fills) rather than buffered without bound.
+const LOG_QUEUE_LINES: usize = 1024;
 
 /// A non-long-running step with no explicit `timeout` is killed after this many
 /// seconds, so a process that finishes its work but never exits (e.g.
@@ -1011,7 +1015,14 @@ impl ExecutionService {
         }
 
         let lines_read = Arc::new(AtomicUsize::new(0));
-        let mut readers = Vec::new();
+        // One writer for both streams, so the stored log keeps the order the lines were read in.
+        let (lines, queued) = mpsc::channel(LOG_QUEUE_LINES);
+        let mut readers = vec![spawn_log_writer(
+            self.execution_repo.clone(),
+            execution_id.to_string(),
+            step_id.to_string(),
+            queued,
+        )];
         let reader = |stream| LogReader {
             repo: self.execution_repo.clone(),
             execution_id: execution_id.to_string(),
@@ -1019,6 +1030,7 @@ impl ExecutionService {
             stream,
             events: events.clone(),
             lines_read: Arc::clone(&lines_read),
+            lines: lines.clone(),
             raw: action,
         };
         if let Some(stdout) = stdout {
@@ -1027,6 +1039,8 @@ impl ExecutionService {
         if let Some(stderr) = stderr {
             readers.push(reader("stderr").spawn(stderr));
         }
+        // The writer ends once the readers (the only senders left) have.
+        drop(lines);
 
         if long_running {
             return Ok(StepRunOutcome::LongRunning);
@@ -1758,12 +1772,13 @@ fn tick_payload(mut exec: Value) -> Value {
 }
 
 /// Copies one of a step's output pipes into its log, line by line. Lines are
-/// emitted live but written to the DB in batches ([`LOG_FLUSH_LINES`] /
-/// [`LOG_FLUSH_EVERY`]); the last batch is written at EOF, which
-/// [`drain_log_readers`] waits for before the step is finalized.
-/// stdout and stderr batch independently, so stored logs may interleave the two
-/// streams within one 250 ms batch (live events stay ordered).
-/// ponytail: a cancel aborts the reader, losing up to one unflushed batch.
+/// emitted live and queued for the step's [`spawn_log_writer`], which saves them
+/// to the DB in batches; the last batch is saved once every reader has reached
+/// EOF, which [`drain_log_readers`] waits for before the step is finalized.
+/// stdout and stderr share one writer, so the stored log keeps the order the
+/// lines were read in (a writer per stream put one stream's batch ahead of the
+/// other's earlier lines, QA-216).
+/// ponytail: a cancel aborts the reader and the writer, losing up to one unflushed batch.
 struct LogReader {
     repo: ExecutionRepository,
     execution_id: String,
@@ -1772,8 +1787,47 @@ struct LogReader {
     events: Arc<dyn EventSink>,
     /// Shared by the step's readers; [`drain_log_readers`] watches it.
     lines_read: Arc<AtomicUsize>,
+    /// To the step's log writer, one sender per reader.
+    lines: mpsc::Sender<String>,
     /// Store lines as read, without the `[stderr] ` prefix (an action's log).
     raw: bool,
+}
+
+/// Saves a step's log lines, in the order they were queued, in batches of
+/// [`LOG_FLUSH_LINES`] or whatever has waited [`LOG_FLUSH_EVERY`]. Runs until
+/// every sender is gone, then saves the rest.
+fn spawn_log_writer(
+    repo: ExecutionRepository,
+    execution_id: String,
+    step_id: String,
+    mut queued: mpsc::Receiver<String>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut pending: Vec<String> = Vec::new();
+        let mut flush_at: Option<tokio::time::Instant> = None;
+        loop {
+            tokio::select! {
+                line = queued.recv() => {
+                    let Some(line) = line else { break };
+                    pending.push(line);
+                    flush_at.get_or_insert_with(|| tokio::time::Instant::now() + LOG_FLUSH_EVERY);
+                    if pending.len() < LOG_FLUSH_LINES {
+                        continue;
+                    }
+                }
+                _ = async move {
+                    match flush_at {
+                        Some(t) => tokio::time::sleep_until(t).await,
+                        None => std::future::pending().await,
+                    }
+                } => {}
+            }
+            write_step_logs(&repo, &execution_id, &step_id, &pending).await;
+            pending.clear();
+            flush_at = None;
+        }
+        write_step_logs(&repo, &execution_id, &step_id, &pending).await;
+    })
 }
 
 /// Reads up to and including the next LF or CR, so a progress bar redrawn
@@ -1819,24 +1873,10 @@ impl LogReader {
             let mut pipe = BufReader::new(pipe);
             let mut buf = Vec::new();
             let mut after_cr = false;
-            let mut pending: Vec<String> = Vec::new();
-            let mut flush_at: Option<tokio::time::Instant> = None;
             loop {
-                // read_segment is cancel-safe: a partial line stays in `buf`.
-                let n = tokio::select! {
-                    r = read_segment(&mut pipe, &mut buf, &mut after_cr) => r.unwrap_or(0),
-                    _ = async move {
-                        match flush_at {
-                            Some(t) => tokio::time::sleep_until(t).await,
-                            None => std::future::pending().await,
-                        }
-                    } => {
-                        write_step_logs(&self.repo, &self.execution_id, &self.step_id, &pending).await;
-                        pending.clear();
-                        flush_at = None;
-                        continue;
-                    }
-                };
+                let n = read_segment(&mut pipe, &mut buf, &mut after_cr)
+                    .await
+                    .unwrap_or(0);
                 if n == 0 {
                     break;
                 }
@@ -1854,22 +1894,16 @@ impl LogReader {
                         line,
                         self.stream,
                     );
-                    pending.push(if self.raw {
+                    let stored = if self.raw {
                         line.to_string()
                     } else {
                         format_log_line(line, self.stream)
-                    });
-                    flush_at.get_or_insert_with(|| tokio::time::Instant::now() + LOG_FLUSH_EVERY);
-                    if pending.len() >= LOG_FLUSH_LINES {
-                        write_step_logs(&self.repo, &self.execution_id, &self.step_id, &pending)
-                            .await;
-                        pending.clear();
-                        flush_at = None;
-                    }
+                    };
+                    // Err: the writer was aborted (a cancel); the lines go nowhere, as before.
+                    let _ = self.lines.send(stored).await;
                 }
                 buf.clear();
             }
-            write_step_logs(&self.repo, &self.execution_id, &self.step_id, &pending).await;
         })
     }
 }
@@ -2337,21 +2371,14 @@ mod tests {
             .await
             .unwrap();
         let lines_read = Arc::new(AtomicUsize::new(0));
-        let reader = LogReader {
-            repo: svc.execution_repo.clone(),
-            execution_id: "e".into(),
-            step_id: "a".into(),
-            stream: "stdout",
-            events: Arc::new(Quiet),
-            lines_read: Arc::clone(&lines_read),
-            raw: false,
-        }
-        .spawn(pipe);
+        let (lines, queued) = mpsc::channel(LOG_QUEUE_LINES);
+        let writer = spawn_log_writer(svc.execution_repo.clone(), "e".into(), "a".into(), queued);
+        let reader = log_reader(&svc, "stdout", &lines, &lines_read).spawn(pipe);
         let (_cancel_tx, mut cancel_rx) = watch::channel(false);
         let drained = tokio::time::timeout(
             // Only has to be finite: without the idle give-up this never ends.
             READER_IDLE_GRACE * 20,
-            drain_log_readers(vec![reader], &lines_read, &mut cancel_rx),
+            drain_log_readers(vec![writer, reader], &lines_read, &mut cancel_rx),
         )
         .await;
         assert!(drained.is_ok(), "drain waited on a pipe that never closes");
@@ -2362,6 +2389,54 @@ mod tests {
             .await
             .expect("reader was aborted: write end got a broken pipe");
         expect_logs(&svc, &["one", "two", "late"]).await;
+    }
+
+    fn log_reader(
+        svc: &ExecutionService,
+        stream: &'static str,
+        lines: &mpsc::Sender<String>,
+        lines_read: &Arc<AtomicUsize>,
+    ) -> LogReader {
+        LogReader {
+            repo: svc.execution_repo.clone(),
+            execution_id: "e".into(),
+            step_id: "a".into(),
+            stream,
+            events: Arc::new(Quiet),
+            lines_read: Arc::clone(lines_read),
+            lines: lines.clone(),
+            raw: false,
+        }
+    }
+
+    /// stdout and stderr are read by separate tasks; their lines are stored in
+    /// the order they arrived, not one stream's batch ahead of the other's
+    /// earlier lines (QA-216: the failure text led the log it came from).
+    #[tokio::test]
+    async fn stdout_and_stderr_lines_are_stored_in_arrival_order() {
+        use tokio::io::AsyncWriteExt;
+        let (svc, _dir) = service_with_execution().await;
+        let (mut out_w, out_r) = tokio::io::duplex(64);
+        let (mut err_w, err_r) = tokio::io::duplex(64);
+        let lines_read = Arc::new(AtomicUsize::new(0));
+        let (lines, queued) = mpsc::channel(LOG_QUEUE_LINES);
+        let writer = spawn_log_writer(svc.execution_repo.clone(), "e".into(), "a".into(), queued);
+        let out = log_reader(&svc, "stdout", &lines, &lines_read).spawn(out_r);
+        let err = log_reader(&svc, "stderr", &lines, &lines_read).spawn(err_r);
+        drop(lines);
+
+        // Alternating, well inside one flush window.
+        for (i, line) in ["one", "two", "three", "four"].into_iter().enumerate() {
+            let pipe = if i % 2 == 0 { &mut out_w } else { &mut err_w };
+            pipe.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        drop((out_w, err_w));
+        for h in [out, err, writer] {
+            h.await.unwrap();
+        }
+        // The pipeline format prefixes stderr; the order is what is under test.
+        expect_logs(&svc, &["one", "[stderr] two", "three", "[stderr] four"]).await;
     }
 
     /// Step "a"'s log reaches `want`. Waits rather than sleeping a fixed time:

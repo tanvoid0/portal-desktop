@@ -24,12 +24,16 @@ import { confirmDeleteProject } from '$lib/domains/projects/utils/deleteProject'
 import {
   getProjectCommand,
   commandKindLabel,
+  type FailedRun,
   type ProjectCommandKind,
 } from '$lib/domains/projects/utils/projectCommandRunner';
 import { toast } from '$lib/utils/toast';
 import { deploymentActions } from '$lib/domains/deployments/stores/deploymentStore';
 import { loadDeployConfig, buildCreateRequest } from '$lib/domains/deployments/utils/deployConfig';
 import { actions } from '$lib/domains/actions';
+import { failureLine } from '$lib/domains/actions/failure';
+import { getRecentRuns } from '$lib/domains/actions/runsService';
+import { isSupersededRun } from '$lib/domains/actions/supersededRun';
 import { createProjectMovesQuery } from '$lib/domains/projects/queries/projectMoveQueries';
 import { findActiveMove } from '$lib/domains/projects/api/projectMoveApi';
 import { createQuery } from '@tanstack/svelte-query';
@@ -93,6 +97,31 @@ export class ProjectDetailState {
   error = $state('');
   refreshing = $state(false);
   runningCommand = $state<ProjectCommandKind | null>(null);
+  // Runs that failed, keyed `<project id>:<command>`: the row says so, with a link to the output.
+  private failedRuns = $state<Record<string, FailedRun>>({});
+  // Only while a row shows a failure: a later passing run of that command, started anywhere
+  // (the Actions tab, a terminal, MCP), retires it.
+  private recentRunsQuery = createQuery(() => ({
+    queryKey: queryKeys.actions.recentRuns,
+    queryFn: () => getRecentRuns(100),
+    enabled: Object.keys(this.failedRuns).length > 0,
+    refetchInterval: 5000,
+  }));
+  failedCommands = $derived.by(() => {
+    const failed: Partial<Record<ProjectCommandKind, FailedRun>> = {};
+    const project = this.project;
+    if (!project) return failed;
+    const runs = this.recentRunsQuery.data ?? [];
+    for (const kind of ['start', 'build', 'test'] as const) {
+      const run = this.failedRuns[`${project.id}:${kind}`];
+      if (!run) continue;
+      // Edited since: that failure is about a command that is gone.
+      if (run.command !== getProjectCommand(project, kind)) continue;
+      if (run.executionId && isSupersededRun(run.executionId, runs)) continue;
+      failed[kind] = run;
+    }
+    return failed;
+  });
   isDeploying = $state(false);
   // True from the confirmed delete until we leave the page; the page shows a loader meanwhile,
   // so the detail query refetching a row that no longer exists never flashes "Project not found".
@@ -355,6 +384,8 @@ export class ProjectDetailState {
     const actionId = kind === 'build' ? 'build' : kind === 'start' ? 'dev' : 'test';
 
     this.runningCommand = kind;
+    const rowKey = `${project.id}:${kind}`;
+    delete this.failedRuns[rowKey];
     try {
       const result = await actions.forProject(project).run(actionId);
       if (result.success) {
@@ -363,8 +394,22 @@ export class ProjectDetailState {
         // A Stop is not a failure; the stopper already said "Run stopped".
         log.info(`${commandKindLabel(kind)} stopped`);
       } else {
-        const err = result.steps.find((s) => s.error)?.error ?? `${commandKindLabel(kind)} failed`;
-        toast.error(err);
+        // Plain words and where to look: the row and the toast carry one line, the run the output.
+        const detail = failureLine(result);
+        const executionId = result.steps.find(
+          (s) => s.status === 'failed' && s.executionId
+        )?.executionId;
+        this.failedRuns[rowKey] = {
+          executionId,
+          detail,
+          command: getProjectCommand(project, kind),
+        };
+        toast.error(`${commandKindLabel(kind)} failed`, detail, {
+          duration: 8000,
+          action: executionId
+            ? { label: 'View output', onClick: () => void goto(`/pipeline-runs/${executionId}`) }
+            : undefined,
+        });
       }
     } catch (err) {
       // Fallback when the actions catalog cannot run it: hand the command to

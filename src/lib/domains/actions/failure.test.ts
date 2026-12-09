@@ -3,9 +3,13 @@ import { buildDefaultActions, npmDefaultCommand } from './defaults';
 import {
   classifyFailure,
   failedActionSource,
+  failureLine,
+  firstErrorLine,
   hardCodedCommandHint,
+  hintParts,
   preflightExcerpt,
   suggestPackageManagerSwitch,
+  summarizeFailure,
   toFailure,
 } from './failure';
 import type {
@@ -345,5 +349,147 @@ describe('failedActionSource', () => {
     expect(failedActionSource(actions, 'ghost')).toBeUndefined();
     expect(failedActionSource(actions, 'testing')).toBeUndefined();
     expect(failedActionSource([], 'test')).toBeUndefined();
+  });
+});
+
+const NPM_RUN =
+  'npm warn Unknown env config "store-dir". This will stop working in the next major version of npm.\n' +
+  '> qa-shop@1.0.0 test\n> node test.js\nrunning 2 tests\n' +
+  'FAIL  total price includes tax\n  expected 120, got 100  (cart.js:14)\nok adds items to the cart\n' +
+  'npm error code ELIFECYCLE\n';
+
+describe('firstErrorLine', () => {
+  it('skips npm warnings and banner lines to the FAIL line', () => {
+    expect(firstErrorLine(NPM_RUN)).toBe('FAIL  total price includes tax');
+  });
+
+  it('prefers a line that opens with the failure over one that mentions "0 failed"', () => {
+    expect(firstErrorLine('5 passed, 0 failed\nError: ENOENT: no such file')).toBe(
+      'Error: ENOENT: no such file'
+    );
+    expect(firstErrorLine('TypeError: x is not a function')).toBe('TypeError: x is not a function');
+  });
+
+  it('falls back to a line that mentions a failure, then to the last line', () => {
+    expect(firstErrorLine('building\nthe build has failed badly\nbye')).toBe(
+      'the build has failed badly'
+    );
+    expect(firstErrorLine('one\ntwo\n')).toBe('two');
+    expect(firstErrorLine('')).toBe('');
+  });
+
+  it('never answers with the runner\'s "Exit code N" line', () => {
+    expect(firstErrorLine('Exit code 1')).toBe('');
+    expect(firstErrorLine('Exit code -1\nbye')).toBe('bye');
+  });
+
+  it('strips colour codes and cuts a long line', () => {
+    expect(firstErrorLine('\x1b[31mFAIL\x1b[0m a')).toBe('FAIL a');
+    expect(firstErrorLine(`FAIL ${'x'.repeat(300)}`, 20)).toHaveLength(20);
+  });
+});
+
+describe('failureLine', () => {
+  it('is the exit code and the line that names the failure, not the output', () => {
+    const r = result({ exitCode: 1, error: `Exit code 1\n${NPM_RUN}` });
+    r.failure = toFailure(r) ?? undefined;
+    expect(failureLine(r)).toBe('Exit code 1 · FAIL  total price includes tax');
+  });
+
+  it('has a plain fallback when nothing is known', () => {
+    expect(failureLine(result({}))).toBe('Action run finished with errors');
+  });
+
+  it('does not say the exit code twice for a step that printed nothing', () => {
+    const r = result({ exitCode: 1, error: 'Exit code 1' });
+    r.failure = toFailure(r) ?? undefined;
+    expect(failureLine(r)).toBe('Exit code 1');
+  });
+});
+
+describe('summarizeFailure', () => {
+  const actions = [
+    { id: 'test', name: 'Test' },
+    { id: 'qa-fan', name: 'Fan' },
+  ];
+  const workflows = [{ id: 'ci', name: 'CI' }];
+  const base = { actionId: 'test', exitCode: 1, outputTail: NPM_RUN };
+
+  it('names the workflow, the step and the exit code', () => {
+    const s = summarizeFailure({ ...base, target: 'ci' }, actions, workflows);
+    expect(s.title).toBe('CI failed at Test (exit 1)');
+    expect(s.line).toBe('FAIL  total price includes tax');
+  });
+
+  it('is just the step when it was run by itself', () => {
+    expect(summarizeFailure({ ...base, target: 'test' }, actions, workflows).title).toBe(
+      'Test failed (exit 1)'
+    );
+  });
+
+  it('names a fanned-out node by its item, and a list of actions by their count', () => {
+    expect(
+      summarizeFailure({ ...base, actionId: 'qa-fan:alpha', target: 'ci' }, actions, workflows)
+        .title
+    ).toBe('CI failed at Fan (alpha) (exit 1)');
+    expect(summarizeFailure({ ...base, target: ['build', 'test'] }, actions, workflows).title).toBe(
+      '2 actions failed at Test (exit 1)'
+    );
+  });
+
+  it('names an action run by itself, also when one of its fanned-out nodes failed', () => {
+    expect(
+      summarizeFailure({ ...base, actionId: 'qa-fan:alpha', target: 'qa-fan' }, actions, workflows)
+        .title
+    ).toBe('Fan (alpha) failed (exit 1)');
+    // A prefix of the id is not the action: `test` did not run `testing`.
+    expect(
+      summarizeFailure({ ...base, actionId: 'testing', target: 'test' }, actions, workflows).title
+    ).toBe('Test failed at testing (exit 1)');
+    // A workflow whose id begins an action's id is still a workflow.
+    expect(
+      summarizeFailure({ ...base, actionId: 'ci:lint', target: 'ci' }, actions, workflows).title
+    ).toBe('CI failed at ci:lint (exit 1)');
+  });
+
+  it('has no line for a step that printed nothing, rather than the exit code again', () => {
+    const s = summarizeFailure(
+      { ...base, target: 'test', outputTail: 'Exit code 1' },
+      actions,
+      workflows
+    );
+    expect(s).toEqual({ title: 'Test failed (exit 1)', line: '' });
+  });
+
+  it('falls back to ids before the catalog has loaded, and omits an unknown exit code', () => {
+    expect(summarizeFailure({ ...base, exitCode: null, target: 'ci' }, [], []).title).toBe(
+      'ci failed at test'
+    );
+  });
+});
+
+describe('hintParts', () => {
+  it('splits a hint at its backticks so commands can be shown as code', () => {
+    expect(hintParts('edit it, or run `pnpm clean --lockfile` then `pnpm install`.')).toEqual([
+      { text: 'edit it, or run ', code: false },
+      { text: 'pnpm clean --lockfile', code: true },
+      { text: ' then ', code: false },
+      { text: 'pnpm install', code: true },
+      { text: '.', code: false },
+    ]);
+  });
+
+  it('leaves a hint without backticks whole', () => {
+    expect(hintParts('plain')).toEqual([{ text: 'plain', code: false }]);
+    expect(hintParts('')).toEqual([]);
+  });
+
+  it('leaves no backtick in any hint the classifier writes', () => {
+    const hint = hardCodedCommandHint(
+      { kind: 'environment', outputTail: 'pnpm lockfile', command: 'pnpm build' },
+      'file'
+    );
+    expect(hint).toBeTruthy();
+    expect(hintParts(hint ?? '').some((p) => p.text.includes('`'))).toBe(false);
   });
 });

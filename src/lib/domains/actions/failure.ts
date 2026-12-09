@@ -4,6 +4,7 @@
  */
 
 import { isJsPackageManager } from '$lib/domains/projects/utils/packageManager';
+import { toTerminalText } from './runOutput';
 import type {
   ActionFailure,
   ActionFailureKind,
@@ -11,6 +12,7 @@ import type {
   ActionSource,
   ActionStepResult,
   UnifiedAction,
+  UnifiedWorkflow,
 } from './types';
 
 const OUTPUT_TAIL_MAX = 8 * 1024;
@@ -133,12 +135,111 @@ export function failedActionSource(
   actions: ReadonlyArray<Pick<UnifiedAction, 'id' | 'source'>>,
   actionId: string
 ): ActionSource | undefined {
+  return catalogEntry(actions, actionId)?.action.source;
+}
+
+/** The catalog action `actionId` names, and for a fanned-out node the item it runs for. */
+function catalogEntry<T extends Pick<UnifiedAction, 'id'>>(
+  actions: ReadonlyArray<T>,
+  actionId: string
+): { action: T; item?: string } | undefined {
   const exact = actions.find((a) => a.id === actionId);
-  if (exact) return exact.source;
+  if (exact) return { action: exact };
   // Longest first: `test:unit:web` is an item of `test:unit`, not of `test`.
-  return actions
+  const parent = actions
     .filter((a) => actionId.startsWith(`${a.id}:`))
-    .sort((a, b) => b.id.length - a.id.length)[0]?.source;
+    .sort((a, b) => b.id.length - a.id.length)[0];
+  return parent && { action: parent, item: actionId.slice(parent.id.length + 1) };
+}
+
+// A line that opens with the failure itself, not a line that merely mentions one ("0 failed").
+const STRONG_ERROR_LINE =
+  /^(?:FAIL\b|ERROR\b|FATAL\b|fatal:|panic\b|error(?:\[|:|\s)|[A-Za-z]*Error\b|npm (?:ERR!|error)|[✗✖×])/i;
+const ERROR_WORD = /\b(?:errors?|fail(?:ed|ure|ures)?|fatal|panic|exception)\b|ERR_/i;
+// The runner's own first line of a failed run's error; a caller shows the exit code itself.
+const EXIT_CODE_LINE = /^Exit code -?\d+$/;
+
+/**
+ * The line of a failed run's output that says what went wrong: the first that opens
+ * with FAIL / error / an `XError`, else the first that mentions one, else the last.
+ * npm's `npm warn` lines and the runner's "Exit code N" line are noise. Empty for
+ * empty output, so a step that exits non-zero and prints nothing repeats nothing.
+ */
+export function firstErrorLine(output: string, max = 140): string {
+  const lines = toTerminalText(output)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !/^npm warn\b/i.test(l) && !EXIT_CODE_LINE.test(l));
+  const line =
+    lines.find((l) => STRONG_ERROR_LINE.test(l)) ??
+    lines.find((l) => ERROR_WORD.test(l)) ??
+    lines.at(-1) ??
+    '';
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/**
+ * What a failed run said, in one line for a toast or a row: the exit code, then the
+ * line of output that names the failure. Never the output itself.
+ */
+export function failureLine(result: ActionRunResult): string {
+  const step = result.steps.find((s) => s.error) ?? result.steps.find((s) => s.status === 'failed');
+  const exit = step?.exitCode != null ? `Exit code ${step.exitCode}` : '';
+  const what = firstErrorLine(result.failure?.outputTail ?? step?.error ?? '');
+  return [exit, what].filter(Boolean).join(' · ') || 'Action run finished with errors';
+}
+
+export interface FailureSummary {
+  /** "CI failed at Test (exit 1)": which run, which step, how it ended. */
+  title: string;
+  /** The line of output that names the failure; empty when there was none. */
+  line: string;
+}
+
+/**
+ * The failure card's heading: names the workflow (or action) that was run and the
+ * step that broke, by their catalog names (ids until the catalog has loaded).
+ */
+export function summarizeFailure(
+  failure: Pick<ActionFailure, 'actionId' | 'target' | 'exitCode' | 'outputTail'>,
+  actions: ReadonlyArray<Pick<UnifiedAction, 'id' | 'name'>>,
+  workflows: ReadonlyArray<Pick<UnifiedWorkflow, 'id' | 'name'>>
+): FailureSummary {
+  const found = catalogEntry(actions, failure.actionId);
+  const step = found
+    ? found.item
+      ? `${found.action.name} (${found.item})`
+      : found.action.name
+    : failure.actionId;
+  const { target } = failure;
+  const workflow = typeof target === 'string' ? workflows.find((w) => w.id === target) : undefined;
+  const ran = Array.isArray(target)
+    ? `${target.length} actions`
+    : (workflow?.name ?? catalogEntry(actions, target)?.action.name ?? target);
+  // Running one action by itself: the step is the whole run, also when it fanned out and
+  // one of its nodes (`<action id>:<item>`) is what failed.
+  const own =
+    typeof target === 'string' &&
+    (target === failure.actionId ||
+      ran === step ||
+      (!workflow && failure.actionId.startsWith(`${target}:`)));
+  const what = own ? `${step} failed` : `${ran} failed at ${step}`;
+  const exit = failure.exitCode != null ? ` (exit ${failure.exitCode})` : '';
+  return { title: what + exit, line: firstErrorLine(failure.outputTail) };
+}
+
+export interface HintPart {
+  text: string;
+  /** Between backticks: a command or file name, shown as code. */
+  code: boolean;
+}
+
+/** A hint's text split at its `backticks`, so the card can show commands as code (QA-332). */
+export function hintParts(hint: string): HintPart[] {
+  return hint
+    .split(/`([^`]+)`/)
+    .map((text, i) => ({ text, code: i % 2 === 1 }))
+    .filter((p) => p.text);
 }
 
 /**

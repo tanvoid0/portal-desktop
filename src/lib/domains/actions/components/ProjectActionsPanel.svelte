@@ -108,10 +108,11 @@
     </div>
   </div>
 
-  {#if a.shownFailure}
+  {#if a.shownFailure && a.shownFailureSummary}
     {@const failure = a.shownFailure}
     <DoctorFailureCard
       {failure}
+      summary={a.shownFailureSummary}
       run={a.doctorRun}
       packageManager={currentPm}
       actionSource={a.shownFailureSource}

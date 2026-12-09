@@ -37,7 +37,7 @@
   import { getErrorMessage } from '$lib/utils/errorMessage';
   import { openExternalUrl } from '$lib/utils/tauri';
   import { copyRunText, isActive, rerun, stopRun } from '../runActions';
-  import { runRequester, toTerminalText } from '../runOutput';
+  import { runErrorNote, runRequester, toTerminalText } from '../runOutput';
   import { linkifyLocalUrls } from '../outputLinks';
   import { createWorkflowRunQuery } from '../queries/workflowRunQueries';
   import WorkflowTree from './WorkflowTree.svelte';
@@ -85,6 +85,8 @@
   const requester = $derived(runRequester(exec?.triggeredBy));
   const text = $derived(toTerminalText(active ? live : (exec?.output ?? '')));
   const segments = $derived(linkifyLocalUrls(text));
+  // The part of the error the output does not already show (QA-216).
+  const errorNote = $derived(runErrorNote(exec?.error, text, exec?.exitCode));
 
   // Load the run, then poll its status + live buffer once a second while it runs.
   $effect(() => {
@@ -194,49 +196,50 @@
   {@const StatusIcon = getExecutionStatusIcon(exec.status)}
   <Card>
     <CardHeader class="space-y-3">
-      <div class="flex items-start justify-between gap-2">
-        <div class="min-w-0">
+      <div class="min-w-0 space-y-1">
+        <div class="flex flex-wrap items-start justify-between gap-2">
           <CardTitle class="text-base">Run details</CardTitle>
-          <CardDescription class="break-all">
-            {exec.workingDirectory ?? '—'}
-          </CardDescription>
-        </div>
-        <div class="flex shrink-0 items-center gap-1">
-          {#if requester}
-            <Badge variant="outline" class="gap-1" title="Requested over MCP">
-              <Robot class="h-3 w-3" />
-              {requester}
-            </Badge>
-          {/if}
-          <Badge
-            variant={getExecutionStatusBadgeVariant(exec.status)}
-            class="gap-1 {getExecutionStatusBadgeClass(exec.status)}"
-          >
-            <StatusIcon
-              class="h-3.5 w-3.5 {getExecutionStatusColor(exec.status)}{active
-                ? ' animate-spin'
-                : ''}"
-            />
-            {exec.status}
-            {#if exec.exitCode != null}· exit {exec.exitCode}{/if}
-          </Badge>
-          {#if showPageLink}
-            <Button
-              variant="ghost"
-              size="sm"
-              class="h-7 px-2"
-              title="Open this run on its own page"
-              href="/pipeline-runs/{exec.id}"
+          <div class="flex shrink-0 items-center gap-1">
+            {#if requester}
+              <Badge variant="outline" class="gap-1" title="Requested over MCP">
+                <Robot class="h-3 w-3" />
+                {requester}
+              </Badge>
+            {/if}
+            <Badge
+              variant={getExecutionStatusBadgeVariant(exec.status)}
+              class="gap-1 {getExecutionStatusBadgeClass(exec.status)}"
             >
-              <OpenPage class="h-3.5 w-3.5" />
-            </Button>
-          {/if}
-          {#if onClose}
-            <Button variant="ghost" size="sm" class="h-7 px-2" title="Close" onclick={onClose}>
-              <Close class="h-3.5 w-3.5" />
-            </Button>
-          {/if}
+              <StatusIcon
+                class="h-3.5 w-3.5 {getExecutionStatusColor(exec.status)}{active
+                  ? ' animate-spin'
+                  : ''}"
+              />
+              {exec.status}
+              {#if exec.exitCode != null}· exit {exec.exitCode}{/if}
+            </Badge>
+            {#if showPageLink}
+              <Button
+                variant="ghost"
+                size="sm"
+                class="h-7 px-2"
+                title="Open this run on its own page"
+                href="/pipeline-runs/{exec.id}"
+              >
+                <OpenPage class="h-3.5 w-3.5" />
+              </Button>
+            {/if}
+            {#if onClose}
+              <Button variant="ghost" size="sm" class="h-7 px-2" title="Close" onclick={onClose}>
+                <Close class="h-3.5 w-3.5" />
+              </Button>
+            {/if}
+          </div>
         </div>
+        <!-- Its own full-width line: beside the badges it wrapped into a narrow column (QA-217). -->
+        <CardDescription class="truncate" title={exec.workingDirectory ?? undefined}>
+          {exec.workingDirectory ?? '—'}
+        </CardDescription>
       </div>
       <div class="flex flex-wrap gap-2">
         {#if active}
@@ -271,19 +274,21 @@
           size="sm"
           variant="ghost"
           class="gap-1"
+          title="Copy the command to the clipboard"
           onclick={() => exec && void copyRunText('command', exec)}
         >
           <Copy class="h-3.5 w-3.5" />
-          Command
+          Copy command
         </Button>
         <Button
           size="sm"
           variant="ghost"
           class="gap-1"
+          title="Copy the run's output to the clipboard"
           onclick={() => exec && void copyRunText('output', exec)}
         >
           <Copy class="h-3.5 w-3.5" />
-          Output
+          Copy output
         </Button>
       </div>
     </CardHeader>
@@ -319,9 +324,9 @@
         </div>
       {/if}
 
-      {#if exec.error}
+      {#if errorNote}
         <pre
-          class="max-h-40 overflow-auto rounded border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-xs whitespace-pre-wrap text-destructive">{exec.error}</pre>
+          class="max-h-40 overflow-auto rounded border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-xs break-words whitespace-pre-wrap text-destructive">{errorNote}</pre>
       {/if}
 
       {#if text.trim()}
@@ -343,7 +348,7 @@
         </div>
       {:else if active}
         <p class="text-xs text-muted-foreground">Running… no output yet.</p>
-      {:else if !exec.error}
+      {:else if !errorNote}
         <p class="text-xs text-muted-foreground">No output captured.</p>
       {/if}
     </CardContent>

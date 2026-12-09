@@ -16,6 +16,30 @@ export function toTerminalText(raw: string): string {
     .join('\n');
 }
 
+/**
+ * What a run's error says that its output does not already show, or null. A failed
+ * action run's error is "Exit code N" plus the last lines it printed (the backend's
+ * `action_failure_message`): the output holds all but the first line, and the status
+ * badge says the exit code. Showing both made the reader compare two copies (QA-216).
+ */
+export function runErrorNote(
+  error: string | null | undefined,
+  output: string,
+  exitCode?: number | null
+): string | null {
+  const printed = new Set(
+    toTerminalText(output)
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+  );
+  const rest = toTerminalText(error ?? '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !printed.has(l) && !(exitCode != null && l === `Exit code ${exitCode}`));
+  return rest.length ? rest.join('\n') : null;
+}
+
 export interface AnsiSpan {
   text: string;
   /** Tailwind classes for the span's colour/weight; '' = inherit. */

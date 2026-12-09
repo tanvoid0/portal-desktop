@@ -13,12 +13,12 @@
   let { result, onOpenExecution }: Props = $props();
 </script>
 
-<SectionCard
-  title="Last run"
-  description="{result.success ? 'Succeeded' : 'Failed'} · {result.cwd}"
-  titleClass="text-base"
-  contentClass="space-y-3"
->
+<!-- A long folder path has no break point of its own and pushed the page sideways (QA-333). -->
+{#snippet summary()}
+  {result.success ? 'Succeeded' : 'Failed'} · <span class="break-all">{result.cwd}</span>
+{/snippet}
+
+<SectionCard title="Last run" description={summary} titleClass="text-base" contentClass="space-y-3">
   {#each result.steps as step (step.actionId + step.name)}
     <div class="space-y-1 rounded border p-2">
       <div class="flex items-center justify-between gap-2 text-sm">
@@ -45,11 +45,11 @@
       {/if}
       {#if step.error}
         <pre
-          class="max-h-32 overflow-auto text-xs whitespace-pre-wrap text-destructive">{step.error}</pre>
+          class="max-h-32 overflow-auto text-xs break-words whitespace-pre-wrap text-destructive">{step.error}</pre>
       {/if}
       {#if step.output?.trim()}
         <pre
-          class="max-h-40 overflow-auto rounded bg-muted px-2 py-1 text-xs whitespace-pre-wrap">{step.output}</pre>
+          class="max-h-40 overflow-auto rounded bg-muted px-2 py-1 text-xs break-words whitespace-pre-wrap">{step.output}</pre>
       {/if}
       {#if step.executionId}
         <Button

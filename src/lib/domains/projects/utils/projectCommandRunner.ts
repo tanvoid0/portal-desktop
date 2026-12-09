@@ -9,6 +9,16 @@ import type { Pipeline } from '$lib/domains/projects/pipelines';
 
 export type ProjectCommandKind = 'build' | 'start' | 'test';
 
+/** The Run of a command that failed, as its Overview row shows it until the next Run. */
+export interface FailedRun {
+  /** The run to open for the output; none when nothing was spawned. */
+  executionId?: string;
+  /** One line: the exit code and the line of output that names the failure. */
+  detail: string;
+  /** The command that ran. Edited since, the failure is about a command that no longer exists. */
+  command?: string;
+}
+
 export function getProjectCommand(project: Project, kind: ProjectCommandKind): string | undefined {
   switch (kind) {
     case 'build':

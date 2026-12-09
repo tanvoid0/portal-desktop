@@ -19,7 +19,12 @@ import {
 } from '$lib/domains/projects/api/projectApi';
 import { coderSession } from '$lib/domains/coder/state/coderSession.svelte.js';
 import { npmDefaultCommand } from '../defaults';
-import { failedActionSource, hardCodedCommandHint } from '../failure';
+import {
+  failedActionSource,
+  failureLine,
+  hardCodedCommandHint,
+  summarizeFailure,
+} from '../failure';
 import { releaseRisk } from '../releaseGuard';
 import { isActive } from '../runActions';
 import { isProjectRun } from '../projectScope';
@@ -104,6 +109,10 @@ export class ProjectActionsState {
     );
     return hint ? { ...failure, hint } : failure;
   });
+  // Names the run and the step that broke, once the catalog is loaded (ids before that).
+  shownFailureSummary = $derived(
+    this.shownFailure && summarizeFailure(this.shownFailure, this.actionsList, this.workflows)
+  );
   genRun = $derived(getGenerateRun(this.project.id));
   genRunning = $derived(
     this.genRun.status === 'generating' ||
@@ -387,16 +396,12 @@ export class ProjectActionsState {
           result.remoteRunId ? `Remote: ${result.remoteRunId}` : undefined
         );
       } else {
-        const failed =
-          result.steps.find((s) => s.error) ?? result.steps.find((s) => s.status === 'failed');
         // Short + auto-dismissing: the failure card / run details carry the output.
-        const err =
-          (failed?.exitCode != null ? `Exit code ${failed.exitCode}` : null) ||
-          failed?.error?.trim().split('\n')[0]?.slice(0, 120) ||
-          'Action run finished with errors';
-        toast.error(typeof target === 'string' ? `${target} failed` : 'Run failed', err, {
-          duration: 5000,
-        });
+        toast.error(
+          typeof target === 'string' ? `${target} failed` : 'Run failed',
+          failureLine(result),
+          { duration: 5000 }
+        );
       }
       await this.loadHistory();
     } catch (err) {

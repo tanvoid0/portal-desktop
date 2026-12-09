@@ -26,6 +26,7 @@
   import type { Project } from '$lib/domains/projects/types';
   import {
     getProjectCommand,
+    type FailedRun,
     type ProjectCommandKind,
   } from '$lib/domains/projects/utils/projectCommandRunner';
 
@@ -34,13 +35,23 @@
   interface Props {
     project: Project;
     runningCommand: ProjectCommandKind | null;
+    /** Commands whose last Run failed: the row says so, and links to the output. */
+    failedRuns?: Partial<Record<ProjectCommandKind, FailedRun>>;
     refreshing?: boolean;
     onRun: (kind: ProjectCommandKind) => void;
     onRedetect: () => void;
     onSaved: () => void | Promise<unknown>;
   }
 
-  let { project, runningCommand, refreshing = false, onRun, onRedetect, onSaved }: Props = $props();
+  let {
+    project,
+    runningCommand,
+    failedRuns = {},
+    refreshing = false,
+    onRun,
+    onRedetect,
+    onSaved,
+  }: Props = $props();
 
   const log = logger.createScoped('ProjectCommands');
 
@@ -219,6 +230,7 @@
                 {#if row.kind && value}
                   {@const kind = row.kind}
                   {@const job = activeJob(kind)}
+                  {@const failed = failedRuns[kind]}
                   {#if job}
                     <Badge variant="secondary" class="gap-1">
                       <Loader2 class="h-3 w-3 animate-spin" />
@@ -244,6 +256,19 @@
                       <Stop class="h-3 w-3" />
                       Stop
                     </Button>
+                  {:else if failed}
+                    <Badge variant="destructive" class="gap-1" title={failed.detail}>Failed</Badge>
+                    {#if failed.executionId}
+                      {@const href = `/pipeline-runs/${failed.executionId}`}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        class="h-7 px-2"
+                        onclick={() => goto(href)}
+                      >
+                        View output
+                      </Button>
+                    {/if}
                   {/if}
                   <Button
                     size="sm"
@@ -305,6 +330,10 @@
             </div>
           {:else if value}
             <p class="rounded bg-muted p-2 font-mono text-sm break-all">{value}</p>
+            {@const failed = row.kind ? failedRuns[row.kind] : undefined}
+            {#if failed && row.kind && !activeJob(row.kind)}
+              <p class="text-xs break-words text-destructive">Last run failed: {failed.detail}</p>
+            {/if}
           {:else}
             <p class="text-sm text-muted-foreground">Not set</p>
           {/if}

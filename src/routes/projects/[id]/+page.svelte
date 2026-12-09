@@ -125,6 +125,7 @@
             <ProjectCommands
               project={currentProject}
               runningCommand={d.runningCommand}
+              failedRuns={d.failedCommands}
               refreshing={d.refreshing}
               onRun={d.handleRunCommand}
               onRedetect={d.handleRedetect}
