@@ -7,6 +7,7 @@
   import {
     createGitHubStatusQuery,
     createGitHubTokenCheckQuery,
+    GitHubConnectPrompt,
     GitHubError,
     githubService,
   } from '$lib/domains/github';
@@ -27,26 +28,7 @@
     repo: 'Repository access',
   };
 
-  let connecting = $state(false);
   let disconnecting = $state(false);
-
-  async function handleConnect() {
-    try {
-      if (!status?.clientIdConfigured) {
-        goto('/settings/github');
-        return;
-      }
-      connecting = true;
-      await githubService.connectWithDeviceFlow();
-      toast.success('GitHub connected');
-      await statusQuery.refetch();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to connect GitHub';
-      toast.error(message);
-    } finally {
-      connecting = false;
-    }
-  }
 
   async function handleDisconnect() {
     try {
@@ -80,11 +62,6 @@
           <Unplug class="mr-2 h-4 w-4" />
           Disconnect
         </Button>
-      {:else}
-        <Button onclick={handleConnect} disabled={connecting}>
-          <FolderGit2 class="mr-2 h-4 w-4" />
-          Connect GitHub
-        </Button>
       {/if}
     {/snippet}
   </PageHeader>
@@ -100,6 +77,10 @@
       onRetry={() => statusQuery.refetch()}
     />
   {:else}
+    {#if !status?.connected}
+      <!-- The prompt owns the device flow: it is what shows the code to type on GitHub. -->
+      <GitHubConnectPrompt {status} onConnected={() => statusQuery.refetch()} />
+    {/if}
     <div class="grid gap-4 md:grid-cols-3">
       <Card>
         <CardHeader>
@@ -130,12 +111,8 @@
               </p>
               <Button size="sm" onclick={() => goto('/settings/github')}>Reconnect GitHub</Button>
             {/if}
-          {:else if status?.clientIdConfigured}
-            <p class="text-sm text-muted-foreground">No GitHub account connected yet.</p>
           {:else}
-            <p class="text-sm text-muted-foreground">
-              GitHub OAuth is not configured yet. Add a client ID in Settings > GitHub.
-            </p>
+            <p class="text-sm text-muted-foreground">No GitHub account connected yet.</p>
           {/if}
         </CardContent>
       </Card>
