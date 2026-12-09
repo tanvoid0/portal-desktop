@@ -2,10 +2,12 @@
 
 import { derived, get, type Readable } from 'svelte/store';
 import { matchShortcut, type ParsedShortcut } from '../utils/shortcutParser';
+import { isEnabled } from '../utils/keyboardUtils';
 import type { KeyboardShortcut } from '../types';
 
 export interface UseKeyboardShortcutsOptions {
-  enabled?: boolean;
+  /** A getter when it can change after init, such as the cluster connecting. */
+  enabled?: boolean | (() => boolean);
   preventDefault?: boolean;
 }
 
@@ -31,7 +33,7 @@ export function useKeyboardShortcuts(
   );
 
   function handleKeydown(event: KeyboardEvent): boolean {
-    if (!enabled) return false;
+    if (!isEnabled(enabled)) return false;
 
     // Ignore if typing in input/textarea/contenteditable
     const target = event.target as HTMLElement;
@@ -58,10 +60,7 @@ export function useKeyboardShortcuts(
     return false;
   }
 
-  const enabledStore: Readable<boolean> = derived([], () => enabled);
-
   return {
     handleKeydown,
-    enabled: enabledStore,
   };
 }

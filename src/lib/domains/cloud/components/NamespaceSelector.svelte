@@ -34,7 +34,7 @@
     onSelect: async (namespace) => {
       await handleNamespaceChange(namespace);
     },
-    enabled: $cloudStore.connection.isConnected,
+    enabled: () => $cloudStore.connection.isConnected,
   });
 
   // Extract the store for easier access

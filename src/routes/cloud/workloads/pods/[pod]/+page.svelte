@@ -16,6 +16,7 @@
   import { podApi } from '$lib/domains/cloud/api/podApi';
   import { PageError, PageHeader, PageLoading } from '$lib/components/shell';
   import { toastActions } from '$lib/utils/toast';
+  import { logger } from '$lib/domains/shared/services/logger';
   import { confirmAction } from '$lib/utils/confirm';
   import type { PortForwardInfo } from '$lib/domains/cloud/providers/gcp/GCPTypes';
   import PodOverviewTab from '$lib/domains/cloud/components/pod/PodOverviewTab.svelte';
@@ -26,6 +27,8 @@
   import PodPortForwardDialog from '$lib/domains/cloud/components/pod/PodPortForwardDialog.svelte';
   import type { Metrics } from '$lib/domains/cloud/components/MetricsDisplay.svelte';
 
+  const log = logger.createScoped('PodDetail');
+
   const r = new ResourceDetail(ResourceType.POD, 'Pod', () => page.params.pod);
   const pod = $derived(r.resource);
 
@@ -35,6 +38,7 @@
 
   let podMetrics = $state<Metrics | null>(null);
   let metricsLoading = $state(false);
+  let metricsError = $state<string | null>(null);
 
   onMount(async () => {
     await r.load();
@@ -101,9 +105,11 @@
 
     try {
       metricsLoading = true;
+      metricsError = null;
       podMetrics = (await podApi.getMetrics(pod.namespace, pod.name)) as Metrics;
     } catch (err) {
-      console.error('Failed to load metrics:', err);
+      log.error('Failed to load pod metrics', err);
+      metricsError = err instanceof Error ? err.message : String(err);
       podMetrics = null;
     } finally {
       metricsLoading = false;
@@ -181,7 +187,14 @@
       </TabsList>
 
       <TabsContent value="overview" class="space-y-4">
-        <PodOverviewTab {pod} {containers} {podMetrics} {metricsLoading} />
+        <PodOverviewTab
+          {pod}
+          {containers}
+          {podMetrics}
+          {metricsLoading}
+          {metricsError}
+          onRetryMetrics={loadMetrics}
+        />
       </TabsContent>
 
       <TabsContent value="logs" class="space-y-4">

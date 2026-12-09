@@ -34,6 +34,7 @@ export interface ContainerInfo {
 export interface ServiceInfo {
   name: string;
   namespace: string;
+  service_type: string;
   cluster_ip?: string;
   external_ip?: string;
   ports: PortInfo[];

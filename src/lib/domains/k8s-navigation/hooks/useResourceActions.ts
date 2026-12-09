@@ -2,6 +2,7 @@
 
 import { derived, get, type Readable } from 'svelte/store';
 import { ACTION_SHORTCUTS } from '../utils/keyboardConstants';
+import { isEnabled } from '../utils/keyboardUtils';
 import type { ResourceAction } from '../types';
 import type { ICloudResource } from '$lib/domains/cloud/core/types';
 
@@ -22,7 +23,7 @@ export interface UseResourceActionsOptions {
   selectedIndex?: number | Readable<number>;
   resources?: ICloudResource[] | Readable<ICloudResource[]> | (() => ICloudResource[]);
   handlers: ResourceActionHandlers;
-  enabled?: boolean;
+  enabled?: boolean | (() => boolean);
 }
 
 export function useResourceActions(options: UseResourceActionsOptions) {
@@ -175,7 +176,7 @@ export function useResourceActions(options: UseResourceActionsOptions) {
   });
 
   function handleKeydown(event: KeyboardEvent): boolean {
-    if (!enabled) return false;
+    if (!isEnabled(enabled)) return false;
 
     // Ignore if typing in input/textarea
     const target = event.target as HTMLElement;

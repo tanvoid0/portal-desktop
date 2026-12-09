@@ -86,7 +86,8 @@
 
   function openScaleDialog(resource: ICloudResource) {
     scaleTarget = resource;
-    scaleReplicas = Number(resource.metadata?.replicas) || 1;
+    // No fallback: a made-up count here is one click from being applied. 0 stays 0.
+    scaleReplicas = Number(resource.metadata?.desired);
     showScaleDialog = true;
   }
 
@@ -115,7 +116,7 @@
       const resource = filtered[index];
       if (resource) openDetail(resource);
     },
-    enabled: $cloudStore.connection.isConnected,
+    enabled: () => $cloudStore.connection.isConnected,
   });
 
   const selectedIndex = tableNav.selectedIndex;
@@ -154,7 +155,7 @@
         void refreshResources();
       },
     },
-    enabled: $cloudStore.connection.isConnected,
+    enabled: () => $cloudStore.connection.isConnected,
   });
 
   function handleKeydown(event: KeyboardEvent) {

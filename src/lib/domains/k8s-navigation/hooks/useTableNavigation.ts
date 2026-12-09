@@ -2,13 +2,14 @@
 
 import { writable, derived, get, type Readable } from 'svelte/store';
 import { KEY_CODES, VIM_KEYS } from '../utils/keyboardConstants';
+import { isEnabled } from '../utils/keyboardUtils';
 import type { NavigationState } from '../types';
 
 export interface TableNavigationOptions {
   totalItems: number | (() => number);
   onSelect?: (index: number) => void;
   onActivate?: (index: number) => void;
-  enabled?: boolean;
+  enabled?: boolean | (() => boolean);
 }
 
 export function useTableNavigation(options: TableNavigationOptions) {
@@ -75,7 +76,7 @@ export function useTableNavigation(options: TableNavigationOptions) {
   }
 
   function handleKeydown(event: KeyboardEvent): boolean {
-    if (!enabled) return false;
+    if (!isEnabled(enabled)) return false;
 
     // Ignore if typing in input/textarea
     const target = event.target as HTMLElement;

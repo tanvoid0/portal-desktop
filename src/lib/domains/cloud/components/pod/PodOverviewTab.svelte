@@ -4,20 +4,33 @@
   import type { ContainerInfo } from '$lib/domains/cloud/providers/gcp/GCPTypes';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Badge } from '$lib/components/ui/badge';
+  import { Button } from '$lib/components/ui/button';
+  import { Alert, AlertDescription, AlertTitle } from '$lib/components/ui/alert';
   import MetricsDisplay, {
     type Metrics,
   } from '$lib/domains/cloud/components/MetricsDisplay.svelte';
 
   interface Props {
     pod: ICloudResource;
-    containers: (Partial<ContainerInfo> & { restartCount?: number })[];
+    containers: Partial<ContainerInfo>[];
     podMetrics: Metrics | null;
     metricsLoading: boolean;
+    metricsError: string | null;
+    onRetryMetrics: () => void;
   }
-  let { pod, containers, podMetrics, metricsLoading }: Props = $props();
+  let { pod, containers, podMetrics, metricsLoading, metricsError, onRetryMetrics }: Props =
+    $props();
 </script>
 
-{#if podMetrics || metricsLoading}
+{#if metricsError}
+  <Alert variant="destructive">
+    <AlertTitle>Pod metrics unavailable</AlertTitle>
+    <AlertDescription>
+      <p class="break-words">{metricsError}</p>
+      <Button variant="outline" size="sm" class="mt-2" onclick={onRetryMetrics}>Retry</Button>
+    </AlertDescription>
+  </Alert>
+{:else if podMetrics || metricsLoading}
   <MetricsDisplay metrics={podMetrics} title="Pod Resource Usage" showDetails={true} />
 {/if}
 
@@ -86,9 +99,9 @@
                   Image: {container.image}
                 </p>
               {/if}
-              {#if container.restartCount !== undefined}
+              {#if container.restart_count !== undefined}
                 <p class="text-sm text-muted-foreground">
-                  Restarts: {container.restartCount}
+                  Restarts: {container.restart_count}
                 </p>
               {/if}
             </div>

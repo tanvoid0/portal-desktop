@@ -2,6 +2,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { ICloudResource, ResourceType } from '../../types';
+  import type { PortInfo } from '../../providers/gcp/GCPTypes';
   import {
     Table,
     TableBody,
@@ -86,18 +87,17 @@
     if (key === 'ready') return resource.metadata.ready || 'N/A';
     if (key === 'restarts') return String(resource.metadata.restarts || 0);
     if (key === 'type') return resource.metadata.type || 'N/A';
-    if (key === 'clusterIP') return resource.metadata.clusterIP || 'N/A';
+    if (key === 'clusterIP') return resource.metadata.cluster_ip || 'N/A';
     if (key === 'ports') {
-      const ports = resource.metadata.ports;
-      if (Array.isArray(ports) && ports.length > 0) {
-        return ports
-          .map(
-            (p: { port: number; targetPort?: string }) =>
-              `${p.port}${p.targetPort ? `:${p.targetPort}` : ''}`
+      const ports: (PortInfo | string)[] = resource.metadata.ports ?? [];
+      // Services send port objects; ingresses send their hostnames under the same key.
+      return (
+        ports
+          .map((p) =>
+            typeof p === 'string' ? p : `${p.port}${p.target_port ? `:${p.target_port}` : ''}`
           )
-          .join(', ');
-      }
-      return resource.metadata.ports || 'N/A';
+          .join(', ') || 'N/A'
+      );
     }
     if (key === 'replicas') {
       const replicas = resource.metadata.replicas || resource.metadata.desired || 0;
@@ -144,13 +144,6 @@
       const addrs = resource.metadata.addresses;
       if (Array.isArray(addrs) && addrs.length > 0) {
         return addrs.join(', ');
-      }
-      return 'N/A';
-    }
-    if (key === 'ports') {
-      const ports = resource.metadata.ports;
-      if (Array.isArray(ports) && ports.length > 0) {
-        return ports.join(', ');
       }
       return 'N/A';
     }

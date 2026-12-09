@@ -3,6 +3,11 @@
 import { normalizeKey } from './shortcutParser';
 import type { KeyboardShortcut } from '../types';
 
+/** A hook's `enabled` option, read at the moment a key is pressed. */
+export function isEnabled(enabled: boolean | (() => boolean)): boolean {
+  return typeof enabled === 'function' ? enabled() : enabled;
+}
+
 /**
  * Convert a KeyboardEvent to a string representation for comparison
  */

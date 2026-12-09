@@ -98,7 +98,7 @@
           : [];
       }),
     ],
-    { enabled: $cloudStore.connection.isConnected }
+    { enabled: () => $cloudStore.connection.isConnected }
   );
 
   function handleKeydown(event: KeyboardEvent) {

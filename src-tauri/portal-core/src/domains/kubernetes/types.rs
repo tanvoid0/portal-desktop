@@ -67,6 +67,7 @@ pub struct ContainerInfo {
 pub struct ServiceInfo {
     pub name: String,
     pub namespace: String,
+    pub service_type: String,
     pub cluster_ip: Option<String>,
     pub external_ip: Option<String>,
     pub ports: Vec<PortInfo>,

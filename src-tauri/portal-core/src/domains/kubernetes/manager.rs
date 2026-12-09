@@ -8,6 +8,7 @@ use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, StatefulSet};
 use k8s_openapi::api::batch::v1::{CronJob, Job};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Pod, Secret, Service};
 use k8s_openapi::api::networking::v1::Ingress;
+use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use kube::api::{ListParams, LogParams, Patch, PatchParams, PostParams};
 use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::runtime::watcher::{watcher, Config as WatcherConfig, Event};
@@ -1170,7 +1171,10 @@ impl KubernetesManager {
                     .map(|p| PortInfo {
                         name: p.name.clone(),
                         port: p.port,
-                        target_port: p.target_port.as_ref().map(|tp| format!("{:?}", tp)),
+                        target_port: p.target_port.as_ref().map(|tp| match tp {
+                            IntOrString::Int(number) => number.to_string(),
+                            IntOrString::String(name) => name.clone(),
+                        }),
                         protocol: p.protocol.as_ref().unwrap_or(&"TCP".to_string()).clone(),
                     })
                     .collect()
@@ -1185,6 +1189,10 @@ impl KubernetesManager {
         ServiceInfo {
             name,
             namespace,
+            // The API server fills this in; ClusterIP is what it defaults to.
+            service_type: spec
+                .and_then(|s| s.type_.clone())
+                .unwrap_or_else(|| "ClusterIP".to_string()),
             cluster_ip,
             external_ip,
             ports,
@@ -1214,7 +1222,13 @@ impl KubernetesManager {
             .map(|btree| btree.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
             .unwrap_or_default();
 
-        let desired = status.and_then(|s| s.replicas).unwrap_or(0);
+        // What was asked for, not what exists: the two differ during a rollout or when
+        // pods cannot start, and the Scale dialog pre-fills this. Unset means 1 to the API.
+        let desired = deployment
+            .spec
+            .as_ref()
+            .and_then(|s| s.replicas)
+            .unwrap_or(1);
 
         let current = status.and_then(|s| s.replicas).unwrap_or(0);
 
@@ -2396,6 +2410,54 @@ impl KubernetesManager {
                 handle.abort();
                 eprintln!("Stopped watch task: {}", key);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_info_carries_the_type_and_plain_target_ports() {
+        let service: Service = serde_json::from_value(serde_json::json!({
+            "metadata": { "name": "web" },
+            "spec": {
+                "type": "NodePort",
+                "ports": [
+                    { "port": 80, "targetPort": 8080 },
+                    { "port": 443, "targetPort": "https" }
+                ]
+            }
+        }))
+        .unwrap();
+
+        let info = KubernetesManager::service_to_info_static(&service);
+
+        assert_eq!(info.service_type, "NodePort");
+        let targets: Vec<_> = info
+            .ports
+            .iter()
+            .map(|p| p.target_port.as_deref())
+            .collect();
+        assert_eq!(targets, [Some("8080"), Some("https")]);
+    }
+
+    #[test]
+    fn deployment_info_desired_is_the_spec_not_the_running_count() {
+        let deployment = |spec: i32, running: i32| -> Deployment {
+            serde_json::from_value(serde_json::json!({
+                "metadata": { "name": "web" },
+                "spec": { "replicas": spec, "selector": {}, "template": {} },
+                "status": { "replicas": running }
+            }))
+            .unwrap()
+        };
+
+        // A surge pod mid-rollout, then pods that cannot start, then scaled to zero.
+        for (spec, running) in [(4, 5), (3, 0), (0, 1)] {
+            let info = KubernetesManager::deployment_to_info_static(&deployment(spec, running));
+            assert_eq!((info.desired, info.current), (spec, running));
         }
     }
 }

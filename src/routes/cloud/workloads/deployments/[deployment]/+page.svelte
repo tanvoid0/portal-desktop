@@ -32,7 +32,7 @@
 
   function handleScale() {
     if (!deployment) return;
-    scaleReplicas = Number(deployment.metadata?.desired) || 1;
+    scaleReplicas = Number(deployment.metadata?.desired);
     showScaleDialog = true;
   }
 

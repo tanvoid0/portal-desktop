@@ -398,6 +398,7 @@ export class GCPProvider extends BaseProvider {
       status: ResourceStatus.RUNNING, // Services are typically running
       provider: CloudProviderType.GCP,
       metadata: {
+        type: data.service_type,
         cluster_ip: data.cluster_ip,
         external_ip: data.external_ip,
         ports: data.ports,

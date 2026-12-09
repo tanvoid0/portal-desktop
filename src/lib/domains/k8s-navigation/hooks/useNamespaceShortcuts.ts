@@ -2,13 +2,14 @@
 
 import { readable, get, type Readable } from 'svelte/store';
 import { NAVIGATION_SHORTCUTS } from '../utils/keyboardConstants';
+import { isEnabled } from '../utils/keyboardUtils';
 import type { NamespaceOption } from '../types';
 
 export interface UseNamespaceShortcutsOptions {
   namespaces: NamespaceOption[] | (() => NamespaceOption[]);
   selectedNamespace: string;
   onSelect: (namespace: string) => void | Promise<void>;
-  enabled?: boolean;
+  enabled?: boolean | (() => boolean);
 }
 
 export function useNamespaceShortcuts(options: UseNamespaceShortcutsOptions) {
@@ -48,7 +49,7 @@ export function useNamespaceShortcuts(options: UseNamespaceShortcutsOptions) {
   }
 
   function handleKeydown(event: KeyboardEvent): boolean {
-    if (!enabled) return false;
+    if (!isEnabled(enabled)) return false;
 
     // Ignore if typing in input/textarea
     const target = event.target as HTMLElement;
