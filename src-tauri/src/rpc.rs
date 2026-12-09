@@ -123,26 +123,34 @@ pub struct Entry {
 
 inventory::collect!(Entry);
 
-/// A typical non-sensitive grant, read only by the opt-in guard tests. The
-/// approval dialog does not use it: it pre-selects every capability outside
-/// [`SENSITIVE_CAPS`].
+/// What a pairing grants when nothing is changed: every capability outside
+/// [`SENSITIVE_CAPS`], which is what the dialog pre-selects. The app computes
+/// that itself; this list is the guard tests' copy, and one of them fails when
+/// the two differ, so a new capability is a decision about which list it joins.
 ///
 /// `terminal.exec` is deliberately absent — letting a phone run commands on this
 /// PC is opt-in per device (the dialog renders it unchecked). Credentials carry
 /// no capability at all, so they can never be granted to anyone.
+///
+/// `actions`, `github`, `n8n` and `pipelines` are the read side of those
+/// domains, run logs and job logs included; running them needs a sensitive cap.
 ///
 /// `sysinfo` is the read-only host readout (`host_stats`, `disk_usage`, and
 /// `system_details`, which names the busiest processes): it writes nothing and starts nothing, so it rides the default
 /// grant. Move it to [`SENSITIVE_CAPS`] to make it opt-in.
 #[cfg(test)]
 pub const DEFAULT_CAPS: &[&str] = &[
-    "coder",
-    "projects",
-    "tasks",
-    "dashboard",
-    "terminal",
+    "actions",
     "agents",
+    "coder",
+    "dashboard",
+    "github",
+    "n8n",
+    "pipelines",
+    "projects",
     "sysinfo",
+    "tasks",
+    "terminal",
 ];
 
 /// Capabilities rendered unchecked in the approval dialog: granting one lets a
@@ -561,6 +569,17 @@ b",
             caps, sorted,
             "capabilities() must be sorted and deduplicated"
         );
+    }
+
+    /// The other guard tests are only worth what they grant, so `DEFAULT_CAPS`
+    /// has to be exactly what the approval dialog pre-selects.
+    #[test]
+    fn default_caps_is_what_the_dialog_preselects() {
+        let preselected: Vec<_> = capabilities()
+            .into_iter()
+            .filter(|cap| !SENSITIVE_CAPS.contains(cap))
+            .collect();
+        assert_eq!(preselected, DEFAULT_CAPS);
     }
 
     /// The exact set of capabilities a device can be granted, collected from
