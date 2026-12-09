@@ -16,8 +16,17 @@
     AlertDialogTitle,
   } from '$lib/components/ui/alert-dialog';
   import { toast } from '$lib/utils/toast';
+  import { getErrorMessage } from '$lib/utils/errorMessage';
   import { queryKeys } from '$lib/domains/shared/query/keys';
   import { mongoDelete, mongoFind, mongoInsert, mongoReplace } from '../api/databaseApi';
+  import {
+    confirmDiscardEdits,
+    idProblem,
+    isDirty,
+    NEW_DOCUMENT_TEXT,
+    nextPage,
+    pageWhenEmpty,
+  } from '../utils/mongoPane';
   import type { MongoDoc } from '../generated';
 
   interface Props {
@@ -26,8 +35,10 @@
     collection: string;
     /** Scopes the source has editing switched on for (`DbSource.editableScopes`). */
     scopes?: string[];
+    /** Tells the page whether the editor holds unsaved text, so it can ask before leaving. */
+    onDirtyChange?: (dirty: boolean) => void;
   }
-  let { sourceId, db, collection, scopes = [] }: Props = $props();
+  let { sourceId, db, collection, scopes = [], onDirtyChange = () => {} }: Props = $props();
   const dbEditable = $derived(scopes.includes(db));
   const systemEditable = $derived(scopes.includes(systemScope(db)));
   // A system.* collection also needs its own switch on top of the database's.
@@ -50,6 +61,13 @@
   // raw: a deep proxy would break the `selected === d` highlight check.
   let selected = $state.raw<MongoDoc | 'new' | null>(null);
   let draft = $state('');
+  // The text the editor was loaded with: a `draft` that differs from it is an unsaved edit.
+  let baseline = $state('');
+  const dirty = $derived(isDirty(selected !== null, draft, baseline));
+  $effect(() => onDirtyChange(dirty));
+  $effect(() => () => onDirtyChange(false)); // this pane is going away: nothing left to lose
+  // Save / Delete cannot work on a document with a null or missing `_id`; say so.
+  const problem = $derived(selected === null || selected === 'new' ? null : idProblem(selected));
 
   const docs = createQuery(() => ({
     queryKey: queryKeys.database.mongoDocs(sourceId, db, collection, filter, page),
@@ -57,18 +75,64 @@
     retry: false,
   }));
 
+  // An empty page reached while the total claimed there was more (a stale or lower-bound total):
+  // Next must stop there, or it would jump back and look broken. Cleared by a new filter and by
+  // a write. The note waits for a refetch, so a delete that corrects the total shows none.
+  let dry = $state<number | null>(null); // index of that empty page
+  const next = $derived(
+    docs.data ? nextPage(page, docs.data.total, PAGE_SIZE, dry) : ('available' as const)
+  );
+
+  // The page ran dry (its last document was deleted here or elsewhere): step back to a page that
+  // has documents instead of stranding the pane on "No documents." (QA-254). The open document
+  // is not in the list any more; an unsaved edit stays, so it is not lost behind the owner's back.
+  $effect(() => {
+    const d = docs.data;
+    if (!d || d.docs.length > 0 || page === 0) return;
+    dry = page;
+    page = pageWhenEmpty(page, d.total, PAGE_SIZE);
+    if (selected !== 'new' && !dirty) selected = null;
+  });
+
   const ns = $derived(`${db}.${collection}`);
   const idLabel = (d: MongoDoc) => d.id?.replace(/^\{"\$oid":"(.*)"\}$/, '$1') ?? '(no _id)';
 
+  /**
+   * Runs `action` now, or once the owner agrees to lose the unsaved text in the editor (QA-253).
+   * Everything that replaces the editor goes through it: another document, New document, a filter
+   * and paging.
+   */
+  async function unlessDirty(action: () => void) {
+    if (dirty && !(await confirmDiscardEdits())) {
+      return;
+    }
+    action();
+  }
+
   function applyFilter() {
-    filter = filterText.trim();
-    page = 0;
-    selected = null;
+    void unlessDirty(() => {
+      filter = filterText.trim();
+      page = 0;
+      dry = null;
+      selected = null;
+    });
   }
 
   function pick(d: MongoDoc | 'new') {
-    selected = d;
-    draft = d === 'new' ? '{\n  \n}' : d.json;
+    void unlessDirty(() => {
+      const text = d === 'new' ? NEW_DOCUMENT_TEXT : d.json;
+      selected = d;
+      draft = text;
+      baseline = text;
+    });
+  }
+
+  /** A page change closes the open document: it is no longer in the list (QA-245). */
+  function goToPage(delta: number) {
+    void unlessDirty(() => {
+      page += delta;
+      selected = null;
+    });
   }
 
   /** JSON.parse only validates; the exact draft text is what gets sent. */
@@ -77,7 +141,7 @@
       JSON.parse(draft);
       return true;
     } catch (e) {
-      toast.error('Invalid JSON', String(e));
+      toast.error('Invalid JSON', getErrorMessage(e));
       return false;
     }
   }
@@ -116,11 +180,12 @@
       await c.op();
       toast.success(c.done);
       selected = null;
+      dry = null; // the write changed the list: what was learned about its end no longer holds
       client.invalidateQueries({
         queryKey: queryKeys.database.mongoCollection(sourceId, db, collection),
       });
     } catch (e) {
-      toast.error(`${c.title} failed`, String(e));
+      toast.error(`${c.title} failed`, getErrorMessage(e, 'The server rejected the request'));
     } finally {
       busy = false;
     }
@@ -189,7 +254,11 @@
   {#if docs.isPending}
     <PageLoading message="Loading documents..." />
   {:else if docs.isError}
-    <PageError title="Query failed" message={String(docs.error)} onRetry={() => docs.refetch()} />
+    <PageError
+      title="Query failed"
+      message={getErrorMessage(docs.error, 'The query failed')}
+      onRetry={() => docs.refetch()}
+    />
   {:else}
     <div class="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
       <div class="max-h-[calc(100vh-18rem)] space-y-1 overflow-y-auto rounded-md border p-1">
@@ -218,34 +287,53 @@
             spellcheck={false}
           />
           {#if editable}
-            <div class="flex gap-2">
-              <Button size="sm" onclick={save} disabled={selected !== 'new' && !selected.id}>
+            <div class="flex items-center gap-2">
+              <Button size="sm" onclick={save} disabled={problem !== null}>
                 {selected === 'new' ? 'Insert' : 'Save'}
               </Button>
               {#if selected !== 'new'}
-                <Button variant="destructive" size="sm" onclick={remove} disabled={!selected.id}>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onclick={remove}
+                  disabled={problem !== null}
+                >
                   Delete
                 </Button>
               {/if}
+              {#if dirty}
+                <span class="text-xs text-muted-foreground">Unsaved changes</span>
+              {/if}
             </div>
+            {#if problem}
+              <p class="text-xs text-muted-foreground">{problem}</p>
+            {/if}
+          {:else if dirty}
+            <!-- Editing was switched off with text still in the editor: it cannot be saved. -->
+            <p class="text-xs text-muted-foreground">
+              Unsaved changes. Editing is switched off here, so they cannot be saved.
+            </p>
           {/if}
         {/if}
       </div>
     </div>
 
     <div class="flex items-center gap-2">
-      <Button variant="outline" size="sm" disabled={page === 0} onclick={() => (page -= 1)}>
+      <Button variant="outline" size="sm" disabled={page === 0} onclick={() => goToPage(-1)}>
         Prev
       </Button>
       <span class="text-xs text-muted-foreground tabular-nums">Page {page + 1}</span>
       <Button
         variant="outline"
         size="sm"
-        disabled={(page + 1) * PAGE_SIZE >= docs.data.total}
-        onclick={() => (page += 1)}
+        disabled={next !== 'available'}
+        onclick={() => goToPage(1)}
       >
         Next
       </Button>
+      {#if next === 'dry' && !docs.isFetching}
+        <span class="text-xs text-muted-foreground">No more documents</span>
+      {/if}
     </div>
   {/if}
 </div>

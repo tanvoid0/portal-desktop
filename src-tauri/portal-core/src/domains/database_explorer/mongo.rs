@@ -15,10 +15,11 @@
 
 use futures_util::TryStreamExt;
 use mongodb::bson::{doc, Bson, Document};
-use mongodb::error::{Error, ErrorKind};
+use mongodb::error::{Error, ErrorKind, WriteFailure};
 use mongodb::options::{ClientOptions, Credential, ServerAddress, Tls, TlsOptions};
 use mongodb::Client;
 use serde::ser::{Serialize, SerializeMap, Serializer};
+use std::io;
 use std::time::Duration;
 
 use crate::domains::database_explorer::sql_server::CONNECT_TIMEOUT_SECS;
@@ -36,10 +37,166 @@ pub struct MongoDriver {
     tls: bool,
     /// First host, for messages. Never carries credentials.
     addr: String,
+    /// The user the connection authenticates as (empty: none), for messages. Not the password.
+    user: String,
 }
 
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
+/// Server error codes whose messages are worded for the owner (see `describe`).
+const CODE_UNAUTHORIZED: i32 = 13;
+const CODE_AUTH_FAILED: i32 = 18;
+const CODE_MAX_TIME_MS_EXPIRED: i32 = 50;
+const CODE_DOCUMENT_VALIDATION: i32 = 121;
+const CODE_DUPLICATE_KEY: i32 = 11000;
+
+/// Longest stretch of server-supplied text put on screen.
+const MAX_SERVER_TEXT: usize = 240;
+
+/// One line, whitespace collapsed, cut at `MAX_SERVER_TEXT` characters.
+fn short(s: &str) -> String {
+    let one_line = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() <= MAX_SERVER_TEXT {
+        return one_line;
+    }
+    let cut: String = one_line.chars().take(MAX_SERVER_TEXT).collect();
+    format!("{cut}...")
+}
+
+fn auth_failed_message(user: &str, addr: &str) -> String {
+    let who = if user.is_empty() { format!("at {addr}") } else { format!("for user {user}") };
+    format!(
+        "Authentication failed {who}. Check the username, password and authentication \
+         database of this credential."
+    )
+}
+
+fn cannot_reach_message(addr: &str, reason: &str) -> String {
+    format!("Cannot reach {addr} ({reason})")
+}
+
+/// Why a connection could not be made, from the driver's text (the topology dump of a
+/// server-selection failure quotes the underlying I/O error). `None`: nothing recognisable.
+fn unreachable_reason(raw: &str) -> Option<&'static str> {
+    let t = raw.to_lowercase();
+    let has = |needles: &[&str]| needles.iter().any(|n| t.contains(n));
+    if has(&["actively refused", "connection refused", "os error 10061", "os error 111"]) {
+        Some("connection refused")
+    } else if has(&["failed to lookup", "no such host", "name or service not known", "os error 11001"])
+    {
+        Some("host name not found")
+    } else if has(&["timed out", "os error 10060", "os error 110"]) {
+        Some("timed out")
+    } else if has(&["connection reset", "forcibly closed", "os error 10054"]) {
+        Some("connection closed by the server")
+    } else {
+        None
+    }
+}
+
+/// The driver's text for a selection that failed although servers answered.
+const NO_SUITABLE_SERVER: &str = "None of the available servers suitable";
+
+/// A failed server selection, from the driver's text, where servers answered and none fits
+/// (see `selection_failure_message`).
+fn is_no_suitable_server(raw: &str) -> bool {
+    raw.contains(NO_SUITABLE_SERVER)
+}
+
+/// A failed server selection, from the driver's text. It says "No available servers" when no
+/// server could be reached, but "None of the available servers suitable ..." when servers
+/// answered and none fits the request (a replica set with no primary, a wrong member type):
+/// that is not an unreachable host, so it must not be reported as one.
+fn selection_failure_message(addr: &str, raw: &str) -> String {
+    if is_no_suitable_server(raw) {
+        return format!(
+            "No suitable server at {addr}: the servers answered, but none can take this \
+             request (for example a replica set with no primary)"
+        );
+    }
+    let reason = unreachable_reason(raw)
+        .map_or_else(|| format!("no server answered within {CONNECT_TIMEOUT_SECS} s"), String::from);
+    cannot_reach_message(addr, &reason)
+}
+
+fn io_reason(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::ConnectionRefused => "connection refused".into(),
+        io::ErrorKind::TimedOut => "timed out".into(),
+        io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionAborted
+        | io::ErrorKind::BrokenPipe
+        | io::ErrorKind::UnexpectedEof => "connection closed by the server".into(),
+        _ => short(&e.to_string()),
+    }
+}
+
+/// A command the server refused, as one sentence.
+fn describe_command(code: i32, code_name: &str, message: &str, user: &str, addr: &str) -> String {
+    match code {
+        CODE_AUTH_FAILED => auth_failed_message(user, addr),
+        CODE_UNAUTHORIZED => format!(
+            "Not authorized: this user may not do that on the server. Server said: {}",
+            short(message)
+        ),
+        CODE_MAX_TIME_MS_EXPIRED => format!(
+            "The query took longer than {} s and was stopped",
+            QUERY_TIMEOUT.as_secs()
+        ),
+        _ => {
+            if let Some(op) = message.strip_prefix("unknown operator: ") {
+                return format!("Unknown filter operator {}", short(op));
+            }
+            let tag = if code_name.is_empty() { format!("code {code}") } else { code_name.into() };
+            if message.trim().is_empty() {
+                format!("The server rejected the request ({tag})")
+            } else {
+                format!("The server rejected the request: {} ({tag})", short(message))
+            }
+        }
+    }
+}
+
+/// A write the server refused, as one sentence.
+fn describe_write_error(code: i32, message: &str) -> String {
+    match code {
+        CODE_DUPLICATE_KEY if message.contains("index: _id_") => {
+            "A document with this _id already exists".into()
+        }
+        CODE_DUPLICATE_KEY => {
+            format!("A unique index rejects this document: {}", short(message))
+        }
+        CODE_DOCUMENT_VALIDATION => {
+            format!("The collection's validation rules reject this document ({})", short(message))
+        }
+        _ => format!("The server rejected the write: {}", short(message)),
+    }
+}
+
+/// A driver error as one readable sentence. `mongodb::error::Error`'s own text is a Debug
+/// tree (topology, labels, the server reply as hex): never show that. `fail` puts the raw
+/// error in the app log.
+fn describe(e: &Error, addr: &str, user: &str) -> String {
+    match &*e.kind {
+        ErrorKind::Authentication { .. } => auth_failed_message(user, addr),
+        ErrorKind::Command(c) => describe_command(c.code, &c.code_name, &c.message, user, addr),
+        ErrorKind::Write(WriteFailure::WriteError(w)) => describe_write_error(w.code, &w.message),
+        ErrorKind::Write(WriteFailure::WriteConcernError(w)) => {
+            format!("The write was not acknowledged as requested: {}", short(&w.message))
+        }
+        ErrorKind::Write(_) => "The server rejected the write".into(),
+        ErrorKind::ServerSelection { .. } => selection_failure_message(addr, &e.to_string()),
+        ErrorKind::ConnectionPoolCleared { .. } => cannot_reach_message(
+            addr,
+            unreachable_reason(&e.to_string()).unwrap_or("the connection was lost, try again"),
+        ),
+        ErrorKind::Io(cause) => cannot_reach_message(addr, &io_reason(cause)),
+        ErrorKind::InvalidTlsConfig { message, .. } => {
+            format!("TLS problem with {addr}: {}", short(message))
+        }
+        ErrorKind::InvalidArgument { message, .. } => {
+            format!("Invalid MongoDB setting: {}", short(message))
+        }
+        other => short(&other.to_string()),
+    }
 }
 
 /// Connection options for a source. `tls` is the vault credential's `ssl` flag:
@@ -92,14 +249,17 @@ async fn build_options(
 
 /// "Could not reach / talk to a server": the shapes a TLS mismatch (handshake
 /// closed by the server, certificate rejected) comes back as.
+///
+/// A selection failure only counts when no server could be reached: with servers answering
+/// over TLS (a replica set with no primary), blaming TLS would be the wrong diagnosis.
 fn is_connect_failure(e: &Error) -> bool {
-    matches!(
-        *e.kind,
+    match &*e.kind {
+        ErrorKind::ServerSelection { message, .. } => !is_no_suitable_server(message),
         ErrorKind::Io(_)
-            | ErrorKind::ServerSelection { .. }
-            | ErrorKind::InvalidTlsConfig { .. }
-            | ErrorKind::ConnectionPoolCleared { .. }
-    )
+        | ErrorKind::InvalidTlsConfig { .. }
+        | ErrorKind::ConnectionPoolCleared { .. } => true,
+        _ => false,
+    }
 }
 
 /// The connection died after it was made: the write may or may not have reached the server.
@@ -134,22 +294,26 @@ impl MongoDriver {
         tls: bool,
     ) -> Result<Self, String> {
         let o = build_options(host, port, user, secret, auth_db, tls).await?;
-        Ok(Self {
-            tls: matches!(o.tls, Some(Tls::Enabled(_))),
-            addr: o.hosts.first().map_or_else(|| format!("{host}:{port}"), |h| h.to_string()),
-            client: Client::with_options(o).map_err(err)?,
-        })
+        let addr = o.hosts.first().map_or_else(|| format!("{host}:{port}"), |h| h.to_string());
+        // The URI form carries its own user; the credential's `user` is empty then.
+        let user = o.credential.as_ref().and_then(|c| c.username.clone()).unwrap_or_default();
+        let tls = matches!(o.tls, Some(Tls::Enabled(_)));
+        let client = Client::with_options(o).map_err(|e| {
+            crate::log_warn!("DbExplorer", "MongoDB client setup for {addr} failed: {e}");
+            describe(&e, &addr, &user)
+        })?;
+        Ok(Self { client, tls, addr, user })
     }
 
     /// A driver error as text. Over TLS a connect-class failure is nearly always a
-    /// TLS mismatch, and the raw driver dump says nothing about that: show a plain
-    /// message and keep the raw error in the app log.
+    /// TLS mismatch, and says nothing about that by itself: show a plain message.
+    /// Anything else goes through `describe`. The raw error always goes to the app log.
     fn fail(&self, e: Error) -> String {
+        crate::log_warn!("DbExplorer", "MongoDB error from {}: {e}", self.addr);
         if self.tls && is_connect_failure(&e) {
-            crate::log_warn!("DbExplorer", "MongoDB TLS connection to {} failed: {e}", self.addr);
             return tls_failure_message(&self.addr);
         }
-        err(e)
+        describe(&e, &self.addr, &self.user)
     }
 
     /// `fail` for insert / replace / delete. A connection that drops while a write is
@@ -157,7 +321,7 @@ impl MongoDriver {
     /// that is not reported as "could not connect": say the outcome is unknown. A
     /// failure to select a server at all (the TLS-mismatch shape) sent nothing.
     fn fail_write(&self, e: Error) -> String {
-        if self.tls && is_dropped_mid_write(&e) {
+        if is_dropped_mid_write(&e) {
             crate::log_warn!("DbExplorer", "MongoDB write to {} lost its connection: {e}", self.addr);
             return write_outcome_unknown_message(&self.addr);
         }
@@ -169,7 +333,7 @@ impl MongoDriver {
     }
 
     pub async fn list_databases(&self) -> Result<Vec<String>, String> {
-        let err = |e: Error| self.fail(e); // shadows the free `err`: TLS-aware
+        let err = |e: Error| self.fail(e); // TLS-aware, readable message, raw error logged
         let mut v = self
             .client
             .list_database_names()
@@ -314,15 +478,18 @@ fn parse_doc(text: &str) -> Result<Document, String> {
 /// in `$eq` so nothing that slips through can act as an operator.
 fn parse_id(text: &str) -> Result<Bson, String> {
     let id = serde_json::from_str::<Bson>(text).map_err(|e| format!("invalid _id: {e}"))?;
-    let bad = match &id {
-        Bson::Null | Bson::RegularExpression(_) => true,
-        Bson::Document(d) => d.keys().next().is_some_and(|k| k.starts_with('$')),
-        _ => false,
+    let why = match &id {
+        Bson::Null => Some("is null"),
+        Bson::RegularExpression(_) => Some("is a regular expression"),
+        Bson::Document(d) if d.keys().next().is_some_and(|k| k.starts_with('$')) => {
+            Some("starts with $")
+        }
+        _ => None,
     };
-    if bad {
-        return Err("invalid _id".into());
+    match why {
+        Some(why) => Err(format!("A document whose _id {why} cannot be edited or deleted here")),
+        None => Ok(id),
     }
-    Ok(id)
 }
 
 fn id_filter(id: Bson) -> Document {
@@ -498,8 +665,8 @@ mod tests {
         assert_eq!(msg, tls_failure_message("127.0.0.1:1"));
         assert!(msg.contains("127.0.0.1:1") && msg.contains("TLS"));
         assert!(!msg.contains("Kind:"), "{msg}");
-        // plain connections keep the driver text (QA-242 owns that)
-        assert_eq!(plain.fail(io()), io().to_string());
+        // plain connections get the plain reason, not the driver dump (QA-242)
+        assert_eq!(plain.fail(io()), "Cannot reach 127.0.0.1:1 (connection closed by the server)");
         // a non-connect error over TLS is not blamed on TLS
         assert!(!tls.fail(Error::from(ErrorKind::SessionsNotSupported)).contains("over TLS"));
     }
@@ -516,11 +683,173 @@ mod tests {
         assert!(!msg.contains("Could not connect"), "{msg}");
         // reads on the same connection keep the TLS message
         assert_eq!(tls.fail(io()), tls_failure_message("127.0.0.1:1"));
-        // other errors, and plain connections, are unchanged
+        // other errors go through `describe`
         let other = Error::from(ErrorKind::SessionsNotSupported);
-        assert_eq!(tls.fail_write(other), Error::from(ErrorKind::SessionsNotSupported).to_string());
+        assert_eq!(tls.fail_write(other), describe(&Error::from(ErrorKind::SessionsNotSupported), "127.0.0.1:1", ""));
+        // a plain connection that drops mid-write is just as unknown
         let plain = MongoDriver::connect("127.0.0.1", 1, "", "", "", false).await.unwrap();
-        assert_eq!(plain.fail_write(io()), io().to_string());
+        assert_eq!(plain.fail_write(io()), write_outcome_unknown_message("127.0.0.1:1"));
+    }
+
+    fn command_err(d: Document) -> Error {
+        Error::from(ErrorKind::Command(mongodb::bson::from_document(d).unwrap()))
+    }
+
+    fn write_err(d: Document) -> Error {
+        Error::from(ErrorKind::Write(WriteFailure::WriteError(mongodb::bson::from_document(d).unwrap())))
+    }
+
+    /// The driver's own text is a Debug tree (QA-242): none of its markers may reach the screen.
+    fn assert_plain(msg: &str) {
+        for raw in ["Kind:", "labels:", "RawDocumentBuf", "Topology:", "server response"] {
+            assert!(!msg.contains(raw), "{raw} in {msg}");
+        }
+    }
+
+    #[test]
+    fn server_errors_read_as_one_sentence() {
+        let addr = "127.0.0.1:27017";
+        let cmd = |code: i32, name: &str, msg: &str, user: &str| {
+            let e = command_err(doc! { "code": code, "codeName": name, "errmsg": msg });
+            let m = describe(&e, addr, user);
+            assert_plain(&m);
+            m
+        };
+        assert_eq!(cmd(2, "BadValue", "unknown operator: $bogus", ""), "Unknown filter operator $bogus");
+        assert_eq!(
+            cmd(50, "MaxTimeMSExpired", "operation exceeded time limit", ""),
+            "The query took longer than 30 s and was stopped"
+        );
+        assert!(cmd(18, "AuthenticationFailed", "Authentication failed.", "qa_nouser")
+            .starts_with("Authentication failed for user qa_nouser."));
+        assert!(cmd(18, "AuthenticationFailed", "Authentication failed.", "")
+            .starts_with("Authentication failed at 127.0.0.1:27017."));
+        let denied = cmd(13, "Unauthorized", "not authorized on admin to execute command { listDatabases: 1 }", "u");
+        assert!(denied.starts_with("Not authorized") && denied.contains("listDatabases"), "{denied}");
+        assert_eq!(
+            cmd(9999, "Weird", "some  thing\nwrong", ""),
+            "The server rejected the request: some thing wrong (Weird)"
+        );
+        assert_eq!(cmd(9999, "", "", ""), "The server rejected the request (code 9999)");
+    }
+
+    #[test]
+    fn write_errors_read_as_one_sentence() {
+        let w = |code: i32, msg: &str| {
+            let m = describe(&write_err(doc! { "code": code, "errmsg": msg }), "h:1", "");
+            assert_plain(&m);
+            m
+        };
+        let dup_id = "E11000 duplicate key error collection: db.c index: _id_ dup key: { _id: 1 }";
+        assert_eq!(w(11000, dup_id), "A document with this _id already exists");
+        let dup_other = "E11000 duplicate key error collection: db.c index: a_1 dup key: { a: 1 }";
+        assert!(w(11000, dup_other).starts_with("A unique index rejects this document: E11000"));
+        assert!(w(121, "Document failed validation").contains("validation rules"));
+        assert_eq!(w(8, "boom"), "The server rejected the write: boom");
+    }
+
+    #[test]
+    fn unreachable_servers_say_why() {
+        // The driver's real server-selection text for a refused port (QA-242).
+        let refused = "Kind: Server selection timeout: No available servers. Topology: { Type: Single, \
+            Servers: [ { Address: 127.0.0.1:27999, Type: Unknown, Error: Kind: I/O error: No connection \
+            could be made because the target machine actively refused it. (os error 10061), labels: {} } ] }";
+        assert_eq!(unreachable_reason(refused), Some("connection refused"));
+        assert_eq!(unreachable_reason("I/O error: Connection refused (os error 111)"), Some("connection refused"));
+        assert_eq!(unreachable_reason("I/O error: failed to lookup address information"), Some("host name not found"));
+        assert_eq!(unreachable_reason("I/O error: Connection timed out (os error 110)"), Some("timed out"));
+        // "Server selection timeout" alone says nothing about the cause
+        assert_eq!(unreachable_reason("Kind: Server selection timeout: No available servers."), None);
+
+        let refused_io = Error::from(io::ErrorKind::ConnectionRefused);
+        assert_eq!(describe(&refused_io, "127.0.0.1:27999", ""), "Cannot reach 127.0.0.1:27999 (connection refused)");
+        let timed_out = Error::from(io::ErrorKind::TimedOut);
+        assert_eq!(describe(&timed_out, "h:1", ""), "Cannot reach h:1 (timed out)");
+    }
+
+    #[test]
+    fn a_selection_failure_with_servers_answering_is_not_an_unreachable_host() {
+        // Servers answered (a secondary is up) but none is selectable: the driver says "None of
+        // the available servers suitable", not "No available servers".
+        let no_primary = "Kind: Server selection timeout: None of the available servers suitable for \
+            criteria ReadPreference(Primary). Topology: { Type: ReplicaSetNoPrimary, Set Name: rs0, \
+            Servers: [ { Address: h:27017, Type: RsSecondary, Average RTT: 1.2ms } ] }, labels: {}";
+        assert!(is_no_suitable_server(no_primary));
+        let m = selection_failure_message("h:27017", no_primary);
+        assert!(m.starts_with("No suitable server at h:27017"), "{m}");
+        assert!(m.contains("no primary") && !m.contains("Cannot reach"), "{m}");
+        assert_plain(&m);
+
+        // No server answered: the reason comes from the I/O error inside the topology text
+        let down = "Kind: Server selection timeout: No available servers. Topology: { Type: Single, \
+            Servers: [ { Address: h:1, Type: Unknown, Error: Kind: I/O error: Connection refused (os error 111) } ] }";
+        assert_eq!(selection_failure_message("h:1", down), "Cannot reach h:1 (connection refused)");
+        // ... and with nothing recognisable, the wait is named
+        assert!(!is_no_suitable_server(down));
+        let silent = "Kind: Server selection timeout: No available servers. Topology: { Type: Single, Servers: [] }";
+        assert_eq!(
+            selection_failure_message("h:1", silent),
+            format!("Cannot reach h:1 (no server answered within {CONNECT_TIMEOUT_SECS} s)")
+        );
+    }
+
+    #[test]
+    fn other_driver_errors_keep_only_their_own_sentence() {
+        let m = describe(&Error::from(ErrorKind::SessionsNotSupported), "h:1", "");
+        assert_eq!(m, "Attempted to start a session on a deployment that does not support sessions");
+        assert_plain(&m);
+    }
+
+    #[test]
+    fn long_server_text_is_one_short_line() {
+        let s = short(&format!("a\n  b {}", "x".repeat(500)));
+        assert!(s.starts_with("a b x") && !s.contains('\n'), "{s}");
+        assert!(s.ends_with("...") && s.chars().count() == MAX_SERVER_TEXT + 3, "{s}");
+        assert_eq!(short("  just  this "), "just this");
+    }
+
+    #[test]
+    fn a_null_id_says_why_it_cannot_be_edited() {
+        let e = parse_id("null").unwrap_err();
+        assert!(e.contains("_id is null") && e.contains("cannot be edited or deleted"), "{e}");
+        assert!(parse_id(r#"{"$gt": 1}"#).unwrap_err().contains("starts with $"));
+        assert!(parse_id("{").unwrap_err().starts_with("invalid _id:"));
+    }
+
+    /// No server needed, but it waits out the server selection timeout. Over TLS an unreachable
+    /// host keeps the TLS message: `is_connect_failure` still matches "No available servers".
+    #[tokio::test]
+    #[ignore = "waits out the 15 s server selection timeout"]
+    async fn live_tls_unreachable_host_keeps_the_tls_message() {
+        let d = MongoDriver::connect("127.0.0.1", 27999, "", "", "", true).await.unwrap();
+        let e = d.list_databases().await.unwrap_err();
+        assert_eq!(e, tls_failure_message("127.0.0.1:27999"), "{e}");
+    }
+
+    /// No server needed, but it waits out the server selection timeout.
+    #[tokio::test]
+    #[ignore = "waits out the 15 s server selection timeout"]
+    async fn live_unreachable_host_is_a_plain_sentence() {
+        let d = MongoDriver::connect("127.0.0.1", 27999, "", "", "", false).await.unwrap();
+        let e = d.list_databases().await.unwrap_err();
+        assert_eq!(e, "Cannot reach 127.0.0.1:27999 (connection refused)", "{e}");
+    }
+
+    /// READ-ONLY against the owner's local mongod: a wrong user, then an unknown filter operator.
+    #[tokio::test]
+    #[ignore = "needs a mongod on 127.0.0.1:27017"]
+    async fn live_auth_and_bad_operator_errors_are_plain() {
+        let bad = MongoDriver::connect("127.0.0.1", 27017, "qa_nouser", "wrong-pass", "admin", false).await.unwrap();
+        let e = bad.list_databases().await.unwrap_err();
+        assert!(e.starts_with("Authentication failed for user qa_nouser"), "{e}");
+        assert_plain(&e);
+        let d = MongoDriver::connect("127.0.0.1", 27017, "", "", "", false).await.unwrap();
+        let e = d
+            .find("portal_qa_scratch", "qa_docs", r#"{"a":{"$bogus":1}}"#, 1, 0)
+            .await
+            .err()
+            .expect("an unknown operator must fail");
+        assert_eq!(e, "Unknown filter operator $bogus", "{e}");
     }
 
     /// READ-ONLY connect to a mongod WITHOUT TLS: `ssl: true` must fail with the

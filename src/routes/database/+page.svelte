@@ -18,6 +18,7 @@
   import MongoPane from '$lib/domains/database/components/MongoPane.svelte';
   import RedisPane from '$lib/domains/database/components/RedisPane.svelte';
   import { redisEditable } from '$lib/domains/database/utils/editScope';
+  import { confirmDiscardEdits } from '$lib/domains/database/utils/mongoPane';
   import SourceNode from '$lib/domains/database/components/SourceNode.svelte';
 
   const PAGE_SIZE = 100;
@@ -70,7 +71,14 @@
     if (sel && sources.data && !sources.data.some((s) => s.id === sel!.sourceId)) sel = null;
   });
 
-  function select(sourceId: string, table: string, db?: string) {
+  // The Mongo editor holds unsaved text (reported by MongoPane). Picking another collection or
+  // database remounts the pane (`{#key}` below) and would drop it, so ask first (QA-253).
+  // The Data tab stays mounted (hidden) while the Query tab is open, so a tab switch loses nothing.
+  let editorDirty = $state(false);
+
+  async function select(sourceId: string, table: string, db?: string) {
+    const same = sel?.sourceId === sourceId && sel.table === table && sel.db === db;
+    if (editorDirty && !same && !(await confirmDiscardEdits())) return;
     sel = { sourceId, table, db };
     page = 0;
     tab = 'data';
@@ -154,6 +162,7 @@
                   db={sel.db}
                   collection={sel.table}
                   scopes={selectedSource?.editableScopes}
+                  onDirtyChange={(dirty) => (editorDirty = dirty)}
                 />
               {/key}
             {:else if rows.isPending}

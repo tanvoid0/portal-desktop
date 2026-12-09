@@ -158,7 +158,7 @@
     {#if dbs.isPending}
       <p class="px-6 text-xs text-muted-foreground">Loading...</p>
     {:else if dbs.isError}
-      <p class="px-6 text-xs text-destructive">{String(dbs.error)}</p>
+      <p class="px-6 text-xs break-words text-destructive">{getErrorMessage(dbs.error)}</p>
     {:else}
       {#each dbs.data ?? [] as d (d)}
         <Button
@@ -177,7 +177,9 @@
           {#if collections.isPending}
             <p class="px-9 text-xs text-muted-foreground">Loading...</p>
           {:else if collections.isError}
-            <p class="px-9 text-xs text-destructive">{String(collections.error)}</p>
+            <p class="px-9 text-xs break-words text-destructive">
+              {getErrorMessage(collections.error)}
+            </p>
           {:else}
             {#each collections.data ?? [] as c (c)}
               <Button
