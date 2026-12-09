@@ -3,6 +3,19 @@
   import { coderSession } from '../state/coderSession.svelte.js';
   import { coderWorkspaceStore } from '../state/coderWorkspaceStore.svelte.js';
   import { CoderPanelState } from '../state/coderPanel.svelte.js';
+  import { UnifiedThreads } from '../state/unifiedThreads.svelte.js';
+  import {
+    applyPortalChoice,
+    deleteThreadHistory,
+    deleteThreadRow,
+    isPortalRow,
+    rowPath,
+    startOnProvider,
+  } from '../services/threadActions.js';
+  import { PORTAL_PROVIDER } from '$lib/config/agents-tabs';
+  import { goto } from '$app/navigation';
+  import ProviderModelPicker from './ProviderModelPicker.svelte';
+  import type { ModelChoice } from '../utils/modelChoices.js';
   import { PORTAL_CAPABILITIES as caps } from '../config/capabilities.js';
   import PlatformStatusBanner from '$lib/domains/ai/components/PlatformStatusBanner.svelte';
   import CoderShell from './CoderShell.svelte';
@@ -19,6 +32,20 @@
   import PageContainer from '$lib/components/shell/page-container.svelte';
 
   const p = new CoderPanelState();
+  // The one list every provider's threads share; this panel opens only Portal's own in place.
+  const unified = new UnifiedThreads(() => p.activeThreadId);
+
+  // A model of Portal's own sets the next thread's engine; another provider's takes the draft along.
+  function pickModel(c: ModelChoice) {
+    if (c.provider === PORTAL_PROVIDER) applyPortalChoice(c);
+    else
+      startOnProvider(c.provider, {
+        cwd: coderSession.workspaceRoot,
+        prompt: p.input,
+        model: c.model,
+        llmProvider: c.llmProvider,
+      });
+  }
 
   // Hand the action row to the AI layout's tab bar row — it has the width.
   $effect(() => {
@@ -32,6 +59,7 @@
 {#snippet topbarActions()}
   <CoderTopbarActions
     thread={p.thread}
+    showModel={!p.isEmpty}
     activeThreadId={p.activeThreadId}
     activeTerminalThread={p.activeTerminalThread}
     running={p.running}
@@ -44,20 +72,25 @@
 
 {#snippet sessions()}
   <CoderSessionList
-    threads={p.sessionThreads}
-    loading={p.sessionsLoading}
+    threads={unified.rows}
+    loading={unified.loading || p.sessionsLoading}
+    error={unified.error}
+    onRetry={unified.retry}
     selectedThreadId={p.activeThreadId}
-    runningThreadIds={p.runningThreadIds}
+    runningThreadIds={unified.working}
+    pinWorking
+    showOverview={unified.overview}
     showRules={p.showSettings}
     onToggleRules={() => (p.showSettings = !p.showSettings)}
     onProjectSelect={p.handleProjectSelect}
     onThreadClick={(t) => {
-      p.selectThread(t.id);
       p.sessionsPanelOpen = false;
+      if (isPortalRow(t)) void p.selectThread(t.id);
+      else void goto(rowPath(t));
     }}
     onCreateNew={p.newSession}
-    onDeleteThread={p.deleteSession}
-    onDeleteThreads={p.deleteSessions}
+    onDeleteThread={(t) => deleteThreadRow(t)}
+    onDeleteThreads={(ts, label, kept) => deleteThreadHistory(ts, label, kept)}
     queuedCountFor={p.queuedCountFor}
     subAgentSummaryFor={(id) => {
       coderSession.runtimeRevision;
@@ -133,7 +166,19 @@
             contextUsage={caps.contextUsage ? p.contextUsage : null}
             llmUsage={caps.contextUsage ? p.llmUsage : null}
             class="px-0 pb-0"
-          />
+          >
+            {#snippet model()}
+              <ProviderModelPicker
+                value={{
+                  provider: PORTAL_PROVIDER,
+                  llmProvider: coderSession.selectedBackendProvider,
+                  model: coderSession.selectedModel,
+                }}
+                providers={unified.providers}
+                onPick={pickModel}
+              />
+            {/snippet}
+          </CoderComposer>
         </PageContainer>
       </div>
       {#if p.error}

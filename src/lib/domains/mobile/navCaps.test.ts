@@ -22,7 +22,7 @@ describe('filterNavForCaps /ai entry', () => {
   });
 
   it('lands on the Claude Code tab when only agents is served', () => {
-    expect(aiUrl(['agents'])).toBe('/ai/coder/claude-code');
+    expect(aiUrl(['agents'])).toBe('/ai/coder?provider=claude-code');
   });
 
   it('drops the entry when neither is served', () => {

@@ -87,10 +87,9 @@ class AgentRunsState {
   /** Handoff slot for "open Agents and pre-fill a new run" from another page
    *  — consumed once by the run page on mount, same pattern as coder's
    *  `pendingPrompt`. */
-  pendingLaunch = $state<{ cwd?: string; prompt?: string; taskId?: string } | null>(null);
-  /** Last focused session per backend tab. Engine-tab links (#722) carry no
-   *  `?session=`, so switching Portal ↔ a backend and back restores from here. */
-  lastFocused: Record<string, string | null> = {};
+  pendingLaunch = $state<{ cwd?: string; prompt?: string; taskId?: string; model?: string } | null>(
+    null
+  );
 
   /** Idempotent — guards double-init from multiple mounts/HMR. */
   async ensureInit(): Promise<void> {

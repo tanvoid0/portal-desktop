@@ -22,8 +22,7 @@ vi.mock('$lib/domains/threads/api/threadApi', () => ({
   },
 }));
 vi.mock('$lib/config/agents-tabs', () => ({
-  PORTAL_ENGINE_TAB: { url: '/ai/coder' },
-  agentTabPath: () => '/agents',
+  sessionPath: (provider: string, id: string) => `/${provider}/${id}`,
 }));
 vi.mock('$lib/domains/mobile/shell', () => ({ isMobileShell: false }));
 

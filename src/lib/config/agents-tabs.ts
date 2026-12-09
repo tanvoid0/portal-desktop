@@ -1,53 +1,69 @@
+/** Where Coder threads live: one page for every provider (Portal engine and the agent backends). */
 export const DEFAULT_AGENT_BACKEND = 'claude-code';
 
-const AGENT_TAB_BASE = '/ai/coder';
+/** The provider id of Portal's own engine; every other id is an agent backend. */
+export const PORTAL_PROVIDER = 'portal';
 
-/** Route for a backend's engine tab in the merged Code workspace. */
+const CODER_PATH = '/ai/coder';
+
+/** The cross-backend monitoring page, linked from the thread list. */
+export const OVERVIEW_PATH = `${CODER_PATH}/overview`;
+
+/** A new thread on a backend. The bare `/ai/coder` is Portal's own. */
 export function agentTabPath(backendId: string = DEFAULT_AGENT_BACKEND): string {
-  return `${AGENT_TAB_BASE}/${backendId}`;
+  return `${CODER_PATH}?provider=${encodeURIComponent(backendId)}`;
 }
-
-/** Shareable deep link to one session of one provider; `portal` is Portal's own coder. */
-export function sessionPath(backendId: string, sessionId: string): string {
-  return `${AGENT_TAB_BASE}/${backendId}/${encodeURIComponent(sessionId)}`;
-}
-
-export interface EngineTab {
-  id: string;
-  label: string;
-  url: string;
-}
-
-export const PORTAL_ENGINE_TAB: EngineTab = { id: 'portal', label: 'Portal', url: AGENT_TAB_BASE };
-
-/** Cross-backend monitoring page; always the last tab. */
-export const OVERVIEW_ENGINE_TAB: EngineTab = {
-  id: 'overview',
-  label: 'Overview',
-  url: `${AGENT_TAB_BASE}/overview`,
-};
 
 /**
- * Engine tabs for the Code workspace. `caps` null = desktop (everything);
- * otherwise the mobile shell: Portal needs cap `coder`, backend tabs need `agents` and `coder` (their transcript is a thread read),
- * Overview needs a backend plus `agents.history` (its session list is gated on it).
+ * The one link to an existing thread, whatever its provider: `?id=` for Portal's own,
+ * `?provider=&session=` for a backend's. The page keeps the URL in sync with the open thread.
  */
-export function engineTabsFor(
-  backends: ReadonlyArray<{ id: string; display_name: string }>,
-  caps: readonly string[] | null
-): EngineTab[] {
-  const tabs: EngineTab[] = [];
-  if (!caps || caps.includes('coder')) tabs.push(PORTAL_ENGINE_TAB);
-  if (!caps || (caps.includes('agents') && caps.includes('coder'))) {
-    for (const b of backends)
-      tabs.push({ id: b.id, label: b.display_name, url: agentTabPath(b.id) });
-    if (backends.length && (!caps || caps.includes('agents.history')))
-      tabs.push(OVERVIEW_ENGINE_TAB);
-  }
-  return tabs;
+export function sessionPath(provider: string, threadId: string): string {
+  const id = encodeURIComponent(threadId);
+  return provider === PORTAL_PROVIDER
+    ? `${CODER_PATH}?id=${id}`
+    : `${agentTabPath(provider)}&session=${id}`;
 }
 
-/** True for a backend's tab route (`/ai/coder/<backend>`) — not the bare Portal tab (`/ai/coder`). */
-export function isAgentTabRoute(pathname: string): boolean {
-  return pathname.startsWith(`${AGENT_TAB_BASE}/`);
+/** The backend a `/ai/coder` URL asks for (new thread or an open one); null = Portal's own. */
+export function providerFromParams(params: Pick<URLSearchParams, 'get'>): string | null {
+  const provider = params.get('provider');
+  return provider && provider !== PORTAL_PROVIDER ? provider : null;
+}
+
+/** The backend session open on this URL, if any; what the global approval stack skips. */
+export function focusedAgentSession(url: {
+  pathname: string;
+  searchParams: Pick<URLSearchParams, 'get'>;
+}): string | null {
+  return url.pathname === CODER_PATH ? url.searchParams.get('session') : null;
+}
+
+export interface ProviderOption {
+  id: string;
+  label: string;
+}
+
+export const PORTAL_PROVIDER_OPTION: ProviderOption = { id: PORTAL_PROVIDER, label: 'Portal' };
+
+/**
+ * The providers a new thread can start on. `caps` null = desktop (everything); otherwise the
+ * mobile shell: Portal needs cap `coder`; a backend needs `agents` and `coder` (its transcript is
+ * a thread read).
+ */
+export function providerOptionsFor(
+  backends: ReadonlyArray<{ id: string; display_name: string }>,
+  caps: readonly string[] | null
+): ProviderOption[] {
+  const options: ProviderOption[] = [];
+  if (!caps || caps.includes('coder')) options.push(PORTAL_PROVIDER_OPTION);
+  if (!caps || (caps.includes('agents') && caps.includes('coder'))) {
+    for (const b of backends) options.push({ id: b.id, label: b.display_name });
+  }
+  return options;
+}
+
+/** The Overview page needs a backend plus `agents.history` (its session list is gated on it). */
+export function canOpenOverview(backendCount: number, caps: readonly string[] | null): boolean {
+  return backendCount > 0 && (!caps || caps.includes('agents.history'));
 }

@@ -18,20 +18,64 @@ Board: epic #1907.
 
 | phase | board | what                                                     | size | state             |
 | ----- | ----- | -------------------------------------------------------- | ---- | ----------------- |
-| 0     | —     | land #1836 (sidebar) and #1845 first                     | —    | in flight (#1836) |
-| 1     | #1916 | server-owned threads: one replayable event log, commands | L    | planned           |
-| 2     | #1908 | one thread list, provider + model picked in composer     | M    | planned           |
-| 3     | #1909 | honest per-provider capabilities, mid-thread switching   | M    | planned           |
-| 4     | #1910 | diffs for every provider via git checkpoints             | M-L  | planned           |
-| 5     | #1911 | shared composer and feed polish                          | L    | planned           |
-| 6     | #1912 | ACP adapter, provider handoff, multi-model fan-out       | L    | planned           |
+| 0     | —     | land #1836 (sidebar) and #1845 first                     | —    | #1836 landed      |
+| 1     | #1916 | server-owned threads: one replayable event log, commands | L    | built; S5 pending |
+| 2     | #1908 | one thread list, provider + model picked in composer     | M    | built, see Status |
+| 3     | #1909 | honest per-provider capabilities, mid-thread switching   | M    | not started       |
+| 4     | #1910 | diffs for every provider via git checkpoints             | M-L  | not started       |
+| 5     | #1911 | shared composer and feed polish                          | L    | not started       |
+| 6     | #1912 | ACP adapter, provider handoff, multi-model fan-out       | L    | not started       |
 | 7     | #1913 | Portal engine as an `AgentBackend`                       | XL   | decide after 1-6  |
+
+State as of 2026-12-09, read from the tree and git history (tests and the app were not run):
+
+- **Phase 0:** #1836 landed (`1e1d8531`). #1845 does not appear by number in the git log;
+  confirm on the board.
+- **Phase 1:** slices S1 to S4 are in: `PCORE/threads/` (decide, apply, hub, store, legacy
+  importer), the Portal engine and the CLI adapters both feed the hub, the Coder and Agents
+  screens read `threadStore.svelte.ts`, `eventsToMessages.ts` is deleted, and the mobile shell
+  alerts on `approval_requested`. **S5 is open:** the legacy `coder://*` emits in
+  `coder/service.rs`, the `messages_json` dual-write and the agents ring buffer are still there,
+  and the three done-scenarios in the design doc (reload mid-turn, second client after a forced
+  lag, approve from both) are not recorded as run on real data.
+- **Phase 2 (2026-12-09):** built and run in the dev app; `check`, `lint` and vitest pass. Seen
+  working: the one list, the Working section, "Waiting for you" on a real approval, a real Claude
+  Code thread, provider switches that keep the draft, delete, Overview, and the old deep links.
+  **Not seen:** a Codex or Cursor thread (not installed here), a Portal thread (no reachable
+  engine, and the dev data has no projects), so badges and chips with two providers are covered by
+  unit tests only; the phone build. What changed:
+  - One list: `UnifiedThreads` (`coder/state/unifiedThreads.svelte.ts`) reads `coder_thread_list`
+    for every provider (sub-agent children hidden, as Portal's list did). Both panels render it in
+    `CoderSessionList`: a provider badge once more than one provider has threads, a **Working**
+    section on top (running or waiting), provider chips, a "Waiting for you" badge, and an
+    Overview link in the footer.
+  - One page: `/ai/coder` picks the body by provider. `?id=` is a Portal thread,
+    `?provider=<backend>[&session=<id>]` a backend's, `?session=<id>` alone is looked up in the
+    list. Engine tabs (`CoderEngineTabs`, `engineTabsFor`, `isAgentTabRoute`) are gone;
+    `/ai/coder/<backend>[/<session>]` and `/ai/agents` redirect. Links go through
+    `sessionPath(provider, id)`.
+  - New thread: one provider + model picker in the empty composer (`ProviderModelPicker`, groups
+    built in `utils/modelChoices.ts`): Portal's models by engine, then each backend's, with a typed
+    id where a backend can't list its models. Portal's topbar selector shows only on an open
+    thread. Picking another provider hands the prompt, folder and model to its launcher
+    (`startOnProvider`); the first send fixes the provider.
+  - **Still open in Phase 2:** each panel still owns its own `CoderShell`, so the sidebar remounts
+    when the provider changes. The agents panel shares the global `coderUi` workspace state (stars,
+    order, expansion) by decision. `coder_thread_list` was checked against `agents_list_sessions`:
+    all 206 rows present.
+- **Phases 3 to 6:** nothing built yet. `agentCapabilities(_backend)` in
+  `coder/config/capabilities.ts` is still the single stub, no checkpoint refs exist and
+  `AgentsWorkspace.svelte` still passes `changes={[]}`, and there is no steer, verbosity filter,
+  thread palette or `agents/acp.rs`.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the
 hub before a second client can use it. Phases 3 and 4 are independent (adapters vs git module)
 and can run in parallel after 2.
 
-## Where we are (2026-11-27)
+## Where we were (2026-11-27, before Phase 1 landed)
+
+This section and the pain points below describe the tree the plan was written against. For the
+current state see the Status section above.
 
 Two stacks share one frame (`CoderShell.svelte`):
 
@@ -156,6 +200,8 @@ tests and vitest reducer replay tests (events in → state out) for both stacks.
 
 Done when: one list on desktop and mobile shell; a Claude, a Codex and a Portal thread started
 from the same composer; old deep links still open; `pnpm check && pnpm lint`.
+
+Built 2026-12-09; Status says what was seen in the app and what was not.
 
 ## Phase 3 — honest per-provider capabilities
 

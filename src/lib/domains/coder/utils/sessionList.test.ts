@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { arrangeWorkspaces, groupSessionsByProject, movePath } from './sessionList.js';
+import {
+  DEFAULT_SESSION_FILTERS,
+  arrangeWorkspaces,
+  filterAndSortSessions,
+  groupSessionsByProject,
+  hasActiveFilters,
+  movePath,
+} from './sessionList.js';
 import type { CoderThread } from '../types.js';
 import type { Project } from '$lib/domains/projects/types';
 
@@ -144,5 +151,29 @@ describe('arrangeWorkspaces', () => {
   it('moves one path without disturbing the rest', () => {
     expect(movePath(['a', 'b', 'c'], 2, 0)).toEqual(['c', 'a', 'b']);
     expect(movePath(['a', 'b', 'c'], 0, 1)).toEqual(['b', 'a', 'c']);
+  });
+});
+
+describe('engine filter', () => {
+  const rows = [
+    { ...thread('p1', '/w/a', '2026-11-01T00:00:00Z'), provider: 'portal' },
+    { ...thread('c1', '/w/a', '2026-11-02T00:00:00Z'), provider: 'claude-code' },
+    { ...thread('c2', '/w/b', '2026-11-03T00:00:00Z'), provider: 'claude-code' },
+  ];
+  const ids = (engine: string) =>
+    filterAndSortSessions(rows, { ...DEFAULT_SESSION_FILTERS, engine }, new Set()).map((t) => t.id);
+
+  it('keeps every row for "all"', () => {
+    expect(ids('all')).toEqual(['c2', 'c1', 'p1']);
+  });
+
+  it('keeps only the rows of one engine', () => {
+    expect(ids('claude-code')).toEqual(['c2', 'c1']);
+    expect(ids('portal')).toEqual(['p1']);
+  });
+
+  it('counts as an active filter', () => {
+    expect(hasActiveFilters({ ...DEFAULT_SESSION_FILTERS, engine: 'portal' })).toBe(true);
+    expect(hasActiveFilters(DEFAULT_SESSION_FILTERS)).toBe(false);
   });
 });

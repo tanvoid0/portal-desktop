@@ -17,6 +17,8 @@
 
   interface Props {
     thread: CoderThread | null | undefined;
+    /** Off for a new thread: its composer's provider + model picker owns the choice then. */
+    showModel?: boolean;
     activeThreadId: string | null;
     activeTerminalThread: CoderThread | null | undefined;
     running: boolean;
@@ -28,6 +30,7 @@
 
   let {
     thread,
+    showModel = true,
     activeThreadId,
     activeTerminalThread,
     running,
@@ -63,19 +66,21 @@
   }
 </script>
 
-<ProviderModelSelector
-  bind:selectedProvider={coderSession.selectedProvider}
-  bind:selectedBackendProvider={coderSession.selectedBackendProvider}
-  bind:selectedModel={coderSession.selectedModel}
-  onModelChange={(m) => coderSession.handleModelChange(m)}
-  onBackendProviderChange={(p) => coderSession.handleBackendProviderChange(p)}
-  backendSelectClass="w-[110px]"
-  modelSelectClass="w-[130px]"
-  showInlineError={false}
-  showPlatformLabel={false}
-  onStatusChange={(s) => (catalogError = s.error)}
-/>
-{#if catalogError && !platformBlocked}
+{#if showModel}
+  <ProviderModelSelector
+    bind:selectedProvider={coderSession.selectedProvider}
+    bind:selectedBackendProvider={coderSession.selectedBackendProvider}
+    bind:selectedModel={coderSession.selectedModel}
+    onModelChange={(m) => coderSession.handleModelChange(m)}
+    onBackendProviderChange={(p) => coderSession.handleBackendProviderChange(p)}
+    backendSelectClass="w-[110px]"
+    modelSelectClass="w-[130px]"
+    showInlineError={false}
+    showPlatformLabel={false}
+    onStatusChange={(s) => (catalogError = s.error)}
+  />
+{/if}
+{#if showModel && catalogError && !platformBlocked}
   <span class="text-xs font-medium text-destructive dark:text-red-400" title={catalogError}>
     {tokenRejected ? 'Agent Platform token rejected.' : 'Agent Platform unreachable.'}
     <a href={AI_PROVIDER_SETTINGS_PATH} class="underline">Settings &gt; AI</a>

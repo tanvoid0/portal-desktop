@@ -3,18 +3,29 @@
   import { Badge } from '$lib/components/ui/badge';
   import Settings2 from '~icons/fa6-solid/sliders';
   import Sparkles from '~icons/fa6-solid/wand-magic-sparkles';
+  import ChartLine from '~icons/fa6-solid/chart-line';
   import Trash2 from '~icons/fa6-solid/trash';
   import { goto } from '$app/navigation';
   import { AI_PROVIDER_SETTINGS_PATH } from '$lib/config/ai-nav';
+  import { OVERVIEW_PATH } from '$lib/config/agents-tabs';
   import { coderSession } from '../state/coderSession.svelte.js';
   import type { PermissionRule } from '../types.js';
 
   interface Props {
     showRules?: boolean;
     onToggleRules?: () => void;
+    /** The provider and permission-rule buttons; Portal's own settings. */
+    showSettings?: boolean;
+    /** A link to the cross-agent Overview page. */
+    showOverview?: boolean;
   }
 
-  let { showRules = false, onToggleRules }: Props = $props();
+  let {
+    showRules = false,
+    onToggleRules,
+    showSettings = true,
+    showOverview = false,
+  }: Props = $props();
 
   function removeRule(r: PermissionRule) {
     coderSession.removeRule(r);
@@ -23,32 +34,47 @@
 
 <div class="divider-edge-t divider-edge-full shrink-0 space-y-1.5 bg-muted/20 px-3 py-1.5">
   <div class="flex items-center justify-between gap-2">
-    <span class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-      Settings
-    </span>
-    <div class="flex items-center gap-0.5">
+    {#if showOverview}
       <Button
-        size="icon"
+        size="sm"
         variant="ghost"
-        class="h-6 w-6"
-        title="AI provider settings"
-        onclick={() => goto(AI_PROVIDER_SETTINGS_PATH)}
+        class="h-6 gap-1.5 px-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase"
+        title="All agent runs: status, usage and failures"
+        onclick={() => goto(OVERVIEW_PATH)}
       >
-        <Sparkles class="h-3.5 w-3.5" />
+        <ChartLine class="h-3 w-3" />
+        Overview
       </Button>
-      <Button
-        size="icon"
-        variant="ghost"
-        class="h-6 w-6"
-        title="Permission rules"
-        onclick={() => onToggleRules?.()}
-      >
-        <Settings2 class="h-3.5 w-3.5" />
-      </Button>
-    </div>
+    {:else}
+      <span class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+        Settings
+      </span>
+    {/if}
+    {#if showSettings}
+      <div class="flex items-center gap-0.5">
+        <Button
+          size="icon"
+          variant="ghost"
+          class="h-6 w-6"
+          title="AI provider settings"
+          onclick={() => goto(AI_PROVIDER_SETTINGS_PATH)}
+        >
+          <Sparkles class="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          size="icon"
+          variant="ghost"
+          class="h-6 w-6"
+          title="Permission rules"
+          onclick={() => onToggleRules?.()}
+        >
+          <Settings2 class="h-3.5 w-3.5" />
+        </Button>
+      </div>
+    {/if}
   </div>
 
-  {#if showRules}
+  {#if showSettings && showRules}
     <div class="rounded border border-border/60 bg-background p-2 text-xs">
       <div class="mb-1.5 font-medium">Allow / deny rules</div>
       {#if coderSession.rules.length === 0}

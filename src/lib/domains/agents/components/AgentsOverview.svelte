@@ -3,7 +3,7 @@
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
   import { goto } from '$app/navigation';
-  import { agentTabPath } from '$lib/config/agents-tabs';
+  import { sessionPath } from '$lib/config/agents-tabs';
   import {
     PageContainer,
     PageHeader,
@@ -54,8 +54,7 @@
       : s.status === 'interrupted' || s.exit_code
         ? 'destructive'
         : 'secondary';
-  const open = (s: AgentSessionSummary) =>
-    goto(agentTabPath(s.backend_id) + '?session=' + encodeURIComponent(s.id));
+  const open = (s: AgentSessionSummary) => goto(sessionPath(s.backend_id, s.id));
 </script>
 
 {#snippet list(title: string, rows: AgentSessionSummary[])}

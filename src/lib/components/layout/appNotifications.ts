@@ -4,7 +4,7 @@ import { permissionFact, pipelineFacts } from '$lib/domains/notifications/utils/
 import { agentRuns } from '$lib/domains/agents/state/agentRuns.svelte.js';
 import { toastActions } from '$lib/domains/shared/stores/toastStore';
 import { threadApi } from '$lib/domains/threads/api/threadApi';
-import { PORTAL_ENGINE_TAB, agentTabPath } from '$lib/config/agents-tabs';
+import { sessionPath } from '$lib/config/agents-tabs';
 import type { PipelineExecution } from '$lib/domains/projects/pipelines';
 import { isMobileShell } from '$lib/domains/mobile/shell';
 
@@ -67,9 +67,7 @@ export function startAppNotifications(): () => void {
     .onEvent((f) => {
       const e = f.event;
       const portal = f.provider === 'portal';
-      const route = portal
-        ? `${PORTAL_ENGINE_TAB.url}?id=${f.thread_id}`
-        : `${agentTabPath(f.provider)}?session=${f.thread_id}`;
+      const route = sessionPath(f.provider, f.thread_id);
       if (e.type === 'turn_started') failed.delete(f.thread_id);
       if (e.type === 'turn_ended' || e.type === 'process_exited') {
         for (const key of [...openApprovals.keys()])

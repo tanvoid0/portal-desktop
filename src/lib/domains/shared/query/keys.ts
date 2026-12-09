@@ -39,6 +39,8 @@ export const queryKeys = {
   ai: {
     logs: (filters: object) => ['ai', 'logs', filters] as const,
     platformStatus: ['ai', 'platform', 'status'] as const,
+    /** Agent Platform's live model catalog (every engine), for the coder's model picker. */
+    catalogLive: ['ai', 'catalog', 'live'] as const,
   },
   tasks: {
     all: ['tasks'] as const,

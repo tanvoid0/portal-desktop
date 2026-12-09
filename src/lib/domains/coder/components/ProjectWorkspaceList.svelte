@@ -16,6 +16,7 @@
   import { toast } from '$lib/utils/toast';
   import { buildWorkspaceMenu } from '../utils/threadMenu';
   import ProjectWorkspaceSection from './ProjectWorkspaceSection.svelte';
+  import CoderSessionCard from './CoderSessionCard.svelte';
   import { coderUi, type CoderUiState } from '../state/coderUi.svelte.js';
   import {
     groupSessionsByProject,
@@ -48,6 +49,8 @@
     badgeFor?: (threadId: string) => SessionCardBadge[];
     ui?: CoderUiState;
     onLaunchWorkspace?: ((thread: CoderThread) => void) | null;
+    /** List `runningThreadIds` in a Working section above the workspaces instead of inside them. */
+    pinWorking?: boolean;
   }
 
   let {
@@ -65,6 +68,7 @@
     badgeFor,
     ui = coderUi,
     onLaunchWorkspace,
+    pinWorking = false,
   }: Props = $props();
 
   let projects = $state<Project[]>([]);
@@ -155,9 +159,23 @@
 
   // A hand-set order only applies to the default sort; picking another sort overrides it.
   const manualSort = $derived(filters.sort === 'updated_desc');
+  // Working threads stand out on top, so they are not listed again under their workspace.
+  const pinned = $derived(
+    pinWorking
+      ? filterAndSortSessions(
+          threads.filter((t) => runningThreadIds.has(t.id)),
+          filters,
+          runningThreadIds,
+          queuedCountFor
+        )
+      : []
+  );
+  const grouped = $derived(
+    pinWorking ? threads.filter((t) => !runningThreadIds.has(t.id)) : threads
+  );
   const workspaces = $derived(
     arrangeWorkspaces(
-      groupSessionsByProject(threads, projects, filters.sort as SessionSortKey, runningThreadIds),
+      groupSessionsByProject(grouped, projects, filters.sort as SessionSortKey, runningThreadIds),
       isStarred,
       manualSort ? ui.order : []
     )
@@ -313,12 +331,36 @@
         {#each Array(3) as _, i (i)}
           <Skeleton class="h-8 w-full" />
         {/each}
-      {:else if workspaces.length === 0}
+      {:else if workspaces.length === 0 && pinned.length === 0}
         <p class="px-2 py-4 text-center text-xs text-muted-foreground">
           No workspaces yet. Add a project folder to get started.
         </p>
       {:else}
-        {#if searching && !anyVisible}
+        {#if pinned.length > 0}
+          <section class="pb-1" aria-label="Working">
+            <h3
+              class="px-2 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase"
+            >
+              Working · {pinned.length}
+            </h3>
+            {#each pinned as t (t.id)}
+              <CoderSessionCard
+                thread={t}
+                onClick={() => onThreadClick?.(t)}
+                onDelete={onDeleteThread}
+                isActive={selectedThreadId === t.id}
+                isRunning={runningThreadIds.has(t.id)}
+                queuedCount={queuedCountFor?.(t.id) ?? 0}
+                subAgentRunning={subAgentSummaryFor?.(t.id).running ?? 0}
+                extraBadges={badgeFor?.(t.id)}
+                {onLaunchWorkspace}
+                starred={ui.starred.includes(t.id)}
+                onToggleStar={(x) => ui.toggleStar(x.id)}
+              />
+            {/each}
+          </section>
+        {/if}
+        {#if searching && !anyVisible && pinned.length === 0}
           <p class="px-2 py-4 text-center text-xs text-muted-foreground">No matching sessions</p>
         {/if}
         {#each workspaces as workspace (workspace.path)}

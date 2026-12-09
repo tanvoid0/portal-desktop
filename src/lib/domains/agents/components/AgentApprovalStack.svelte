@@ -8,16 +8,14 @@
   import ApprovalBanner from '$lib/domains/coder/components/ApprovalBanner.svelte';
   import type { PendingApproval } from '$lib/domains/coder/generated';
   import { agentCapabilities } from '$lib/domains/coder/config/capabilities.js';
-  import { isAgentTabRoute } from '$lib/config/agents-tabs';
+  import { focusedAgentSession } from '$lib/config/agents-tabs';
   import { threadStore } from '$lib/domains/threads/state/threadStore.svelte';
   import { agentRuns } from '../state/agentRuns.svelte.js';
   import { agentSessionsQuery } from '../queries/agentsQueries.js';
 
   const sessionsQuery = createQuery(agentSessionsQuery);
   const sessions = $derived(sessionsQuery.data ?? []);
-  const focusedId = $derived(
-    isAgentTabRoute(page.url.pathname) ? page.url.searchParams.get('session') : null
-  );
+  const focusedId = $derived(focusedAgentSession(page.url));
 
   const stacks = $derived.by(() => {
     const out: {

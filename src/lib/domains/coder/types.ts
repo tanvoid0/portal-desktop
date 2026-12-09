@@ -41,6 +41,12 @@ import type { CoderThread as CoderThreadWire, CoderThreadSummary } from './gener
 export interface CoderThread extends CoderThreadWire {
   /** Present on rows built from a summary; a real thread counts `messages`. */
   message_count?: number;
+  /** The engine that runs it: `portal`, or an agent backend id. Set on the unified list's rows. */
+  provider?: string;
+  /** Display name of `provider`. */
+  provider_label?: string;
+  /** The thread log's status: idle, running, waiting or error. Set on the unified list's rows. */
+  status?: string;
 }
 
 export function summaryToThread(summary: CoderThreadSummary): CoderThread {

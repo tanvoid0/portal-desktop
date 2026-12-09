@@ -28,7 +28,10 @@ export interface SessionListFilters {
   /** Portal project id — preferred over path when set. */
   projectId: string;
   status: SessionStatusFilter;
+  /** The LLM provider behind a thread (anthropic, openai, …). */
   provider: string;
+  /** The engine that runs it: `portal` or an agent backend id. */
+  engine: string;
   sort: SessionSortKey;
 }
 
@@ -44,6 +47,7 @@ export const DEFAULT_SESSION_FILTERS: SessionListFilters = {
   projectId: 'all',
   status: 'all',
   provider: 'all',
+  engine: 'all',
   sort: 'updated_desc',
 };
 
@@ -196,6 +200,10 @@ export function filterAndSortSessions(
     result = result.filter((t) => (t.llm_provider ?? t.model ?? '') === filters.provider);
   }
 
+  if (filters.engine !== 'all') {
+    result = result.filter((t) => t.provider === filters.engine);
+  }
+
   if (filters.status !== 'all') {
     result = result.filter((t) => {
       const queued = queuedCountFor?.(t.id) ?? 0;
@@ -214,6 +222,7 @@ export function hasActiveFilters(filters: SessionListFilters): boolean {
     filters.projectId !== 'all' ||
     filters.status !== 'all' ||
     filters.provider !== 'all' ||
+    filters.engine !== 'all' ||
     filters.sort !== 'updated_desc'
   );
 }

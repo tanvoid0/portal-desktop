@@ -14,7 +14,6 @@
 // Filters ride along as query params, but only the ones each page actually
 // reads (QUERY_ALLOW), with values restricted to a safe charset.
 
-import { agentTabPath } from '$lib/config/agents-tabs';
 import { isTauriEnvironment } from './tauri';
 import { isBrowserClient } from '$lib/domains/mobile/browserShim';
 
@@ -72,7 +71,7 @@ export function routeForDeepLink(raw: string): string | null {
     return list ? withQuery(list, params) : null;
   }
   if (!/^[\w-]+$/.test(id)) return null;
-  if (kind === 'agent') return `${agentTabPath()}?session=${encodeURIComponent(id)}`;
+  if (kind === 'agent') return `/ai/coder?session=${encodeURIComponent(id)}`;
   const base = ENTITY[kind];
   return base ? withQuery(`${base}/${id}`, params) : null;
 }

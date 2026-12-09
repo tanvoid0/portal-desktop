@@ -15,8 +15,10 @@
   import CoderComposer from '$lib/domains/coder/components/CoderComposer.svelte';
   import CoderEmptyHero from '$lib/domains/coder/components/CoderEmptyHero.svelte';
   import CoderProjectSelector from '$lib/domains/coder/components/CoderProjectSelector.svelte';
-  import Select from '$lib/components/ui/select.svelte';
-  import { Input } from '$lib/components/ui/input';
+  import ProviderModelPicker from '$lib/domains/coder/components/ProviderModelPicker.svelte';
+  import type { ModelChoice } from '$lib/domains/coder/utils/modelChoices.js';
+  import type { ProviderSeed } from '$lib/domains/coder/services/threadActions.js';
+  import type { ProviderOption } from '$lib/config/agents-tabs';
   import AgentSessionTimeline from './AgentSessionTimeline.svelte';
   import { agentCapabilities } from '$lib/domains/coder/config/capabilities.js';
   import { threadStore } from '$lib/domains/threads/state/threadStore.svelte';
@@ -38,6 +40,12 @@
     /** Transcript vs timeline; the toggle lives in the AI topbar, owned by AgentsWorkspace. */
     feedView?: 'transcript' | 'timeline';
     onStarted: (id: string) => void;
+    /** The providers a new thread can start on; the launcher offers them when there are several. */
+    providers?: ProviderOption[];
+    /** Hand what is typed, and the model picked, to another provider's launcher. */
+    onSwitchProvider?: (provider: string, seed: ProviderSeed) => void;
+    /** The model a new run starts on (a provider switch carries it over). */
+    initialModel?: string;
   }
 
   let {
@@ -48,6 +56,9 @@
     taskId = null,
     feedView = $bindable('transcript'),
     onStarted,
+    providers = [],
+    onSwitchProvider,
+    initialModel,
   }: Props = $props();
 
   const backendsQuery = createQuery(agentBackendsQuery);
@@ -74,6 +85,7 @@
   $effect(() => {
     draft = sessionId ? '' : (initialPrompt ?? '');
     if (!sessionId && initialCwd) cwd = initialCwd;
+    if (!sessionId && initialModel) modelName = initialModel;
     feedView = 'transcript';
   });
 
@@ -146,6 +158,18 @@
     }
   }
 
+  // This backend's model is set here; another provider's takes the draft to its launcher.
+  function pickModel(c: ModelChoice) {
+    if (c.provider === backendId) modelName = c.model ?? '';
+    else
+      onSwitchProvider?.(c.provider, {
+        cwd,
+        prompt: draft,
+        model: c.model,
+        llmProvider: c.llmProvider,
+      });
+  }
+
   async function removeQueued(index: number) {
     const queueId = thread?.queue[index]?.queue_id;
     if (!sessionId || !queueId) return;
@@ -216,25 +240,13 @@
             >
               {#snippet model()}
                 <!-- Launch-only: chosen here, fixed for the run. A backend with no enumerable
-                     model list gets free text so the user isn't stuck on its default. -->
-                {#if caps.modelPicker !== 'launch-only'}
-                  <!-- catalog providers switch models from the topbar instead -->
-                {:else if backend && backend.models.length > 0}
-                  <Select
-                    aria-label="Model"
-                    options={backend.models.map((m) => ({ value: m.id, label: m.label }))}
-                    bind:value={modelName}
-                    placeholder="Default model"
-                    class="h-8 w-44 text-xs"
-                  />
-                {:else}
-                  <Input
-                    aria-label="Model"
-                    bind:value={modelName}
-                    placeholder="Default model"
-                    class="h-8 w-40 text-xs"
-                  />
-                {/if}
+                     model list takes a typed id so the user isn't stuck on its default. -->
+                <ProviderModelPicker
+                  value={{ provider: backendId, llmProvider: null, model: modelName || null }}
+                  providers={onSwitchProvider ? providers : []}
+                  disabled={starting}
+                  onPick={pickModel}
+                />
               {/snippet}
             </CoderComposer>
           </PageContainer>

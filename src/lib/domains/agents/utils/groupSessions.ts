@@ -31,15 +31,6 @@ function matchProject<T extends { norm: string }>(cwd: string, projects: T[]): T
   return best;
 }
 
-/** Sessions belonging to one backend — the sidebar scopes its list to the
- *  tab it's rendering under before grouping by project. */
-export function filterSessionsByBackend(
-  sessions: AgentSessionSummary[],
-  backendId: string
-): AgentSessionSummary[] {
-  return sessions.filter((s) => s.backend_id === backendId);
-}
-
 /**
  * Groups appear in first-seen-session order. `agents_list_sessions` returns sessions
  * most-recent-first, so the project whose session is newest naturally sorts first.

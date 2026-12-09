@@ -2,7 +2,7 @@
   import AISessionCard from '$lib/domains/ai/components/shared/AISessionCard.svelte';
   import ContextMenuList from '$lib/components/menu/ContextMenuList.svelte';
   import { copyText } from '$lib/domains/shared/utils/clipboard';
-  import { PORTAL_ENGINE_TAB, sessionPath } from '$lib/config/agents-tabs';
+  import { PORTAL_PROVIDER, sessionPath } from '$lib/config/agents-tabs';
   import type { SessionCardBadge } from '$lib/domains/ai/components/shared/AISessionCard.svelte';
   import { openCoderSession } from '../utils/launch';
   import { buildCoderThreadMenu } from '../utils/threadMenu';
@@ -80,7 +80,8 @@
     starred,
     onToggleStar,
     onCopyReference: () => copyText(String(thread.id), 'Session ID copied'),
-    onCopyLink: () => copyText(sessionPath(PORTAL_ENGINE_TAB.id, thread.id), 'Session link copied'),
+    onCopyLink: () =>
+      copyText(sessionPath(thread.provider ?? PORTAL_PROVIDER, thread.id), 'Session link copied'),
     onLaunchWorkspace:
       thread.workspace_root && onLaunchWorkspace !== null
         ? () =>

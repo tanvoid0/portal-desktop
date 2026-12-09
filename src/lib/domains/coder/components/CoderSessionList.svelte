@@ -10,6 +10,7 @@
   import ProjectWorkspaceList from './ProjectWorkspaceList.svelte';
   import CoderSidebarFooter from './CoderSidebarFooter.svelte';
   import { coderUi as defaultUi, type CoderUiState } from '../state/coderUi.svelte.js';
+  import { engineOptions } from '../utils/threadRows.js';
   import {
     DEFAULT_SESSION_FILTERS,
     SORT_OPTIONS,
@@ -36,6 +37,9 @@
     queuedCountFor?: (threadId: string) => number;
     subAgentSummaryFor?: (threadId: string) => { running: number; total: number };
     loading?: boolean;
+    /** Why the list could not be read: said on screen, so it doesn't pass for an empty list. */
+    error?: string | null;
+    onRetry?: () => void;
     showRules?: boolean;
     onToggleRules?: () => void;
     title?: string;
@@ -48,6 +52,10 @@
     /** Workspace selection state; a provider with its own list passes its own instance. */
     ui?: CoderUiState;
     onLaunchWorkspace?: ((thread: CoderThread) => void) | null;
+    /** Pull the running and waiting threads (`runningThreadIds`) into a Working section on top. */
+    pinWorking?: boolean;
+    /** Footer link to the cross-agent Overview page. */
+    showOverview?: boolean;
   }
 
   let {
@@ -62,6 +70,8 @@
     queuedCountFor,
     subAgentSummaryFor,
     loading = false,
+    error = null,
+    onRetry,
     showRules = false,
     onToggleRules,
     title = 'Sessions',
@@ -70,6 +80,8 @@
     badgeFor,
     ui: coderUi = defaultUi,
     onLaunchWorkspace,
+    pinWorking = false,
+    showOverview = false,
   }: Props = $props();
 
   let searchValue = $state('');
@@ -78,6 +90,7 @@
   let statusFilter = $state<SessionStatusFilter>(DEFAULT_SESSION_FILTERS.status);
   let sortFilter = $state<SessionSortKey>(DEFAULT_SESSION_FILTERS.sort);
   let providerFilter = $state(DEFAULT_SESSION_FILTERS.provider);
+  let engineFilter = $state(DEFAULT_SESSION_FILTERS.engine);
 
   const listFilters = $derived<SessionListFilters>({
     search: searchValue,
@@ -85,6 +98,7 @@
     projectId: DEFAULT_SESSION_FILTERS.projectId,
     status: statusFilter,
     provider: providerFilter,
+    engine: engineFilter,
     sort: sortFilter,
   });
 
@@ -113,11 +127,23 @@
   });
 
   const providerOptions = $derived([
-    { value: 'all', label: 'All providers' },
+    { value: 'all', label: 'All models' },
     ...extractProviderOptions(displayThreads),
   ]);
 
   const showProviderFilter = $derived(allowProviderFilter && providerOptions.length > 2);
+
+  // The engine chips stand in for the old engine tabs: one tap narrows the list to a provider.
+  const engines = $derived(engineOptions(displayThreads));
+  const byId = $derived(new Map(displayThreads.map((t) => [t.id, t])));
+  const cardBadges = (id: string): SessionCardBadge[] => {
+    const t = byId.get(id);
+    const out: SessionCardBadge[] = [];
+    if (engines.length > 1 && t?.provider_label)
+      out.push({ label: t.provider_label, variant: 'outline' });
+    if (t?.status === 'waiting') out.push({ label: 'Waiting for you', variant: 'destructive' });
+    return [...out, ...(badgeFor?.(id) ?? [])];
+  };
 
   // The count spans every workspace group below, and collapsed groups hide their rows,
   // so say how many workspaces it covers rather than letting it contradict what is on screen.
@@ -138,17 +164,18 @@
     statusFilter = DEFAULT_SESSION_FILTERS.status;
     sortFilter = DEFAULT_SESSION_FILTERS.sort;
     providerFilter = DEFAULT_SESSION_FILTERS.provider;
+    engineFilter = DEFAULT_SESSION_FILTERS.engine;
     coderUi.showAllWorkspaces = false;
   }
 </script>
 
 {#snippet footer()}
-  <CoderSidebarFooter {showRules} {onToggleRules} />
+  <CoderSidebarFooter {showRules} {onToggleRules} showSettings={showRulesFooter} {showOverview} />
 {/snippet}
 
 <AISessionSidebar
   {title}
-  footer={showRulesFooter ? footer : undefined}
+  footer={showRulesFooter || showOverview ? footer : undefined}
   searchPlaceholder="Search sessions..."
   bind:searchValue
   {showLoadingSkeleton}
@@ -176,6 +203,31 @@
   {/snippet}
 
   {#snippet filters()}
+    {#if engines.length > 1}
+      <div class="flex flex-wrap gap-1" role="group" aria-label="Provider">
+        <Button
+          size="sm"
+          variant={engineFilter === 'all' ? 'secondary' : 'ghost'}
+          class="h-6 rounded-full px-2.5 text-xs"
+          aria-pressed={engineFilter === 'all'}
+          onclick={() => (engineFilter = 'all')}
+        >
+          All
+        </Button>
+        {#each engines as e (e.value)}
+          <Button
+            size="sm"
+            variant={engineFilter === e.value ? 'secondary' : 'ghost'}
+            class="h-6 rounded-full px-2.5 text-xs"
+            aria-pressed={engineFilter === e.value}
+            onclick={() => (engineFilter = e.value)}
+          >
+            {e.label}
+            <span class="text-muted-foreground">{e.count}</span>
+          </Button>
+        {/each}
+      </div>
+    {/if}
     {#if filtersOpen}
       <div class="grid grid-cols-2 gap-2">
         <Select
@@ -199,7 +251,7 @@
           options={providerOptions}
           value={providerFilter}
           onSelect={(v) => (providerFilter = v)}
-          placeholder="All providers"
+          placeholder="All models"
           class="h-8 text-xs"
         />
       {/if}
@@ -211,6 +263,8 @@
       <p class="min-w-0 text-xs text-muted-foreground">
         {#if showLoadingSkeleton}
           Loading sessions…
+        {:else if error && displayThreads.length === 0}
+          Sessions unavailable
         {:else}
           {formatCount(filteredCount, 'session')}{workspaceCount > 1
             ? ` in ${workspaceCount} workspaces`
@@ -243,20 +297,35 @@
     </div>
   {/snippet}
 
-  <ProjectWorkspaceList
-    threads={displayThreads}
-    filters={listFilters}
-    {selectedThreadId}
-    {runningThreadIds}
-    {loading}
-    {onThreadClick}
-    {onDeleteThread}
-    {onDeleteThreads}
-    {onProjectSelect}
-    {queuedCountFor}
-    {subAgentSummaryFor}
-    {badgeFor}
-    ui={coderUi}
-    {onLaunchWorkspace}
-  />
+  {#if error}
+    <div
+      role="alert"
+      class="mx-2 mb-2 flex items-start gap-2 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs text-destructive"
+    >
+      <span class="min-w-0 flex-1 wrap-anywhere">Couldn't load sessions: {error}</span>
+      {#if onRetry}
+        <Button size="sm" variant="outline" class="h-6 px-2 text-xs" onclick={onRetry}>Retry</Button
+        >
+      {/if}
+    </div>
+  {/if}
+  {#if !error || displayThreads.length > 0}
+    <ProjectWorkspaceList
+      threads={displayThreads}
+      filters={listFilters}
+      {selectedThreadId}
+      {runningThreadIds}
+      {loading}
+      {onThreadClick}
+      {onDeleteThread}
+      {onDeleteThreads}
+      {onProjectSelect}
+      {queuedCountFor}
+      {subAgentSummaryFor}
+      badgeFor={cardBadges}
+      ui={coderUi}
+      {onLaunchWorkspace}
+      {pinWorking}
+    />
+  {/if}
 </AISessionSidebar>
