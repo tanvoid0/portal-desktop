@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ChatMessage, CoderSubAgent } from '../types.js';
-  import { buildFeedBlocks } from '../utils/feedBlocks.js';
+  import { buildFeedBlocks, filterFeedBlocks } from '../utils/feedBlocks.js';
+  import { feedVerbosity } from '../state/feedVerbosity.svelte.js';
   import CoderUserBlock from './CoderUserBlock.svelte';
   import CoderAssistantBlock from './CoderAssistantBlock.svelte';
   import CoderThoughtBlock from './CoderThoughtBlock.svelte';
@@ -108,7 +109,9 @@
     return map;
   });
 
-  const blocks = $derived(buildFeedBlocks(messages, resultsById));
+  const blocks = $derived(
+    filterFeedBlocks(buildFeedBlocks(messages, resultsById), feedVerbosity.value)
+  );
   const displayStreamingText = $derived(stripLeakedToolSyntax(streamingText));
 
   function blockKey(block: (typeof blocks)[number]): string {

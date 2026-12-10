@@ -1,11 +1,13 @@
 <!-- One-row title bar above a coder feed, shared by every provider: title, run state, meta,
-     chips and (when `onProjectSelect` is given) the project picker. Plain props only. -->
+     chips, the feed-detail control (one shared setting) and (when `onProjectSelect` is given) the
+     project picker. Plain props otherwise. -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import FolderOpen from '~icons/fa6-solid/folder-open';
   import ArrowLeft from '~icons/fa6-solid/arrow-left';
   import CoderProjectSelector from './CoderProjectSelector.svelte';
+  import CoderFeedVerbosity from './CoderFeedVerbosity.svelte';
 
   interface Props {
     title: string;
@@ -106,6 +108,8 @@
     {/if}
     {@render chips?.()}
   </div>
+
+  <CoderFeedVerbosity />
 
   {#if onProjectSelect}
     <div class="flex w-44 min-w-0 shrink items-center gap-1.5 sm:w-64">

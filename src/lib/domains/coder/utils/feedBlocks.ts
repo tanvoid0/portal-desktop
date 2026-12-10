@@ -338,6 +338,48 @@ export function buildFeedBlocks(
   return groupConsecutiveTools(blocks);
 }
 
+/** How much of a run the feed shows. Questions, approvals and errors show at every level. */
+export type FeedVerbosity = 'all' | 'hide-successful' | 'zen';
+
+export const FEED_VERBOSITIES: ReadonlyArray<{
+  value: FeedVerbosity;
+  label: string;
+  hint: string;
+}> = [
+  { value: 'all', label: 'All', hint: 'Every step' },
+  { value: 'hide-successful', label: 'Hide successful', hint: 'Only steps that failed or run' },
+  { value: 'zen', label: 'Zen', hint: 'Messages, plus anything that needs you' },
+];
+
+export function isFeedVerbosity(value: unknown): value is FeedVerbosity {
+  return FEED_VERBOSITIES.some((v) => v.value === value);
+}
+
+/**
+ * Drops the blocks a quieter level hides. A tool still waiting for its result, one that failed, and
+ * a question for the user are never dropped: those are the steps someone has to look at.
+ */
+export function filterFeedBlocks(blocks: FeedBlock[], verbosity: FeedVerbosity): FeedBlock[] {
+  if (verbosity === 'all') return blocks;
+  return blocks.filter((block) => {
+    switch (block.kind) {
+      case 'user':
+      case 'assistant':
+        return true;
+      // The narration between tool calls: Zen keeps the messages and drops it.
+      case 'thought':
+        return verbosity !== 'zen';
+      case 'activity':
+        return block.isRunning || block.hasFailed;
+      case 'tool':
+        return (
+          block.call.function.name === 'ask_user' ||
+          getToolResultStatus(block.call.function.name, block.result) !== 'success'
+        );
+    }
+  });
+}
+
 export function formatWorkedDuration(ms: number | null): string {
   if (ms == null || ms < 0) return '';
   if (ms < 1000) return 'Worked for < 1s';
