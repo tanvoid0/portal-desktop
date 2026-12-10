@@ -423,6 +423,21 @@ pub async fn coder_find_files(
     super::file_search::find_files(&workspace_root, &query, limit)
 }
 
+/// The custom commands and skills a Claude Code thread in `workspace_root` can run, which the
+/// composer lists after a `/`: the folder's own, then the user's. The folder is gated like
+/// `coder_list_git_changes`'s; the user's own `~/.claude` (names and descriptions only) comes
+/// with it for any caller, as paired devices already read whole threads under the same cap.
+#[portal_rpc_macro::rpc(cap = "coder")]
+pub async fn coder_list_slash_commands(
+    caller: Caller,
+    service: State<'_, Arc<CoderService>>,
+    hub: State<'_, Arc<ThreadHub>>,
+    workspace_root: String,
+) -> Result<Vec<super::slash_commands::SlashCommand>, String> {
+    ensure_readable_root(&caller, &service, &hub, &workspace_root).await?;
+    super::slash_commands::list_claude_commands(&workspace_root)
+}
+
 /// Gate for commands that only read a folder: a project, a thread's root or a sub-agent worktree
 /// (`ensure_known_root`), or the exact folder of any thread, since a CLI thread can run outside
 /// every project and whoever may read the thread already sees what it did there.

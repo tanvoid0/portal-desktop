@@ -267,6 +267,7 @@
               permissionMode={launchMode ?? defaultMode}
               onPermissionModeChange={(m) => (launchMode = m)}
               workspaceRoot={cwd}
+              claudeCommands={backendId === 'claude-code'}
               class="px-0 pb-0"
             >
               {#snippet model()}
@@ -370,6 +371,7 @@
         onRemoveQueued={removeQueued}
         workspaceRoot={detail?.session.cwd ?? ''}
         queue={caps.queue}
+        claudeCommands={backendId === 'claude-code'}
         permissionModes={caps.permission_modes}
         permissionMode={thread?.permissionMode ?? defaultMode}
         onPermissionModeChange={(m) => switchTo((id) => agentRuns.setPermissionMode(id, m))}

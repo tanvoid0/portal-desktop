@@ -32,18 +32,30 @@ export function mentionText(path: string): string {
   return SPACE.test(path) ? `@"${path}"` : `@${path}`;
 }
 
+/**
+ * The text with the span `start`..`end` replaced by `word`, and where the caret goes: after the
+ * word and the space that separates it from what follows (added when there is none).
+ */
+export function replaceWord(
+  text: string,
+  span: { start: number; end: number },
+  word: string
+): { text: string; caret: number } {
+  const after = text.slice(span.end);
+  const before = text.slice(0, span.start) + word;
+  if (after.startsWith(' ')) return { text: before + after, caret: before.length + 1 };
+  // Another kind of whitespace already separates it; otherwise add the space a word needs.
+  if (SPACE.test(after.charAt(0))) return { text: before + after, caret: before.length };
+  return { text: `${before} ${after}`, caret: before.length + 1 };
+}
+
 /** The text with the mention replaced by `path`, and where the caret goes (after the mention). */
 export function applyMention(
   text: string,
   mention: Mention,
   path: string
 ): { text: string; caret: number } {
-  const after = text.slice(mention.end);
-  const before = text.slice(0, mention.start) + mentionText(path);
-  if (after.startsWith(' ')) return { text: before + after, caret: before.length + 1 };
-  // Another kind of whitespace already separates it; otherwise add the space a word needs.
-  if (SPACE.test(after.charAt(0))) return { text: before + after, caret: before.length };
-  return { text: `${before} ${after}`, caret: before.length + 1 };
+  return replaceWord(text, mention, mentionText(path));
 }
 
 /** A path as the menu shows it: the file name, and the folder it sits in. */

@@ -3,7 +3,7 @@
      "new thread" and "open a thread" mean there, the same as it does for the thread palette. -->
 <script lang="ts">
   import { toast } from '$lib/utils/toast';
-  import { shortcutBus } from '../state/shortcutBus.svelte.js';
+  import { shortcutBus, useShortcutRunner } from '../state/shortcutBus.svelte.js';
   import { nextWorkingThread, shortcutFor, type ShortcutAction } from '../utils/coderShortcuts.js';
   import type { CoderThread } from '../types.js';
 
@@ -41,6 +41,9 @@
       }
     }
   }
+
+  // The composer's `/` commands run the same actions as the keys.
+  useShortcutRunner(run);
 
   function onKeydown(e: KeyboardEvent) {
     if (e.defaultPrevented) return;

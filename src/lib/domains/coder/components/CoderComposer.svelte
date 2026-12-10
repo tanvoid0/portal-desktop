@@ -20,9 +20,20 @@
   import CoderAgentModeSelector from './CoderAgentModeSelector.svelte';
   import CoderPermissionModeSelector from './CoderPermissionModeSelector.svelte';
   import FileMentionMenu from './FileMentionMenu.svelte';
+  import SlashCommandMenu from './SlashCommandMenu.svelte';
   import { nextAgentMode } from '../config/agentModes.js';
   import { fileMentionQuery } from '../queries/fileMentionQuery.js';
+  import { slashCommandsQuery } from '../queries/slashCommandsQuery.js';
+  import { shortcutBus } from '../state/shortcutBus.svelte.js';
   import { applyMention, findMention } from '../utils/fileMention.js';
+  import {
+    APP_COMMANDS,
+    dropCommand,
+    findSlashCommand,
+    insertCommand,
+    matchCommands,
+    type SlashEntry,
+  } from '../utils/slashCommand.js';
   import { moveIndex } from '../utils/threadPalette.js';
   import { getErrorMessage } from '$lib/utils/errorMessage';
   import type { ContextUsage, LlmUsage } from '$lib/domains/ai/types/index.js';
@@ -86,6 +97,9 @@
     /** Whether a message sent mid-run queues behind it (else it goes straight to the run). */
     queue?: boolean;
 
+    /** Whether a `/` also lists Claude's custom commands and skills (a Claude Code thread, which expands them). */
+    claudeCommands?: boolean;
+
     onRemoveQueued?: (index: number) => void;
 
     class?: string;
@@ -144,6 +158,8 @@
 
     queue = true,
 
+    claudeCommands = false,
+
     onRemoveQueued,
 
     class: className = '',
@@ -179,16 +195,44 @@
 
   const queueCount = $derived(queuedMessages.length);
 
-  // `@` file mentions: the word at the caret, and the workspace files that fit it.
+  // `@` file mentions and `/` commands: the word at the caret, and what fits it. One menu at a
+  // time (a mention starts with `@`, a command with `/`).
   const uid = $props.id();
   const mentionListId = `${uid}-file-mention`;
+  const slashListId = `${uid}-slash-command`;
   let textarea = $state<HTMLTextAreaElement | null>(null);
   let caret = $state<number | null>(null);
   /** Where the `@` was whose menu Esc closed; it stays closed until that mention ends. */
   let dismissedStart = $state<number | null>(null);
+  /** Esc closed the command menu; it stays closed until the `/` word ends. */
+  let slashDismissed = $state(false);
   let highlighted = $state(0);
   /** The query the file lookup runs, a beat behind the typing. */
   let lookup = $state('');
+
+  const slash = $derived(disabled || caret === null ? null : findSlashCommand(value, caret));
+  const slashQuery = $derived(slash?.query ?? '');
+  /** Claude's own commands come from the folder's `.claude` and the user's, so they need a folder. */
+  const wantsClaude = $derived(claudeCommands && !!workspaceRoot.trim());
+  /** The app's commands this page can carry out, then the files' (project's first). */
+  const appEntries = $derived(
+    APP_COMMANDS.filter((c) => !!c.action && shortcutBus.canPerform(c.action))
+  );
+  // With nothing to offer (a page without the shortcut handler, no Claude folder), a message
+  // that starts with `/` is just text: no menu, and Esc is left to the prompt.
+  const slashOpen = $derived(!!slash && !slashDismissed && (appEntries.length > 0 || wantsClaude));
+  const commandsQuery = createQuery(() => ({
+    ...slashCommandsQuery(workspaceRoot),
+    enabled: slashOpen && wantsClaude,
+  }));
+  const commandHits = $derived(
+    matchCommands([...appEntries, ...(commandsQuery.data ?? [])], slashQuery)
+  );
+  // Wait for the folder's commands, so the list does not reshuffle under the arrow keys.
+  const commandsReady = $derived(
+    !wantsClaude || commandsQuery.data !== undefined || !!commandsQuery.error
+  );
+  const slashShown = $derived(slashOpen && commandsReady);
 
   const mention = $derived(disabled || caret === null ? null : findMention(value, caret));
   const mentionQuery = $derived(mention?.query ?? '');
@@ -201,7 +245,12 @@
   }));
   const files = $derived(filesQuery.data ?? []);
   const menuShown = $derived(mentionOpen && (filesQuery.data !== undefined || !!filesQuery.error));
-  const active = $derived(Math.min(highlighted, Math.max(files.length - 1, 0)));
+  const menuKind: 'command' | 'file' | null = $derived(
+    slashShown ? 'command' : menuShown ? 'file' : null
+  );
+  const listId = $derived(menuKind === 'command' ? slashListId : mentionListId);
+  const itemCount = $derived(menuKind === 'command' ? commandHits.length : files.length);
+  const active = $derived(Math.min(highlighted, Math.max(itemCount - 1, 0)));
   /** The list on screen answers an earlier keystroke, so picking from it could insert the wrong file. */
   const lookupStale = $derived(lookup !== mentionQuery || filesQuery.isPlaceholderData);
 
@@ -214,11 +263,16 @@
 
   $effect(() => {
     mentionQuery;
+    slashQuery;
     highlighted = 0;
   });
 
   $effect(() => {
     if (!mention) dismissedStart = null;
+  });
+
+  $effect(() => {
+    if (!slash) slashDismissed = false;
   });
 
   function pickFile(path: string) {
@@ -232,26 +286,53 @@
     });
   }
 
+  /**
+   * One of this app's commands runs (and leaves the prompt without it, so nothing is sent); a
+   * file's command or skill is written into the prompt, for the user to add arguments and send.
+   */
+  function pickCommand(entry: SlashEntry) {
+    if (!slash) return;
+    if (entry.source === 'app' && entry.action) {
+      const next = dropCommand(value, slash);
+      value = next.text;
+      caret = next.caret;
+      // The text changed under the textarea, which leaves its caret at the end; the page action
+      // that follows may or may not take focus away.
+      void tick().then(() => textarea?.setSelectionRange(next.caret, next.caret));
+      shortcutBus.perform(entry.action);
+      return;
+    }
+    const next = insertCommand(value, slash, entry.name);
+    value = next.text;
+    caret = next.caret;
+    void tick().then(() => {
+      textarea?.focus();
+      textarea?.setSelectionRange(next.caret, next.caret);
+    });
+  }
+
   /** The menu's keys, offered before the prompt's own: arrows move, Enter or Tab picks, Esc leaves. */
   function interceptKey(event: KeyboardEvent): boolean {
-    if (!menuShown || !mention || event.isComposing) return false;
+    if (!menuKind || event.isComposing) return false;
     if (event.ctrlKey || event.metaKey || event.altKey) return false;
     switch (event.key) {
       case 'ArrowDown':
       case 'ArrowUp':
-        if (!files.length) return false;
+        if (!itemCount) return false;
         event.preventDefault();
-        highlighted = moveIndex(active, event.key === 'ArrowDown' ? 1 : -1, files.length);
+        highlighted = moveIndex(active, event.key === 'ArrowDown' ? 1 : -1, itemCount);
         return true;
       case 'Enter':
       case 'Tab':
-        if (event.shiftKey || !files.length) return false;
+        if (event.shiftKey || !itemCount) return false;
         event.preventDefault();
-        if (!lookupStale) pickFile(files[active]);
+        if (menuKind === 'command') pickCommand(commandHits[active]);
+        else if (!lookupStale) pickFile(files[active]);
         return true;
       case 'Escape':
         event.preventDefault();
-        dismissedStart = mention.start;
+        if (menuKind === 'command') slashDismissed = true;
+        else if (mention) dismissedStart = mention.start;
         return true;
       default:
         return false;
@@ -319,14 +400,24 @@
   onKeyIntercept={interceptKey}
   onCaretChange={(c) => (caret = c)}
   combobox={{
-    open: menuShown,
-    listId: mentionListId,
-    activeId: menuShown && files.length ? `${mentionListId}-opt-${active}` : undefined,
+    open: menuKind !== null,
+    listId,
+    activeId: menuKind && itemCount ? `${listId}-opt-${active}` : undefined,
   }}
   class={className}
 >
   {#snippet menu()}
-    {#if menuShown}
+    {#if slashShown}
+      <SlashCommandMenu
+        id={slashListId}
+        entries={commandHits}
+        {active}
+        query={slashQuery}
+        error={commandsQuery.error ? getErrorMessage(commandsQuery.error, 'unknown error') : null}
+        onPick={pickCommand}
+        onHover={(i) => (highlighted = i)}
+      />
+    {:else if menuShown}
       <FileMentionMenu
         id={mentionListId}
         {files}
@@ -492,7 +583,10 @@
         <span class="truncate">
           Ctrl+Enter · send{agentMode && onAgentModeChange
             ? ' · Shift+Tab · cycle mode'
-            : ''}{workspaceRoot.trim() ? ' · @ · mention a file' : ''}
+            : ''}{workspaceRoot.trim() ? ' · @ · mention a file' : ''}{appEntries.length ||
+          wantsClaude
+            ? ' · / · commands'
+            : ''}
         </span>
       </div>
 

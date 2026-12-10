@@ -128,8 +128,21 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     walk that skips `node_modules`, `target` and the like outside a repo; the listing is reused for
     5 s so one mention runs git once. It reads the same folders as `coder_list_git_changes`, a CLI
     thread outside every project included. The text only names the file: the provider reads it.
-  - Left: Steer, `/` commands, attachments, diff-line review comments, thinking blocks and usage
-    display.
+  - `/` commands (`utils/slashCommand.ts`, `SlashCommandMenu.svelte`, `CoderComposer.svelte`): a `/`
+    as the first character of a message lists, in the same kind of menu as `@`, this app's own
+    actions (model, permissions, new thread, find a thread, jump to Working; each only where the
+    page can carry it out, through `shortcutBus.perform`, which `CoderShortcuts` answers) and, in a
+    Claude Code thread only (`claudeCommands`), Claude's custom commands and skills.
+    `coder_list_slash_commands` (cap `coder`, `slash_commands.rs`) reads `commands/**/*.md` (a
+    subfolder is part of the name, `team:review`, as the CLI lists them) and `skills/<name>/SKILL.md`
+    under the folder's `.claude` and the user's `~/.claude` (or `CLAUDE_CONFIG_DIR`). Links are not
+    followed inside the project, since a repository can carry one that points anywhere; a skill with
+    `user-invocable: false` is left out; on a name defined twice the one Claude runs is listed (a
+    skill beats a command, a personal skill beats the project's). Picking one of ours runs it and
+    sends nothing; picking a file's command writes `/name ` for the user to add arguments to and
+    send (the CLI expands it, seen with `/team:review` over stream-json input). Codex prompts and
+    the CLI's own built-ins are not listed.
+  - Left: Steer, attachments, diff-line review comments, thinking blocks and usage display.
 - **Phase 6:** nothing built yet. There is no `agents/acp.rs`.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the

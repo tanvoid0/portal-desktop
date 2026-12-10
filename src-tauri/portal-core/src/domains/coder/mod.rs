@@ -19,6 +19,7 @@ pub mod multitask;
 pub mod permissions;
 pub mod platform_stream;
 pub mod service;
+pub mod slash_commands;
 pub mod tools;
 pub mod types;
 pub mod worktree;

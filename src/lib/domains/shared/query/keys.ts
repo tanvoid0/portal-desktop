@@ -73,6 +73,8 @@ export const queryKeys = {
     /** Files of a workspace that fit what was typed after an `@`. */
     files: (workspaceRoot: string, query: string) =>
       ['coder', 'files', workspaceRoot, query] as const,
+    /** Claude's custom commands and skills for a workspace, listed after a `/`. */
+    slashCommands: (workspaceRoot: string) => ['coder', 'slash-commands', workspaceRoot] as const,
   },
   threads: {
     list: ['threads', 'list'] as const,
