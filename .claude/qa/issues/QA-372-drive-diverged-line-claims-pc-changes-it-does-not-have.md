@@ -1,7 +1,7 @@
 ---
 id: QA-372
 title: "Drive sync: a Diverged row says \"PC has changes the drive lacks\" when this PC has none"
-status: fixing
+status: fixed
 severity: minor
 kind: copy
 area: projects/drive-sync
@@ -42,7 +42,11 @@ a side whose commit and file counts are both zero.
 
 ## Fix
 
-<!-- coder -->
+Root cause: `describe()` fell back to `PC has changes the drive lacks` when both PC counts were zero (an unfinished copy, or a drive-only tag, branch or repository makes the state Diverged).
+
+Change (commit 069a450c): the PC clause is written only when this PC has counts; otherwise the line reads `Diverged: drive has 1 file the PC lacks` / `Diverged: drive has changes the PC lacks`. The word "Diverged" is kept (`QA-240.mjs` cases 2, 3, 6).
+Files: `utils/driveSyncText.ts` (+ test).
+Gates before commit 069a450c: prettier, eslint, check-shadcn-ui, `pnpm check` 0 errors / 0 warnings, vitest on the projects domain 86 passed, `drive_sync::` suite 70 passed, rustfmt clean, clippy `-D warnings` and the module tests in the gate worktree; independent reviews, their defects fixed. Live so far: only a fake `__TAURI_INTERNALS__` in Playwright (row destinations, tooltips, Overwrite confirm text, the line after a copy, the explanation line); a real drive is unverified.
 
 ## Verification
 

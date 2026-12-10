@@ -1,7 +1,7 @@
 ---
 id: QA-370
 title: Task form tag remove (x) button has no accessible name
-status: fixing
+status: fixed
 severity: minor
 kind: a11y
 area: tasks/create, tasks/[id]/edit
@@ -47,6 +47,7 @@ Files: `src/lib/domains/tasks/components/TaskTagInput.svelte`.
 Checks: `pnpm check` (0 errors, 0 warnings), eslint --max-warnings 0 and prettier --check on the touched paths, `node scripts/check-shadcn-ui.mjs`, `vitest --run src/lib/domains/tasks src/lib/domains/dashboard` (56 tests). Not re-run live: no dev instance was started (lead is building one), so the tester should re-check in the app.
 Re-check live: create or edit a task, add `qa-tag`; the chip's x button reads "Remove tag qa-tag" (`QA-200-live-4-taskform.mjs` first line should no longer print an empty name). The repro script targets CDP :9223, which was not up here.
 
+Also (review round 2, commit 7409caa0): removal of the last tag now sticks. It had the same root cause as QA-296: an edit left an empty list as "undefined, leave as is"; an edit now always sends the list (`utils/listForSave.ts`).
 
 ## Verification
 

@@ -1,7 +1,7 @@
 ---
 id: QA-242
 title: MongoDB errors reach the UI as raw driver Debug dumps (RawDocumentBuf hex, topology blobs, bare "invalid _id")
-status: open
+status: fixed
 severity: minor
 kind: copy
 area: database/mongo
@@ -59,7 +59,17 @@ Code: `src-tauri/portal-core/src/domains/database_explorer/mongo.rs:36` (`fn err
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: `mongo.rs::err` returned the driver's Debug tree (`e.to_string()`), and the UI added a stray `Error: ` through `String(e)`.
+
+Change (commit 79d1ff2b):
+- `describe()` in `mongo.rs` maps driver errors to one sentence and logs the raw error as a WARN (`[DbExplorer]MongoDB error from <addr>`); client-setup errors are logged too. "No suitable server (for example no primary)" has its own wording, TLS sources included: they get it instead of the TLS message when servers answered (`is_no_suitable_server`, shared by `selection_failure_message` and `is_connect_failure`).
+- `parse_id` gives a specific message for null, regex and `$` ids.
+- `MongoPane.svelte` and `SourceNode.svelte` show the text through `getErrorMessage` (no `Error: ` prefix). Save and Delete are disabled, with a hint, for a document whose `_id` is null or missing.
+
+Files: `src-tauri/portal-core/src/domains/database_explorer/mongo.rs`, `src/lib/domains/database/components/MongoPane.svelte`, `SourceNode.svelte`, `src/lib/domains/database/utils/mongoPane.ts` (+ test).
+Tests: at the first round `cargo test --lib database_explorer::mongo::` 14 passed, and 4 `#[ignore]` live tests passed read-only against the local mongod (wrong user, `$bogus`, port 27999); later rounds added tests. Not tested end to end through `fail`: the driver's `ErrorKind::ServerSelection` is `#[non_exhaustive]`; a live `#[ignore]` test covers TLS plus an unreachable host.
+Gates before commit 79d1ff2b: prettier, eslint, check-shadcn-ui and vitest on its paths, whole-tree `pnpm check` 0 errors / 0 warnings, `cargo clippy --all-targets -- -D warnings` and `cargo test --lib database_explorer::mongo::` in a clean worktree; two independent reviewer rounds, their defects fixed. Not yet re-checked in the running app.
+Re-check: `CDP_PORT=9223 node .claude/qa/scripts/QA-242.mjs`, then the duplicate `_id` insert and a null-`_id` row by hand.
 
 ## Verification
 

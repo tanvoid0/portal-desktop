@@ -42,6 +42,8 @@ Fix: the card title is now "<Workflow> failed at <Step> (exit N)" (or "<Step> fa
 Files: src/lib/domains/actions/components/DoctorFailureCard.svelte, ProjectActionsPanel.svelte, src/lib/domains/actions/state/projectActions.svelte.ts (`shownFailureSummary`), src/lib/domains/actions/failure.ts (`summarizeFailure`, `firstErrorLine`; tests in failure.test.ts).
 Checks: prettier --check, eslint --max-warnings 0 and check-shadcn-ui on the touched files; `pnpm check` 0 errors / 0 warnings; vitest src/lib/domains/actions green (new tests in failure.test.ts, runOutput.test.ts); cargo test execution_service:: (24 passed) and cargo clippy --all-targets -D warnings for portal-core, run on a scratch copy with database_explorer/mongo.rs at HEAD (another session's uncommitted mongo.rs does not compile right now). Not run live: no dev instance was allowed, so the tester should re-check in the app.
 
+Also (review follow-up, commit 06031156): a step that printed nothing no longer repeats "Exit code N" as the first error line. An action run alone whose fanned-out node failed is headed "<Node> failed (exit N)".
+
 ## Verification
 
 <!-- qa-tester: date, mode, what was rerun, result -->

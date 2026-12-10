@@ -1,7 +1,7 @@
 ---
 id: QA-245
 title: Paging with Prev / Next leaves the previous page's document open in the editor, with no row highlighted
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: database/mongo
@@ -40,7 +40,11 @@ off-screen document (the confirm dialog does show its `_id`, which is the only c
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: paging changed `page` but left `selected` on the document from the previous page, so its draft stayed in the editor.
+
+Change (commit 79d1ff2b): `goToPage(delta)` in `MongoPane.svelte` clears `selected` together with the page change; Prev and Next both use it.
+File: `src/lib/domains/database/components/MongoPane.svelte`.
+Gates before commit 79d1ff2b: prettier, eslint, check-shadcn-ui and vitest on its paths, whole-tree `pnpm check` 0 errors / 0 warnings, `cargo clippy --all-targets -- -D warnings` and `cargo test --lib database_explorer::mongo::` in a clean worktree; two independent reviewer rounds, their defects fixed. Not yet re-checked in the running app.
 
 ## Verification
 

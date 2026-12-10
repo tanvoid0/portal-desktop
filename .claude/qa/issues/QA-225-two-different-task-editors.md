@@ -1,7 +1,7 @@
 ---
 id: QA-225
 title: "Task \"Edit\" and \"Edit Task\" open two different editors with different fields"
-status: fixing
+status: fixed
 severity: minor
 kind: ux
 area: tasks/[id]

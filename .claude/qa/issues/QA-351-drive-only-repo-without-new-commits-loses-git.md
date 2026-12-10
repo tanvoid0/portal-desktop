@@ -1,7 +1,7 @@
 ---
 id: QA-351
 title: A repository that exists only on the drive and has no new commits is merged as plain files, so a later update may remove its .git
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: projects/drive-sync
@@ -80,4 +80,23 @@ such a repo (`DriveSync.svelte` `describe`), not a count of the repository.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-09, mode tauri UI over a plain-folder drive (harness exe over f192de15 `drive_sync`, see the method note above), script `drive-live.mjs 351` and `351e`.
+Fixture: a PC repo "QA drive pc" with one commit, copied to the folder drive; then a nested folder `tool/` got `git init` + an uncommitted `t.txt` ON THE DRIVE COPY (no commit).
+- A. Card before: "PC is 1 file behind . 1 uncommitted on drive . The repository tool exists only on the drive. Update this PC to bring it; if that fails, set it up on this PC by hand."
+  Buttons: "Update this PC", "Overwrite drive". No "Update drive" (refused until it arrives). After "Update this PC": "In sync . 1 uncommitted | Copied 1 files (10 Bytes) |
+  tool: repository created from the drive". On this PC `tool/.git` exists, `git rev-parse --is-inside-work-tree` = true, `t.txt` arrived (untracked, `?? t.txt`).
+- B. Changed `a.txt` on this PC (committed), card "Drive is 1 commit and 1 file behind", "Update drive": "In sync | Copied 46 files". The drive copy's `tool/.git` is still there and the root
+  repo on the drive holds the new commit.
+- C. Control, drive-only repo WITH a commit: arrives with its commit ("tool: repository created from the drive").
+- D. Cannot be set up: this PC has `tool/.git` as an empty folder (not a repository), the drive has a real `tool` repo. Update this PC shows (in the card and in the outcome) "The repository tool exists
+  only on the drive and cannot be set up here (a .git is already there on this PC, but it is not a usable repository). Set it up on this PC by hand, or move it off the drive copy; overwriting the
+  drive would delete it." "Update drive" is not offered, and the drive copy's `tool/.git` survives.
+- E. The "Unverified live" item: a drive-only EMPTY repo (`git init`, no files): card reads "PC is behind . The repository emptytool exists only on the drive. Update this PC to bring it; ..."
+  (0 counts, but the sentence names the repository), "Update this PC" gives "In sync | Copied 0 files (0 Bytes) | emptytool: repository created from the drive", `emptytool/.git` arrives, and a later
+  "Update drive" keeps the drive's `emptytool/.git`.
+Result: holds, as the Fix describes. Not retested: the KNOWN GAP (staged files arrive untracked), a real drive, bulk copy.
+Copy nits seen on the way: QA-378.
+Screenshots: `QA-351-after-drive-only-repo-card-before-update.png`, `QA-351-after-drive-only-repo-arrived.png`, `QA-351-after-update-drive-keeps-git.png`,
+`QA-351-after-repo-cannot-be-set-up-refusal.png`, `QA-351-after-empty-drive-only-repo-card.png`. (`QA-351-after-repo-cannot-be-set-up-card.png` was taken while the card still said
+"Checking...", do not cite.)
+Recorded on the board from the qa-tester's report of the same day (QA loop 3); the board could not be written from that session group when the test ran.

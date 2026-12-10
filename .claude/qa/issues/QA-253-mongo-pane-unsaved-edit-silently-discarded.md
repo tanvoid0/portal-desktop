@@ -1,7 +1,7 @@
 ---
 id: QA-253
 title: Clicking another document (or applying a filter) throws away the unsaved text in the Mongo editor without asking
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: database/mongo
@@ -42,7 +42,12 @@ on "New document" while another draft is open (not exercised). Nothing shows tha
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Cause: nothing compared the editor with what was loaded, so picking another document, New document, applying a filter or paging replaced the draft without a word.
+
+Change (commit 79d1ff2b): `MongoPane.svelte` keeps a `baseline` and a `dirty` flag. `unlessDirty()` asks `confirmAction` ("Discard changes?") before a pick, New document, a filter and paging, and an "Unsaved changes" marker sits next to Save. The dirty flag does not depend on the edit scope: a read-only editor with changed text says "Unsaved changes. Editing is switched off here, so they cannot be saved." Selecting another collection or database in the tree asks first too (`onDirtyChange` plus a guard in `select()` in `src/routes/database/+page.svelte`), and the Data tab stays mounted while the Query tab is open, so a tab switch loses nothing.
+Not covered: leaving the page through the nav is not guarded. The Redis half of this issue is untouched; it goes to the Redis cluster (same `isDirty` + `confirmAction` pattern as `MongoPane`).
+Files: `MongoPane.svelte`, `src/routes/database/+page.svelte`, `src/lib/domains/database/utils/mongoPane.ts` (+ test).
+Gates before commit 79d1ff2b: prettier, eslint, check-shadcn-ui and vitest on its paths, whole-tree `pnpm check` 0 errors / 0 warnings, `cargo clippy --all-targets -- -D warnings` and `cargo test --lib database_explorer::mongo::` in a clean worktree; two independent reviewer rounds, their defects fixed. Not yet re-checked in the running app.
 
 ## Verification
 

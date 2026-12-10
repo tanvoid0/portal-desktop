@@ -1,7 +1,7 @@
 ---
 id: QA-291
 title: Task counts disagree: sidebar badge and Overview say 96 tasks (49 completed, 51%), the Tasks page says 44
-status: fixing
+status: fixed
 severity: minor
 kind: ux
 area: dashboard/tasks
@@ -38,7 +38,13 @@ Manual, steps above.
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Real cause: a definition difference, not a counting bug. The backend `get_main_task_stats` counted every parentless task including archived ones (96); the Tasks page archives cancelled tasks and tasks completed more than 7 days ago (frontend `isArchived`) and shows the rest (44, with 52 archived).
+
+Change (commit 7409caa0): `MainTaskStats.archived` is counted in SQL with the same rule; `dashboard/utils/taskCounts.ts` (`openTaskCount = total - archived`); the sidebar badge shows the open count with the tooltip "44 open tasks (52 more in Archive)" ("1 open task" in the singular; `NavItem.badgeTitle`); the Overview strip reads Open / Archived / Completed / Completion (all-time).
+Files: `task_repository.rs` (+ test), `task_service.rs`, `taskCounts.ts` (+ test), `dashboardService.ts`, `main-nav.ts`, `nav-types.ts`, `nav-section-list.svelte`, `src/routes/+page.svelte`.
+No Portal MCP impact (additive field).
+Owner call raised: which number the sidebar badge shows, open or all tasks (a one-line flip in `main-nav.ts`).
+Gates before commit 7409caa0: prettier, eslint, check-shadcn-ui and vitest on its paths, whole-tree `pnpm check` 0 errors / 0 warnings, `cargo test domains::tasks::` 7 passed, clippy clean; reviewer rounds, their defects fixed. Not yet re-checked in the running app.
 
 ## Verification
 

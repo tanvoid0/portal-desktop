@@ -1,7 +1,7 @@
 ---
 id: QA-239
 title: "Update drive" removes git notes, custom refs and remotes made on the drive copy, with no warning
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: projects/drive-sync
@@ -56,3 +56,17 @@ Not covered: a ref that exists on both sides with different commits is not flagg
 2026-12-04, mode: tauri (throwaway dev instance 2 built from the integration tree, eight QA fixes merged; CDP 9223, vite 1420, daemon 18422). Recorded by the manager from the tester session's report.
 
 Backend only, so it stays `fixed`. Built a throwaway crate (D:/build/cargo/qa239, path dependency on the integration portal-core, scratch folders only). Unconfirmed `to_drive_confirmed`: files_copied=0, pending_removals=["ref refs/keep/wip","note refs/notes/commits","remote other"], the drive's note, ref and remote all still there, status DriveBehind (= Cancel). Confirmed: files_copied=24, pending_removals=[], the three are gone, status InSync. The original `QA-239.rs` (unconfirmed `to_drive`) now returns "Not updated: these exist only on the drive and would be deleted." and keeps everything. NOT tested: the DriveSync.svelte confirm and cancel. `drive_sync_drives` lists real drives only and `drive_sync_apply` rejects any other path, so the UI could not be driven without writing to a real drive. Needs a manual run with a disposable USB stick, or a way to inject a drive.
+
+## Verification (2026-12-09)
+
+2026-12-09, mode tauri UI over a plain-folder drive (harness exe over f192de15, see the method note above), script `drive-live.mjs 239`. This is the part the 2026-12-04 verification could not do (the confirm and cancel in `DriveSync.svelte`).
+Fixture: PC repo with one commit, finished copy on the folder drive; on the drive copy `git notes add -m "qa note" HEAD`, `git update-ref refs/keep/wip HEAD`, `git remote add other https://example.invalid/qa239.git` (never contacted);
+then a commit on this PC so the drive is behind.
+- "Update drive" opens an alert dialog titled "Delete drive-only git data": "Updating the drive copy deletes this git data that exists only on the drive: ref refs/keep/wip note refs/notes/commits remote other Continue?", buttons "Cancel" and a red "Update and delete". Nothing was deleted while it was open.
+- Cancel: the row reads "Drive is 1 commit and 1 file behind | Not updated: drive-only git data would be deleted. | ref refs/keep/wip | note refs/notes/commits | remote other", button "Update drive" still there; on the drive the note, the ref and the remote are all still present and the drive still has 1 commit (nothing copied).
+- Press again and "Update and delete": the app re-sent the apply with `confirmRemoval=true` (calls seen: toDrive/false/false, toDrive/false/false, toDrive/false/true); the row reads "In sync | Copied 27 files (26.7 KB)"; note, ref and remote are gone from the drive copy.
+Result: holds. One defect in the dialog's presentation, filed as QA-377: the list is run together into the sentence (line breaks collapsed), so "note refs/notes/commits remote other Continue?" reads as one run-on.
+Not tested: the same confirm per project in bulk copy; a ref that exists on both sides with different commits (not flagged by design, see `## Fix`).
+(A "[before]" look of the row in my run read "Checking..." because the status had not come back yet on a loaded machine; the first screenshot shows that, do not cite it.)
+Screenshots: `QA-239-after-confirm-dialog-lists-drive-only-git-data.png`, `QA-239-after-cancel-not-updated-row.png`, `QA-239-after-confirmed-update-in-sync.png`. (`QA-239-after-drive-card-before-update.png` shows "Checking...".)
+Recorded on the board from the qa-tester's report of the same day (QA loop 3); the board could not be written from that session group when the test ran.

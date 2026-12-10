@@ -1,7 +1,7 @@
 ---
 id: QA-222
 title: "External drive rows say \"1 uncommitted\" without saying what or where, and \"Merge into this PC\" explains nothing"
-status: fixing
+status: fixed
 severity: polish
 kind: copy
 area: projects/sync (External drive)
@@ -39,7 +39,11 @@ Manual, steps above (found as a first-time user; dev app on :9222, no reload).
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: the counts were bare numbers without a side, and the buttons had no description.
+
+Change (commit 069a450c): counts read `1 uncommitted file on this PC` / `3 uncommitted files on the drive`. Every row button has a `title` saying what changes and what is left alone (from `to_drive` / `to_local`). The lead phrases "Drive is N commits ... behind" / "PC is ... behind" are unchanged (`QA-240.mjs` matches on them).
+Files: `DriveSync.svelte`, `utils/driveSyncText.ts` (+ test).
+Gates before commit 069a450c: prettier, eslint, check-shadcn-ui, `pnpm check` 0 errors / 0 warnings, vitest on the projects domain 86 passed, `drive_sync::` suite 70 passed, rustfmt clean, clippy `-D warnings` and the module tests in the gate worktree; independent reviews, their defects fixed. Live so far: only a fake `__TAURI_INTERNALS__` in Playwright (row destinations, tooltips, Overwrite confirm text, the line after a copy, the explanation line); a real drive is unverified.
 
 ## Verification
 

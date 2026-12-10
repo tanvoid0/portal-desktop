@@ -44,6 +44,8 @@ Files: src/lib/domains/projects/state/projectDetail.svelte.ts, src/lib/domains/p
 Also: the Actions panel's failed-run toast (QA-155) now uses the same `failureLine`, so it also names the first error line, not just the exit code.
 Checks: prettier --check, eslint --max-warnings 0 and check-shadcn-ui on the touched files; `pnpm check` 0 errors / 0 warnings; vitest src/lib/domains/actions green (new tests in failure.test.ts, runOutput.test.ts); cargo test execution_service:: (24 passed) and cargo clippy --all-targets -D warnings for portal-core, run on a scratch copy with database_explorer/mongo.rs at HEAD (another session's uncommitted mongo.rs does not compile right now). Not run live: no dev instance was allowed, so the tester should re-check in the app.
 
+Also (review follow-up, commit 06031156): the row's Failed state retires when the command text is edited, or when a later passing run of the same command in the same folder appears in the recent runs (polled every 5 s while a failure is shown).
+
 ## Verification
 
 <!-- qa-tester: date, mode, what was rerun, result -->

@@ -1,0 +1,35 @@
+---
+id: QA-378
+title: 'Drive sync outcome copy: ''Copied 1 files'', ''Bytes'', and the same explanation twice when a repository cannot be set up'
+status: open
+severity: polish
+kind: copy
+area: projects/drive-sync
+mode: tauri
+found: 2026-12-09
+---
+
+## Steps
+
+QA-351 case D (this PC has a `.git` folder that is not a repository where the drive has a repository), press "Update this PC". Or any update that copies one file.
+
+## Actual
+
+The row prints "Copied 1 files (10 Bytes)" (plural for one, unit capitalised "Bytes"; the same card says "1 file behind" correctly one line above), and the "cannot be set up here (a .git is already there on this PC, but it is not a usable repository). Set it up ... by hand, or move it off the drive copy" sentence
+appears twice in a row, once in the status note and once in red as "tool: this repository exists only on the drive and cannot be set up here ...", with "Copied 1 files (10 Bytes)" also in red between them (all outcome lines share the problem colour).
+
+## Expected
+
+"Copied 1 file (10 B)" (use the shared `formatFileSize` unit and a plural helper), the explanation once, the "Copied" line in the normal colour.
+
+## Evidence
+
+`.claude/qa/shots/QA-351-after-repo-cannot-be-set-up-refusal.png`.
+
+## Fix
+
+<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+
+## Verification
+
+<!-- qa-tester: date, mode, what was rerun, result -->

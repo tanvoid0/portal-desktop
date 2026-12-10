@@ -1,7 +1,7 @@
 ---
 id: QA-336
 title: "Keys typed in the Terminal view can reach the shell out of order, so a different command runs"
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: terminal
@@ -48,4 +48,15 @@ Checks: vitest `src/lib/domains/terminal` (187 passed), `pnpm check`, `pnpm lint
 
 ## Verification
 
-<!-- qa-tester -->
+2026-12-09, mode tauri (dev instance 2, CDP :9223), Git Bash tab, Terminal view.
+Reran: typed 28 distinct lines `echo qa336-NN-<8 random chars>` one key at a time through CDP key events, then compared bash's own in-memory
+history (`HISTFILE` unset so the owner's `~/.bash_history` is untouched; history written to a file and compared in node) and Portal's learned patterns
+with the typed list, verbatim and in order.
+- Under load: 11 node busy loops started by the test (machine CPU 80% before, 90-91% with them; the machine was at 75-100% from other programs all session), 10-30 ms per key. 28 of 28 ran exactly as typed, same order, 0 "command not found", all 28 learned verbatim, none learned that were not typed.
+- Heavier run (22 busy loops, 15-40 ms per key): bash's history held 28 correct lines in order, but the numbers are not a clean comparison (CDP key events crawled, typing took 300 s) and the typed list was not kept; it is kept only as evidence for QA-375.
+- No extra load: 5-15 ms per key, 28 of 28 verbatim and in order, learned verbatim.
+Before the fix 3 of 28 lines arrived transposed; now 0 of 84 across the three full comparisons.
+Result: holds. Honest caveat: load was induced and real, but the original failure was intermittent, so 0 of 84 is strong evidence, not proof.
+Side effect seen: with keys now sent one at a time the screen can lag behind fast typing under load (filed separately as QA-375; not a reorder).
+Screenshots: `QA-336-after-28-lines-load.png`, `QA-336-after-28-lines-noload.png`.
+Recorded on the board from the qa-tester's report of the same day (QA loop 3); the board could not be written from that session group when the test ran.

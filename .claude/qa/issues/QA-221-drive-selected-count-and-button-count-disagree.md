@@ -1,7 +1,7 @@
 ---
 id: QA-221
 title: "External drive: \"2 selected\" next to a greyed \"Copy / update selected (0)\", with no reason given"
-status: fixing
+status: fixed
 severity: minor
 kind: ux
 area: projects/sync (External drive)
@@ -39,7 +39,11 @@ Manual, steps above (found as a first-time user; dev app on :9222, no reload).
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: "N selected" counts every ticked project, while the button counts only `notOnDrive` + `driveBehind`, and nothing said what happened to the rest.
+
+Change (commit 069a450c): one classification (`summarizeSelection`, `skipReason`, `isCopyable` in `utils/driveSyncText.ts`) drives the button count, a visible line such as `0 of 2 can be copied: 1 already in sync, 1 needs Update this PC` (the header button has `aria-describedby` on it), a per-row skip line, and the bulk-run toast `Not copied: ...`. Other folder states (`folder_occupied`) are described under QA-206.
+Files: `DriveSync.svelte`, `utils/driveSyncText.ts` (+ test).
+Gates before commit 069a450c: prettier, eslint, check-shadcn-ui, `pnpm check` 0 errors / 0 warnings, vitest on the projects domain 86 passed, `drive_sync::` suite 70 passed, rustfmt clean, clippy `-D warnings` and the module tests in the gate worktree; independent reviews, their defects fixed. Live so far: only a fake `__TAURI_INTERNALS__` in Playwright (row destinations, tooltips, Overwrite confirm text, the line after a copy, the explanation line); a real drive is unverified.
 
 ## Verification
 

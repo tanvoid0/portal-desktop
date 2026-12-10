@@ -1,7 +1,7 @@
 ---
 id: QA-327
 title: "Projects > Actions: a pipeline.yml action's `cwd` and `env` are ignored when it runs from the Actions catalog (plain actions and non-foreach workflows)"
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: projects/actions
@@ -80,4 +80,19 @@ steps 2 and 3 of the issue. No MCP impact (`portal.js` `run` sends only `CI`).
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-09, mode tauri (dev instance 2, CDP :9223, HEAD f192de15). Fixture project "QA cwd env" (`D:\build\qa-fixtures\qa327`), `.portal/pipeline.yml`:
+`qa-where` = `node show.js`, `cwd: server`, `env: { FOO: bar, LIT: "keep-${NOPE}", ITEMV: "got-${ITEM}" }`; `qa-root` (control, no cwd/env);
+workflow `qa-plain-wf` (one plain step on qa-where) and `qa-fan-wf` (qa-where with `foreach: { items: [alpha] }`). `show.js` (same file in the root and in
+`server/`) prints `process.cwd()`, FOO, LIT, ITEM, ITEMV. Ran each from Projects > Actions > Catalog > Run, read the output in History > Run details.
+- QA Root (control): `QA_CWD=D:\build\qa-fixtures\qa327`, `QA_FOO=undefined`.
+- QA Where (plain catalog action): `QA_CWD=D:\build\qa-fixtures\qa327\server`, `QA_FOO=bar`, `QA_LIT=keep-${NOPE}` (unknown placeholder left as is), `QA_ITEM=undefined`,
+  `QA_ITEMV=got-${ITEM}` (ITEM not set in a plain run). The Run details header shows the folder `D:/build/qa-fixtures/qa327/server`.
+- QA Plain WF (non-foreach workflow): same cwd `...\qa327\server`, `FOO=bar`.
+- QA Fan WF (foreach): same cwd and FOO, `QA_ITEM=alpha`, `QA_ITEMV=got-alpha` (`${ITEM}` in an env value is filled for the fanned-out node).
+So the action reads the same from a plain run, a non-foreach workflow and a foreach workflow. Result: holds.
+Not exercised: a cwd that leaves the project (catalog warning), History "Re-run" (known gap, QA-373), the `release:` env.
+Screenshots: `QA-327-after-qa-root-run-output.png`, `QA-327-after-qa-where-run-output.png`, `QA-327-after-qa-plain-wf-run-output.png`,
+`QA-327-after-qa-fan-wf-run-output.png`, `QA-327-after-qa-fan-wf-run-output-2.png` (adds ITEMV, run details with the node chip "QA Where . alpha"),
+`QA-327-after-qa-where-run-output-2.png`, `QA-327-after-actions-catalog-loaded-3.png` (catalog: two workflows, two actions). (`-loaded.png` and `-loaded-2.png`
+were taken while the page still said "Loading project details...", do not cite.)
+Recorded on the board from the qa-tester's report of the same day (QA loop 3); the board could not be written from that session group when the test ran.

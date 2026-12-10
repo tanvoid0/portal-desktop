@@ -102,3 +102,14 @@ below against a real cluster:
 ## Verification (2026-12-04)
 
 2026-12-04, mode: tauri (throwaway dev instance 2, main d5b9f70). Not testable, left `fixed`: it needs a Kubernetes cluster and none exists on this machine, so `/cloud/*` renders `CloudConnectionGuard` and the list page cannot be mounted. Nothing re-run.
+
+## Verification (2026-12-09)
+
+2026-12-09, mode tauri (dev instance 2, CDP :9223, HEAD f192de15). Not testable, left `fixed`. Opened all ten list routes (`/cloud/pods`, services, deployments, statefulsets, daemonsets, jobs, cronjobs, configmaps, secrets, ingress; script `QA-089-ten-pages.mjs`).
+Every one renders `CloudConnectionGuard` ("Cluster Connection Required | No Kubernetes clusters configured yet | No clusters found. Add or export a kubeconfig, then retry. Expected locations: ~/.kube/config ..."); there is no `~/.kube/config` and `KUBECONFIG` is empty on this machine,
+so the list page (and `useResourceActions`) is never mounted and no row exists to put a cursor on. (`/cloud/secrets` showed "Connecting to cluster..." for a moment, then the same guard.) Nothing was pressed (no Retry, no Automatic setup).
+Still true by code reading at f192de15: `src/routes/cloud/[resource]/+page.svelte` passes `resources: toStore(() => filtered)`; `useResourceActions.ts` still accepts a getter in the `resources` union (the trap noted on 2026-11-07).
+A human needs: a kubeconfig with a reachable cluster that has some pods and deployments (kind/minikube/Docker Desktop Kubernetes is enough, read-only is enough except step 2's Scale dialog, which can be cancelled), then the four steps already in the issue
+(`/cloud/pods` j then d/y/l on that row; `/cloud/deployments` same plus `s`; press `d` right after load before the list fills; type a search so `filtered` shrinks, then `d`).
+Screenshot: `QA-089-after-cloud-pods-no-cluster.png`.
+Recorded on the board from the qa-tester's report of the same day (QA loop 3); the board could not be written from that session group when the test ran.

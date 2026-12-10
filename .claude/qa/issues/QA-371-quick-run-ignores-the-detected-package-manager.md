@@ -1,7 +1,7 @@
 ---
 id: QA-371
 title: "Quick Run ignores a project's detected package manager: a pnpm project previews and runs npm, or keeps the previous project's choice"
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: automation/run
@@ -74,4 +74,15 @@ No MCP impact (frontend only).
 
 ## Verification
 
-<!-- qa-tester -->
+2026-12-09, mode tauri (dev instance 2, CDP :9223, HEAD f192de15), script `QA-371-live.mjs` + `QA-371-run.mjs`. Fixtures: "QA pnpm" (`package.json` + empty `pnpm-lock.yaml`, no pin; after Re-detect its Actions tab reads "Runs with: Auto (detected: pnpm)"),
+"QA bare" (README only, pinned to yarn through `set_project_package_manager_override`), "QA cargo" (`Cargo.toml` only).
+Automation > Quick Run > "Or pick a registered project", then queue the Install preset ("Install NPM Dependencies"):
+- QA pnpm: "Package manager" = pnpm; Preview: `pnpm install`. Run: "Run completed | 1. Install NPM Dependencies | Success | exit 0 | pnpm install | Already up to date | Done in 71ms using pnpm v12.25.1" (ran pnpm in `D:/build/qa-fixtures/qa371-pnpm`, not npm).
+- Then QA bare (pinned yarn): "Package manager" = yarn; the previous project's preview is gone (cleared on pick).
+- Then QA pnpm again: "Package manager" = pnpm (no longer keeps yarn).
+- QA cargo: "Package manager" = npm (the page default for a non-JS project; no stale value).
+Result: holds. Not driven live: a failed registry read.
+Seen, not filed: the block is still called "Install NPM Dependencies" in the queue, preview and run result while the command is `pnpm install` (the label is the block's generic name).
+Screenshots: `QA-371-after-actions-says-detected-pnpm-2.png`, `QA-371-after-quick-run-pnpm-project-says-pnpm.png` (Preview card `pnpm install`), `QA-371-after-quick-run-yarn-pinned-project.png`,
+`QA-371-after-quick-run-pnpm-again-not-yarn.png`, `QA-371-after-quick-run-cargo-project.png`, `QA-371-after-quick-run-ran-pnpm-install-2.png` (Run completed card; the unsuffixed one is above the fold, the result is below it).
+Recorded on the board from the qa-tester's report of the same day (QA loop 3); the board could not be written from that session group when the test ran.

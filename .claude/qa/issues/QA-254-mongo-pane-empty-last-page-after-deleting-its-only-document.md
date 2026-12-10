@@ -1,7 +1,7 @@
 ---
 id: QA-254
 title: Deleting the only document on the last page strands the pane on an empty "Page 3" ("No documents.")
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: database/mongo
@@ -40,7 +40,11 @@ clamps `page` to `ceil(total / PAGE_SIZE)`.
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: after the only document on the last page was deleted, the pager stayed on an empty page past the end.
+
+Change (commit 79d1ff2b): an `$effect` with `pageWhenEmpty(page, total, pageSize)` (`utils/mongoPane.ts`) steps back from an empty page, and stepping back with a clean editor closes the open document. When the total is stale or only a lower bound (a filter whose count timed out) and a page ahead comes back empty, Next stops and shows "No more documents" instead of bouncing back. The empty page index is remembered, whatever the total (a lower-bound total differs on every page), until a new filter or a write; the note waits for the refetch, so a delete that corrects the total shows none.
+Files: `src/lib/domains/database/components/MongoPane.svelte`, `utils/mongoPane.ts` (+ test).
+Gates before commit 79d1ff2b: prettier, eslint, check-shadcn-ui and vitest on its paths, whole-tree `pnpm check` 0 errors / 0 warnings, `cargo clippy --all-targets -- -D warnings` and `cargo test --lib database_explorer::mongo::` in a clean worktree; two independent reviewer rounds, their defects fixed. Not yet re-checked in the running app.
 
 ## Verification
 
