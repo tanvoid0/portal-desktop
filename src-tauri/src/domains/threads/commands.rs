@@ -8,6 +8,8 @@ use tauri::State;
 
 use super::{capabilities_for, ThreadEventsPage, ThreadHub, ThreadSnapshot, ThreadSummary};
 use portal_core::domains::agents::ProviderCapabilities;
+use portal_core::domains::coder::checkpoint::RevertResult;
+use portal_core::domains::coder::git_status::GitFileChange;
 use crate::rpc::{Caller, THREAD_READ_CAP};
 
 /// What a provider (`portal`, `claude-code`, …) offers. Nothing of any thread's, so it
@@ -34,6 +36,31 @@ pub async fn coder_thread_snapshot(
 ) -> Result<Option<ThreadSnapshot>, String> {
     caller.require(THREAD_READ_CAP)?;
     hub.inner().snapshot(&thread_id).await
+}
+
+/// What changed in the workspace while a turn ran. The thread's state says which turns have
+/// a checkpoint.
+#[portal_rpc_macro::rpc(cap = "coder")]
+pub async fn coder_turn_changes(
+    caller: Caller,
+    hub: State<'_, Arc<ThreadHub>>,
+    thread_id: String,
+    turn: u32,
+) -> Result<Vec<GitFileChange>, String> {
+    caller.require(THREAD_READ_CAP)?;
+    hub.inner().turn_changes(&thread_id, turn).await
+}
+
+/// Put back the files a turn changed. The conversation stays as it is.
+#[portal_rpc_macro::rpc(cap = "coder.exec")]
+pub async fn coder_revert_turn(
+    caller: Caller,
+    hub: State<'_, Arc<ThreadHub>>,
+    thread_id: String,
+    turn: u32,
+) -> Result<RevertResult, String> {
+    caller.require(THREAD_READ_CAP)?;
+    hub.inner().revert_turn(&thread_id, turn).await
 }
 
 #[portal_rpc_macro::rpc(cap = "coder")]

@@ -22,7 +22,7 @@ Board: epic #1907.
 | 1     | #1916 | server-owned threads: one replayable event log, commands | L    | built; S5 pending |
 | 2     | #1908 | one thread list, provider + model picked in composer     | M    | built, see Status |
 | 3     | #1909 | honest per-provider capabilities, mid-thread switching   | M    | built, see Status |
-| 4     | #1910 | diffs for every provider via git checkpoints             | M-L  | not started       |
+| 4     | #1910 | diffs for every provider via git checkpoints             | M-L  | built, see Status |
 | 5     | #1911 | shared composer and feed polish                          | L    | not started       |
 | 6     | #1912 | ACP adapter, provider handoff, multi-model fan-out       | L    | not started       |
 | 7     | #1913 | Portal engine as an `AgentBackend`                       | XL   | decide after 1-6  |
@@ -87,8 +87,28 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     thread's effort, permission chip and model picker were clicked, a refused model included.
   - Left: Codex's per-turn overrides (Codex is not installed here). A model picked after an effort
     it lacks (Haiku 4.5, Opus 4.6's xhigh) is not checked: the CLI quietly runs at its own level.
-- **Phases 4 to 6:** nothing built yet. No checkpoint refs exist, `AgentsWorkspace.svelte` still
-  passes `changes={[]}`, and there is no steer, verbosity filter, thread palette or
+- **Phase 4 (2026-12-10):** built. Run on the dev daemon with real Claude Code turns in a test
+  repo: each turn showed only its own files, Revert put them back (from the panel too), a file
+  edited since was skipped and listed, and deleting the thread removed its refs. Codex and the
+  Portal engine were not run; the hub path they share is covered by a Rust test.
+  - `coder/checkpoint.rs` saves git **trees**, not commits, so checkpoints stay out of
+    `git log --all` and an unchanged turn has equal ids. A turn's two trees are in
+    `ThreadState::checkpoints` (the last 20), logged by one event, `TurnCheckpointed`.
+  - The start is taken before the agent can edit: ahead of the `StartTurn` effect, and before the
+    process starts in `start_run` and `resume_session`. A failed checkpoint is logged and costs
+    the turn its diff, never the turn. It takes 0.3 to 0.8 s on the largest project (5,026
+    files), up to 1.5 s the first time, which is what each turn now waits.
+  - Revert undoes only what changed during the turn and leaves alone any file edited since, any
+    file older than the turn, and any path something else now occupies. It says so per file.
+    Commands: `coder_turn_changes` (cap `coder`) and `coder_revert_turn` (cap `coder.exec`). Both
+    take a turn number, never a tree.
+  - The limit: a checkpoint cannot tell who wrote a file, so edits another session makes in the
+    same folder while a turn runs show as that turn's, and Revert undoes them. The confirmation
+    says so.
+  - Left: checkpoints need the workspace to be the root of a git repository. "Uncommitted" and
+    "vs base branch" are refused for a CLI thread whose folder is neither a project nor a Portal
+    thread's (`ensure_known_root`, as before). Nothing rewinds the conversation.
+- **Phases 5 and 6:** nothing built yet. There is no steer, verbosity filter, thread palette or
   `agents/acp.rs`.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the
@@ -250,7 +270,7 @@ unit test per adapter.
 
 - Rust, next to `coder/git_status.rs` / `diff.rs`: at turn start and at turn end, write a
   checkpoint without touching the branch or the user's index — temp `GIT_INDEX_FILE`,
-  `git add -A`, `write-tree`, `commit-tree`, `update-ref refs/portal/checkpoints/<thread>/<turn>`.
+  `git add`, `write-tree`, `update-ref refs/portal/checkpoints/<thread>/<turn>-start|-end`.
   It is a Phase 1 side effect; the ref lands in the log as an event, so every client sees it.
 - Diff view gets a source picker: **This turn** / **Uncommitted** / **vs base branch**. Reuses
   `ChangeHunk` rendering.

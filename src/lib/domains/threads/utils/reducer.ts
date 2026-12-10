@@ -14,10 +14,13 @@ import type {
   ThreadSnapshot,
   ThreadStatus,
   ThreadUsage,
+  TurnCheckpoint,
 } from '../generated';
 
 /** Mirrors `RECENTLY_RESOLVED` in types.rs. */
 const RECENTLY_RESOLVED = 32;
+/** Mirrors `CHECKPOINTS` in types.rs. */
+const CHECKPOINTS = 20;
 
 export interface ThreadView {
   meta: ThreadMeta;
@@ -41,6 +44,10 @@ export interface ThreadView {
   permissionMode: string | null;
   /** Null = the provider's default. */
   effort: string | null;
+  /** How many turns have started. */
+  turns: number;
+  /** Oldest first. A turn that could not be checkpointed is missing. */
+  checkpoints: TurnCheckpoint[];
   /** Live-only, from heartbeat frames. */
   waitingSeconds: number;
   canRetry: boolean;
@@ -83,6 +90,8 @@ export function emptyView(): ThreadView {
     backendSessionId: null,
     permissionMode: null,
     effort: null,
+    turns: 0,
+    checkpoints: [],
     waitingSeconds: 0,
     canRetry: false,
     seq: 0,
@@ -110,6 +119,8 @@ export function fromSnapshot(s: ThreadSnapshot): ThreadView {
     backendSessionId: st.backend_session_id,
     permissionMode: st.permission_mode,
     effort: st.effort,
+    turns: st.turns,
+    checkpoints: st.checkpoints,
     waitingSeconds: s.waited_seconds,
     canRetry: false,
     seq: s.seq,
@@ -163,6 +174,7 @@ export function applyEvent(v: ThreadView, f: ThreadEventFrame): ThreadView | nul
       clearStream(n);
       break;
     case 'turn_started':
+      n.turns = v.turns + 1;
       n.status = 'running';
       n.error = null;
       break;
@@ -217,6 +229,15 @@ export function applyEvent(v: ThreadView, f: ThreadEventFrame): ThreadView | nul
       break; // the body lives in `coder_file_changes`
     case 'sub_agent_updated':
       n.subAgents = upsert(v.subAgents, e.sub_agent, (a) => a.id === e.sub_agent.id);
+      break;
+    case 'turn_checkpointed':
+      n.checkpoints = e.end
+        ? v.checkpoints.map((c) => (c.turn === e.turn ? { ...c, end: e.tree } : c))
+        : [
+            // An earlier turn with no end ended where this one starts.
+            ...v.checkpoints.map((c) => (c.turn < e.turn ? { ...c, end: c.end ?? e.tree } : c)),
+            { turn: e.turn, at: e.at, start: e.tree, end: null },
+          ].slice(-CHECKPOINTS);
       break;
     case 'usage_updated':
       n.usage = {

@@ -409,8 +409,11 @@ impl AgentRunService {
             .map_err(|e| e.to_string())?;
 
         let (tx, rx) = mpsc::unbounded_channel::<AgentEvent>();
-        let control = backend.start(params.clone(), tx).await?;
         let run_id = uuid::Uuid::new_v4().to_string();
+        if let Some(hub) = self.thread_hub.get() {
+            hub.stage_checkpoint(&run_id, &params.cwd).await;
+        }
+        let control = backend.start(params.clone(), tx).await.inspect_err(|_| self.unstage_checkpoint(&run_id))?;
 
         // The initial prompt is the run's first user turn — persisted at
         // seq 0 so the Conversation tab has it even though the backend
@@ -437,6 +440,7 @@ impl AgentRunService {
             // so it cannot dedup.
             self.record_user(&run_id, &params.prompt, actor, command_id).await;
         }
+        self.unstage_checkpoint(&run_id);
         // The CLI reports its mode, never its effort, so the log is told here.
         if let Some(effort) = params.effort {
             let set = ThreadCommand::SetEffort { effort: Some(effort) };
@@ -447,6 +451,13 @@ impl AgentRunService {
 
         self.spawn_pump(run_id.clone(), backend_id.to_string(), rx, permit);
         Ok(run_id)
+    }
+
+    /// A staged start checkpoint no turn took must not become a later turn's.
+    fn unstage_checkpoint(&self, run_id: &str) {
+        if let Some(hub) = self.thread_hub.get() {
+            hub.unstage_checkpoint(run_id);
+        }
     }
 
     /// The persisted row of a session that can be resumed, and its backend session id.
@@ -552,10 +563,15 @@ impl AgentRunService {
             .await
             .map_err(|e| format!("agents: persist resume start failed: {e}"))?
             .into();
+        // With no `by`, the turn is already open and the hub took its checkpoint.
+        if let (Some(hub), true) = (self.thread_hub.get(), by.is_some()) {
+            hub.stage_checkpoint(session_id, &params.cwd).await;
+        }
         let began = chrono::Utc::now();
         let control = match backend.start(params, tx).await {
             Ok(c) => c,
             Err(e) => {
+                self.unstage_checkpoint(session_id);
                 am.status = Set(prior.0);
                 am.ended_at = Set(prior.1);
                 if let Err(e) = am.update(conn).await {
@@ -596,6 +612,7 @@ impl AgentRunService {
         if let Some((actor, command_id)) = by {
             self.record_user(session_id, &text, actor, command_id).await;
         }
+        self.unstage_checkpoint(session_id);
 
         self.spawn_pump(session_id.to_string(), backend.id().to_string(), rx, permit);
         Ok(session_id.to_string())

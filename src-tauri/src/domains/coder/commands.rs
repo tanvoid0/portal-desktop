@@ -388,13 +388,20 @@ pub async fn coder_get_git_diff_stats(
     Ok(super::git_status::git_diff_stats(&workspace_root))
 }
 
+/// The working tree against the last commit, or with `against_base` against the point where
+/// this branch left its base branch.
 #[portal_rpc_macro::rpc(cap = "coder")]
 pub async fn coder_list_git_changes(
     service: State<'_, Arc<CoderService>>,
     workspace_root: String,
+    against_base: Option<bool>,
 ) -> Result<Vec<super::git_status::GitFileChange>, String> {
     service.ensure_known_root(&workspace_root).await?;
-    Ok(super::git_status::git_list_changes(&workspace_root))
+    if against_base.unwrap_or_default() {
+        super::git_status::git_branch_changes(&workspace_root)
+    } else {
+        super::git_status::git_list_changes(&workspace_root)
+    }
 }
 
 #[portal_rpc_macro::rpc(cap = "coder")]

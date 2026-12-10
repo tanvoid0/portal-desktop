@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { generateId } from '$lib/domains/shared/utils';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { ContextUsage, LlmUsage } from '$lib/domains/ai/types/index.js';
+import type { RevertResult } from '../generated';
 import type {
   ChatMessage,
   CoderDoneEvent,
@@ -220,11 +221,25 @@ export class CoderService {
     });
   }
 
-  /** Per-file git working-tree diffs for a workspace path. */
-  listGitChanges(workspaceRoot: string): Promise<GitFileChange[]> {
+  /**
+   * Per-file git working-tree diffs for a workspace path, against the last commit or against
+   * where the branch left its base branch.
+   */
+  listGitChanges(workspaceRoot: string, againstBase = false): Promise<GitFileChange[]> {
     return invoke<GitFileChange[]>('coder_list_git_changes', {
       workspaceRoot,
+      againstBase,
     });
+  }
+
+  /** What changed in the workspace while a turn ran. */
+  turnChanges(threadId: string, turn: number): Promise<GitFileChange[]> {
+    return invoke<GitFileChange[]>('coder_turn_changes', { threadId, turn });
+  }
+
+  /** Put back the files a turn changed; the conversation stays. */
+  revertTurn(threadId: string, turn: number): Promise<RevertResult> {
+    return invoke<RevertResult>('coder_revert_turn', { threadId, turn });
   }
 
   /** Review working tree and suggest a commit message (optional AI). */

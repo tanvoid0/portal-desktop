@@ -24,6 +24,33 @@ it('follows the permission mode the provider reports', () => {
   expect(applyEvent(emptyView(), { ...at, event })?.permissionMode).toBe('plan');
 });
 
+it('keeps the last checkpoints, and ends a turn that has no end where the next one starts', () => {
+  const at = '2026-01-01T00:00:00Z';
+  const mark = (turn: number, end: boolean, tree: string) => ({
+    type: 'turn_checkpointed' as const,
+    turn,
+    end,
+    tree,
+    at,
+  });
+  const events = [
+    mark(1, false, 'a'),
+    mark(1, true, 'b'),
+    mark(2, false, 'c'),
+    mark(3, false, 'd'),
+  ];
+  const frame = { thread_id: 't', provider: 'claude-code', at, actor: 'system' };
+  const fold = (list: ReturnType<typeof mark>[]) =>
+    list.reduce((v, event, i) => applyEvent(v, { ...frame, seq: i + 1, event })!, emptyView());
+  expect(fold(events).checkpoints).toEqual([
+    { turn: 1, at, start: 'a', end: 'b' },
+    { turn: 2, at, start: 'c', end: 'd' },
+    { turn: 3, at, start: 'd', end: null },
+  ]);
+  const many = fold(Array.from({ length: 25 }, (_, i) => mark(i + 1, false, `t${i}`))).checkpoints;
+  expect([many.length, many[0].turn, many[19].turn]).toEqual([20, 6, 25]);
+});
+
 it('follows the effort a client picks, and its way back to the default', () => {
   const at = { thread_id: 't', provider: 'claude-code', at: '', actor: 'local' };
   const set = { type: 'effort_set' as const, effort: 'high' };

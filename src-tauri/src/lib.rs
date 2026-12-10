@@ -1139,6 +1139,8 @@ pub fn run() {
             domains::threads::coder_capabilities,
             domains::threads::coder_thread_list,
             domains::threads::coder_thread_snapshot,
+            domains::threads::coder_turn_changes,
+            domains::threads::coder_revert_turn,
             domains::threads::coder_thread_events_since,
         ])
         .build(context)

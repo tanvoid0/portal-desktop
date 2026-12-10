@@ -173,7 +173,30 @@ pub enum ThreadEvent {
     SubAgentUpdated {
         sub_agent: CoderSubAgent,
     },
+    /// The working tree at one end of a turn, as a git tree id (`coder::checkpoint`).
+    TurnCheckpointed {
+        turn: u32,
+        end: bool,
+        tree: String,
+        at: String,
+    },
 }
+
+/// The working tree around one turn. `start` to `end` is what changed while it ran.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../../src/lib/domains/threads/generated/")]
+pub struct TurnCheckpoint {
+    /// Counts the thread's turns from 1.
+    pub turn: u32,
+    /// When the turn started.
+    pub at: String,
+    pub start: String,
+    /// `None` while the turn is open.
+    pub end: Option<String>,
+}
+
+/// How many `checkpoints` a thread keeps.
+pub const CHECKPOINTS: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../../src/lib/domains/threads/generated/")]
@@ -245,6 +268,10 @@ pub struct ThreadState {
     pub permission_mode: Option<String>,
     /// `None` = the provider's default.
     pub effort: Option<String>,
+    /// How many turns have started.
+    pub turns: u32,
+    /// Oldest first, capped at `CHECKPOINTS`. A turn that could not be checkpointed is missing.
+    pub checkpoints: Vec<TurnCheckpoint>,
     #[ts(type = "number")]
     pub last_seq: i64,
     /// The first N turns of an imported session's transcript are already in this thread
@@ -314,6 +341,8 @@ pub enum ThreadCommand {
     Portal(PortalInput),
     ChangeRecorded { change_id: String, path: String, status: String },
     SubAgentUpdated { sub_agent: CoderSubAgent },
+    /// The hub's own, once `ThreadHub::checkpoint` has saved one end of a turn.
+    TurnCheckpointed { turn: u32, end: bool, tree: String, at: String },
     /// The actor's own, after a turn completes with a queue behind it.
     DrainQueue,
     /// The server's own, on a resync or a run's end: turns a terminal added to an imported

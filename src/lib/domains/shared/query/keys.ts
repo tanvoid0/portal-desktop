@@ -68,6 +68,8 @@ export const queryKeys = {
   },
   coder: {
     capabilities: (provider: string) => ['coder', 'capabilities', provider] as const,
+    /** Git changes, by what they are compared with. */
+    changes: (...of: (string | number | null)[]) => ['coder', 'changes', ...of] as const,
   },
   threads: {
     list: ['threads', 'list'] as const,

@@ -31,6 +31,7 @@ pub fn apply(s: &mut ThreadState, e: &ThreadEvent, actor: &str) {
             s.messages.extend(tail.iter().cloned());
         }
         E::TurnStarted { .. } => {
+            s.turns += 1;
             s.status = ThreadStatus::Running;
             s.error = None;
         }
@@ -85,6 +86,22 @@ pub fn apply(s: &mut ThreadState, e: &ThreadEvent, actor: &str) {
             Some(slot) => *slot = sub_agent.clone(),
             None => s.sub_agents.push(sub_agent.clone()),
         },
+        E::TurnCheckpointed { turn, end, tree, .. } if *end => {
+            if let Some(c) = s.checkpoints.iter_mut().find(|c| c.turn == *turn) {
+                c.end = Some(tree.clone());
+            }
+        }
+        E::TurnCheckpointed { turn, tree, at, .. } => {
+            // An earlier turn with no end (the app died, its end checkpoint failed or is
+            // late) ended where this one starts.
+            for c in s.checkpoints.iter_mut().filter(|c| c.turn < *turn) {
+                c.end.get_or_insert_with(|| tree.clone());
+            }
+            s.checkpoints.push(TurnCheckpoint { turn: *turn, at: at.clone(), start: tree.clone(), end: None });
+            if s.checkpoints.len() > CHECKPOINTS {
+                s.checkpoints.remove(0);
+            }
+        }
         E::UsageUpdated { total_cost_usd, model_usage } => {
             if total_cost_usd.is_some() {
                 s.usage.total_cost_usd = *total_cost_usd;

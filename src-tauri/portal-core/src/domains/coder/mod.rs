@@ -8,6 +8,7 @@
 
 pub mod agent_mode;
 pub mod capabilities;
+pub mod checkpoint;
 pub mod diff;
 pub mod entities;
 pub mod git_commit;

@@ -614,6 +614,91 @@ async fn a_failed_commit_reloads_and_recovers() {
     assert_eq!(healed.messages.last().unwrap().content.as_deref(), Some("kept"));
 }
 
+// ---- turn checkpoints ----
+
+/// An agent: its turn writes the prompt into a file.
+struct Writes(std::path::PathBuf);
+#[async_trait::async_trait]
+impl ThreadEffects for Writes {
+    async fn run(&self, _thread_id: &str, effect: Effect) {
+        if let Effect::StartTurn { text, .. } = effect {
+            std::fs::write(&self.0, text).unwrap();
+        }
+    }
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git").args(args).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "git {args:?}");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Waits for `thread_id`'s newest checkpoint to be turn `turn`'s, ended or not.
+async fn checkpointed(hub: &Arc<ThreadHub>, thread_id: &str, turn: u32, ended: bool) -> TurnCheckpoint {
+    for _ in 0..200 {
+        let state = hub.snapshot(thread_id).await.unwrap().unwrap().state;
+        if let Some(c) = state.checkpoints.last().filter(|c| c.turn == turn && c.end.is_some() == ended) {
+            return c.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("turn {turn} was not checkpointed");
+}
+
+#[tokio::test]
+async fn a_turn_is_checkpointed_shown_and_reverted() {
+    let (hub, _db, _sink, _dir) = setup().await;
+    let repo = tempfile::tempdir().unwrap();
+    let file = repo.path().join("a.txt");
+    git(repo.path(), &["init", "-q"]);
+    git(repo.path(), &["config", "core.autocrlf", "false"]);
+    std::fs::write(&file, "before").unwrap();
+    hub.register_portal_effects(Arc::new(Writes(file.clone())));
+    let meta = |provider: &str| ThreadMeta {
+        provider: provider.into(),
+        workspace_root: repo.path().to_str().unwrap().into(),
+        ..Default::default()
+    };
+    cmd(&hub, "p", ThreadCommand::Create(meta("portal")), "local", None).await;
+
+    cmd(&hub, "p", send("during"), "local", None).await;
+    checkpointed(&hub, "p", 1, false).await;
+    for _ in 0..200 {
+        if std::fs::read_to_string(&file).unwrap() == "during" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let shown = hub.turn_changes("p", 1).await.unwrap();
+    assert_eq!(shown.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["a.txt"], "a running turn shows what it did so far");
+    assert!(hub.revert_turn("p", 1).await.unwrap_err().contains("running"));
+
+    hub.submit("p", finished(TurnOutcome::Completed));
+    checkpointed(&hub, "p", 1, true).await;
+    let shown = hub.turn_changes("p", 1).await.unwrap();
+    assert_eq!((shown[0].path.as_str(), shown[0].additions, shown[0].deletions), ("a.txt", 1, 1));
+    assert!(hub.turn_changes("p", 2).await.is_err());
+    assert_eq!(hub.revert_turn("p", 1).await.unwrap().reverted, ["a.txt"]);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
+
+    // A CLI run: the process is already editing when the hub first hears of the turn.
+    cmd(&hub, "cli", ThreadCommand::Create(meta("claude-code")), "local", None).await;
+    hub.stage_checkpoint("cli", repo.path().to_str().unwrap()).await;
+    std::fs::write(&file, "cli").unwrap();
+    hub.submit("cli", ThreadCommand::Provider(td("hi")));
+    checkpointed(&hub, "cli", 1, false).await;
+    assert_eq!(hub.unstage_checkpoint("cli"), None, "the turn took it");
+    hub.submit("cli", ThreadCommand::Provider(A::TurnDone { final_text: None, is_error: false }));
+    let first = checkpointed(&hub, "cli", 1, true).await;
+    assert_ne!(Some(first.start), first.end);
+
+    let refs = || git(repo.path(), &["for-each-ref", "--format=%(refname)"]);
+    let of = |id: &str| format!("refs/portal/checkpoints/{id}/1-end\nrefs/portal/checkpoints/{id}/1-start\n");
+    assert_eq!(refs(), of("cli") + &of("p"));
+    hub.delete("p").await.unwrap();
+    assert_eq!(refs(), of("cli"));
+}
+
 // ---- S3d: fixtures the frontend reducer is tested against ----
 
 /// Makes a run reproducible: wall-clock strings and generated queue ids get fixed values.

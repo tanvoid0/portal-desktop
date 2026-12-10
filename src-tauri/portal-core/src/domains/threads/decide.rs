@@ -98,6 +98,15 @@ pub fn decide(state: &ThreadState, cmd: &ThreadCommand, ctx: &Ctx) -> Result<Vec
             status: status.clone(),
         }]),
         C::SubAgentUpdated { sub_agent } => Ok(vec![E::SubAgentUpdated { sub_agent: sub_agent.clone() }]),
+        // First start and first end per turn win; an end needs its start.
+        C::TurnCheckpointed { turn, end, tree, at } => {
+            let fresh = match state.checkpoints.iter().find(|c| c.turn == *turn) {
+                Some(c) => *end && c.end.is_none(),
+                None => !*end,
+            };
+            let event = || E::TurnCheckpointed { turn: *turn, end: *end, tree: tree.clone(), at: at.clone() };
+            Ok(if fresh { vec![event()] } else { vec![] })
+        }
         C::DrainQueue => Ok(match state.queue.first() {
             Some(q) if !state.turn_open() => vec![
                 E::Dequeued { queue_id: q.queue_id.clone(), reason: DequeueReason::Sent },

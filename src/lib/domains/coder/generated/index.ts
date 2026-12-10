@@ -18,6 +18,8 @@ export type { MultitaskSpawnRequest } from './MultitaskSpawnRequest';
 export type { PendingApproval } from './PendingApproval';
 export type { PermissionMode } from './PermissionMode';
 export type { PermissionRule } from './PermissionRule';
+export type { RevertResult } from './RevertResult';
+export type { SkippedFile } from './SkippedFile';
 export type { SpawnSubAgentTask } from './SpawnSubAgentTask';
 export type { ToolCall } from './ToolCall';
 export type { WorkspaceDirEntry } from './WorkspaceDirEntry';

@@ -15,5 +15,6 @@ export type { ThreadState } from './ThreadState';
 export type { ThreadStatus } from './ThreadStatus';
 export type { ThreadSummary } from './ThreadSummary';
 export type { ThreadUsage } from './ThreadUsage';
+export type { TurnCheckpoint } from './TurnCheckpoint';
 export type { TurnOutcome } from './TurnOutcome';
 export type { TurnTrigger } from './TurnTrigger';

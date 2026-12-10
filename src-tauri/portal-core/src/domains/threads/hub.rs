@@ -16,6 +16,8 @@ use super::store;
 use super::types::*;
 use crate::database::DatabaseManager;
 use crate::domains::agents::AgentEvent;
+use crate::domains::coder::checkpoint::{self, RevertResult, Snapshot};
+use crate::domains::coder::git_status::GitFileChange;
 use crate::events::{EventSink, EventSinkExt};
 
 /// One delta frame per this window, to protect the shared broadcast channel.
@@ -49,6 +51,8 @@ pub struct ThreadHub {
     /// Unregistered, effects are logged and dropped.
     portal_fx: OnceLock<Arc<dyn ThreadEffects>>,
     cli_fx: OnceLock<Arc<dyn ThreadEffects>>,
+    /// Start checkpoints taken before the thread's turn opens (see `stage_checkpoint`).
+    staged: Mutex<HashMap<String, Snapshot>>,
 }
 
 impl ThreadHub {
@@ -59,6 +63,7 @@ impl ThreadHub {
             actors: Mutex::new(HashMap::new()),
             portal_fx: OnceLock::new(),
             cli_fx: OnceLock::new(),
+            staged: Mutex::new(HashMap::new()),
         })
     }
 
@@ -121,6 +126,70 @@ impl ThreadHub {
         store::list(self.db.get_connection()).await
     }
 
+    /// Checkpoint the workspace for a turn this hub will only hear of once its agent is
+    /// already running: a CLI run starts its process first and opens its turn after.
+    pub async fn stage_checkpoint(&self, thread_id: &str, root: &str) {
+        match checkpoint::snapshot(root).await {
+            Ok(Some(snap)) => {
+                self.staged.lock().unwrap_or_else(|e| e.into_inner()).insert(thread_id.to_string(), snap);
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("threads: {thread_id}: no checkpoint before the turn: {e}"),
+        }
+    }
+
+    /// Drop a staged checkpoint no turn took: the start failed, or the turn was already open.
+    pub fn unstage_checkpoint(&self, thread_id: &str) -> Option<Snapshot> {
+        self.staged.lock().unwrap_or_else(|e| e.into_inner()).remove(thread_id)
+    }
+
+    /// Save one end of a turn and log it. A failure costs the turn its diff, never the turn.
+    async fn checkpoint(self: &Arc<Self>, thread_id: &str, root: &str, turn: u32, end: bool, staged: Option<Snapshot>) {
+        let saved = async {
+            let snap = match staged {
+                Some(snap) => Some(snap),
+                None => checkpoint::snapshot(root).await?,
+            };
+            if let Some(Snapshot { tree, at }) = snap {
+                checkpoint::save(root, thread_id, turn, end, &tree, CHECKPOINTS as u32).await?;
+                self.submit(thread_id, ThreadCommand::TurnCheckpointed { turn, end, tree, at });
+            }
+            Ok::<(), String>(())
+        };
+        if let Err(e) = saved.await {
+            let side = if end { "end" } else { "start" };
+            eprintln!("threads: {thread_id}: turn {turn} has no {side} checkpoint: {e}");
+        }
+    }
+
+    /// A turn's checkpoint and its workspace, from the thread's own state: a client names a
+    /// turn, never a tree.
+    async fn turn_checkpoint(self: &Arc<Self>, thread_id: &str, turn: u32) -> Result<(String, TurnCheckpoint), String> {
+        let state = self.snapshot(thread_id).await?.ok_or("thread not found")?.state;
+        let found = state.checkpoints.into_iter().find(|c| c.turn == turn);
+        Ok((state.meta.workspace_root, found.ok_or("Portal has no checkpoint of that turn.")?))
+    }
+
+    /// What changed in the workspace while `turn` ran.
+    pub async fn turn_changes(self: &Arc<Self>, thread_id: &str, turn: u32) -> Result<Vec<GitFileChange>, String> {
+        let (root, c) = self.turn_checkpoint(thread_id, turn).await?;
+        checkpoint::changes(&root, &c.start, c.end.as_deref()).await
+    }
+
+    /// Put back the files `turn` changed (see `checkpoint::revert`). The thread itself stays.
+    pub async fn revert_turn(self: &Arc<Self>, thread_id: &str, turn: u32) -> Result<RevertResult, String> {
+        let (root, c) = self.turn_checkpoint(thread_id, turn).await?;
+        let end = c.end.ok_or("The turn is still running. Stop it first.")?;
+        let began = chrono::DateTime::parse_from_rfc3339(&c.at).map_err(|e| e.to_string())?.to_utc();
+        let idle = async {
+            match self.snapshot(thread_id).await? {
+                Some(s) if s.state.turn_open() => Err::<(), String>("A turn is running. Stop it first.".into()),
+                _ => Ok(()),
+            }
+        };
+        checkpoint::revert(&root, &c.start, &end, began, idle).await
+    }
+
     fn send(self: &Arc<Self>, id: &str, msg: Msg) {
         // Held across the send so an idle actor deciding to exit (`try_evict`) cannot
         // race a message into a channel nobody reads any more.
@@ -148,7 +217,15 @@ impl ThreadHub {
     /// safe for a thread with no live run, which is all `delete_session` allows.
     pub async fn delete(&self, thread_id: &str) -> Result<(), String> {
         self.remove(thread_id);
-        store::delete(self.db.get_connection(), thread_id).await
+        let thread = store::summary(self.db.get_connection(), thread_id).await?;
+        store::delete(self.db.get_connection(), thread_id).await?;
+        // The thread is gone either way; refs that stay only take up room.
+        if let Some(t) = thread {
+            if let Err(e) = checkpoint::delete_refs(&t.workspace_root, thread_id).await {
+                eprintln!("threads: {thread_id}: its checkpoints stay behind: {e}");
+            }
+        }
+        Ok(())
     }
 
     /// An actor idle past `IDLE_EVICT` leaves the map unless a message just landed.
@@ -463,7 +540,11 @@ impl Actor {
                 }
             }
         }
-        self.dispatch(effects);
+        if frames.iter().any(|f| matches!(f.event, ThreadEvent::TurnEnded { .. })) {
+            let (hub, id, root, turn) = self.checkpoint_args();
+            tokio::spawn(async move { hub.checkpoint(&id, &root, turn, true, None).await });
+        }
+        self.dispatch_turn(effects, frames.iter().any(|f| matches!(f.event, ThreadEvent::TurnStarted { .. })));
         // A completed turn with a queue behind it drains before the loop reads the next
         // message, so a client `Send` cannot overtake the queued ones.
         let completed = frames.iter().any(|f| matches!(f.event, ThreadEvent::TurnEnded { outcome: TurnOutcome::Completed, .. }));
@@ -471,18 +552,45 @@ impl Actor {
         CommandAck::new(AckStatus::Accepted, self.state.last_seq)
     }
 
+    fn checkpoint_args(&self) -> (Arc<ThreadHub>, String, String, u32) {
+        (Arc::clone(&self.hub), self.id.clone(), self.state.meta.workspace_root.clone(), self.state.turns)
+    }
+
+    /// `dispatch`, behind the turn's start checkpoint when a turn just `opened`: the effects
+    /// are what sets the agent going. A turn its provider opened comes with no effect.
+    fn dispatch_turn(&mut self, effects: Vec<Effect>, opened: bool) {
+        if !opened {
+            return self.dispatch(effects);
+        }
+        let staged = self.hub.unstage_checkpoint(&self.id);
+        let (hub, id, root, turn) = self.checkpoint_args();
+        let run = self.effects_task(effects);
+        tokio::spawn(async move {
+            hub.checkpoint(&id, &root, turn, false, staged).await;
+            run();
+        });
+    }
+
     /// Each effect in its own task: never awaited here, never inside the transaction.
     fn dispatch(&self, effects: Vec<Effect>) {
-        if effects.is_empty() {
-            return;
-        }
+        self.effects_task(effects)();
+    }
+
+    /// Starts `effects` when called.
+    fn effects_task(&self, effects: Vec<Effect>) -> impl FnOnce() + Send + 'static {
         let slot = if self.state.meta.provider == PORTAL { &self.hub.portal_fx } else { &self.hub.cli_fx };
-        let Some(fx) = slot.get() else {
-            return eprintln!("threads: no effects registered for {}, dropping {effects:?}", self.id);
-        };
-        for effect in effects {
-            let (fx, id) = (Arc::clone(fx), self.id.clone());
-            tokio::spawn(async move { fx.run(&id, effect).await });
+        let (fx, id) = (slot.get().cloned(), self.id.clone());
+        move || {
+            if effects.is_empty() {
+                return;
+            }
+            let Some(fx) = fx else {
+                return eprintln!("threads: no effects registered for {id}, dropping {effects:?}");
+            };
+            for effect in effects {
+                let (fx, id) = (Arc::clone(&fx), id.clone());
+                tokio::spawn(async move { fx.run(&id, effect).await });
+            }
         }
     }
 

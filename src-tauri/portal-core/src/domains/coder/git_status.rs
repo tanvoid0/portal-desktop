@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use crate::domains::projects::move_lock;
 use crate::process_ext::NoWindowExt;
 
+/// Longest diff of one file sent to a client, in bytes.
+const MAX_DIFF: usize = 200_000;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitFileChange {
@@ -191,42 +194,87 @@ fn accumulate_untracked(
     }
 }
 
-pub fn git_list_changes(workspace: &str) -> Vec<GitFileChange> {
-    let root = Path::new(workspace);
-    if workspace.is_empty() || !root.join(".git").exists() {
-        return Vec::new();
+/// The working tree against the last commit, untracked files included.
+pub fn git_list_changes(workspace: &str) -> Result<Vec<GitFileChange>, String> {
+    if !is_repo(workspace) {
+        return Ok(Vec::new());
     }
-
     let has_commits = git_output(workspace, &["rev-parse", "--verify", "HEAD"]).is_ok();
-    let name_status_args: &[&str] = if has_commits {
-        &["diff", "HEAD", "--name-status"]
-    } else {
-        &["diff", "--name-status"]
-    };
+    list_changes(workspace, if has_commits { &["HEAD"] } else { &[] })
+}
 
-    let mut changes = Vec::new();
-
-    if let Ok(output) = git_output(workspace, name_status_args) {
-        for line in output.lines().filter(|l| !l.is_empty()) {
-            let Some((status, path)) = parse_name_status(line) else {
-                continue;
-            };
-            let diff_args: Vec<&str> = if has_commits {
-                vec!["diff", "HEAD", "--no-color", "--", &path]
-            } else {
-                vec!["diff", "--no-color", "--", &path]
-            };
-            let diff = git_output(workspace, &diff_args).unwrap_or_default();
-            let (additions, deletions) = count_diff_lines(&diff);
-            changes.push(GitFileChange {
-                path,
-                status,
-                additions,
-                deletions,
-                diff,
-            });
-        }
+/// The working tree against the point where this branch left its base branch. On the base
+/// branch itself that is its remote copy, so the commits not pushed yet show.
+pub fn git_branch_changes(workspace: &str) -> Result<Vec<GitFileChange>, String> {
+    if !is_repo(workspace) {
+        return Ok(Vec::new());
     }
+    let none = || "This branch has no base branch to compare with.".to_string();
+    let default = default_branch(workspace).ok_or_else(none)?;
+    let on_default = git_output(workspace, &["branch", "--show-current"]).is_ok_and(|b| b == default);
+    let base = if on_default { format!("refs/remotes/origin/{default}") } else { default };
+    let fork = git_output(workspace, &["merge-base", &base, "HEAD"]).map_err(|_| none())?;
+    list_changes(workspace, &[&fork])
+}
+
+pub(super) fn is_repo(workspace: &str) -> bool {
+    !workspace.is_empty() && Path::new(workspace).join(".git").exists()
+}
+
+/// Each file's diff between `revs`: two trees, or one revision against the working tree
+/// (untracked files not included).
+pub(super) fn diff_files(workspace: &str, revs: &[&str]) -> Result<Vec<GitFileChange>, String> {
+    let mut args = vec!["diff", "--raw", "-p", "-z", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short"];
+    args.extend(revs);
+    parse_raw_patch(&git_output(workspace, &args)?)
+}
+
+/// `git diff --raw -p -z`: NUL-separated records, one more NUL, then the patches in the
+/// same order.
+fn parse_raw_patch(out: &str) -> Result<Vec<GitFileChange>, String> {
+    let unreadable = || "git's diff could not be read".to_string();
+    let mut files = Vec::new();
+    let mut rest = out;
+    while rest.starts_with(':') {
+        let mut fields = rest.splitn(3, '\0');
+        let code = fields.next().and_then(|meta| meta.rsplit(' ').next()).and_then(|c| c.chars().next());
+        let code = code.ok_or_else(unreadable)?;
+        let mut path = fields.next().ok_or_else(unreadable)?;
+        rest = fields.next().unwrap_or_default();
+        if matches!(code, 'R' | 'C') {
+            (path, rest) = rest.split_once('\0').ok_or_else(unreadable)?;
+        }
+        files.push((code, path));
+    }
+
+    let patch = rest.trim_start_matches('\0');
+    // Every line of a hunk starts with ' ', '+', '-' or '\', so this only matches headers.
+    let mut starts: Vec<usize> = patch.match_indices("\ndiff --git ").map(|(i, _)| i + 1).collect();
+    if patch.starts_with("diff --git ") {
+        starts.insert(0, 0);
+    }
+    starts.push(patch.len());
+    let mut sections = starts.windows(2).map(|w| patch[w[0]..w[1]].trim_end_matches('\n'));
+    let mut changes = Vec::with_capacity(files.len());
+    for (code, path) in files {
+        let mut diff = sections.next().ok_or_else(unreadable)?.to_string();
+        // A type change is a deletion and then a creation.
+        if code == 'T' {
+            diff = format!("{diff}\n{}", sections.next().ok_or_else(unreadable)?);
+        }
+        let (additions, deletions) = count_diff_lines(&diff);
+        if diff.len() > MAX_DIFF {
+            diff.truncate(diff.floor_char_boundary(MAX_DIFF));
+            diff.push_str("\n… the rest of this diff is too long to show");
+        }
+        changes.push(GitFileChange { path: path.to_string(), status: status_name(code).into(), additions, deletions, diff });
+    }
+    Ok(changes)
+}
+
+fn list_changes(workspace: &str, revs: &[&str]) -> Result<Vec<GitFileChange>, String> {
+    let root = Path::new(workspace);
+    let mut changes = diff_files(workspace, revs)?;
 
     if let Ok(output) = git_output(workspace, &["ls-files", "--others", "--exclude-standard"]) {
         for rel in output.lines().filter(|l| !l.is_empty()) {
@@ -257,13 +305,11 @@ pub fn git_list_changes(workspace: &str) -> Vec<GitFileChange> {
     }
 
     changes.sort_by(|a, b| a.path.cmp(&b.path));
-    changes
+    Ok(changes)
 }
 
-fn parse_name_status(line: &str) -> Option<(String, String)> {
-    let mut parts = line.split('\t');
-    let code = parts.next()?;
-    let status = match code.chars().next()? {
+fn status_name(code: char) -> &'static str {
+    match code {
         'M' => "modified",
         'A' => "added",
         'D' => "deleted",
@@ -272,25 +318,22 @@ fn parse_name_status(line: &str) -> Option<(String, String)> {
         'T' => "type changed",
         _ => "changed",
     }
-    .to_string();
-
-    let first_path = parts.next()?.to_string();
-    let path = parts.next().unwrap_or(&first_path).to_string();
-    Some((status, path))
 }
 
+/// Counts inside hunks only: the `+++` and `---` header lines are not changes, while an
+/// added line that itself starts with `++` is.
 fn count_diff_lines(diff: &str) -> (u32, u32) {
-    let mut additions = 0u32;
-    let mut deletions = 0u32;
+    let (mut additions, mut deletions) = (0, 0);
+    let mut in_hunk = false;
     for line in diff.lines() {
-        if let Some(rest) = line.strip_prefix('+') {
-            if !rest.starts_with("+++") {
-                additions += 1;
-            }
-        } else if let Some(rest) = line.strip_prefix('-') {
-            if !rest.starts_with("---") {
-                deletions += 1;
-            }
+        if line.starts_with("@@") {
+            in_hunk = true;
+        } else if line.starts_with("diff --git ") {
+            in_hunk = false;
+        } else if in_hunk && line.starts_with('+') {
+            additions += 1;
+        } else if in_hunk && line.starts_with('-') {
+            deletions += 1;
         }
     }
     (additions, deletions)
@@ -322,5 +365,53 @@ mod tests {
     #[test]
     fn parse_numstat_skips_binary() {
         assert_eq!(parse_numstat_line("-\t-\timage.png"), None);
+    }
+
+    #[test]
+    fn branch_changes_run_from_the_base_branch_to_the_working_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let git = |args: &[&str]| assert!(Command::new("git").args(args).current_dir(root).status().unwrap().success(), "git {args:?}");
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        let commit = |name: &str| {
+            write(name, "x\n");
+            git(&["add", "."]);
+            git(&["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", name]);
+        };
+        let paths = || git_branch_changes(root).map(|l| l.into_iter().map(|c| c.path).collect::<Vec<_>>());
+        git(&["init", "-q", "-b", "main"]);
+        commit("first");
+        assert!(paths().unwrap_err().contains("no base branch"), "the base branch itself, never pushed");
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        commit("unpushed");
+        assert_eq!(paths().unwrap(), ["unpushed"]);
+
+        git(&["checkout", "-qb", "feature"]);
+        commit("committed");
+        write("first", "edited\n");
+        write("untracked", "x\n");
+        assert_eq!(paths().unwrap(), ["committed", "first", "untracked"]);
+        let mut uncommitted: Vec<_> = git_list_changes(root).unwrap().into_iter().map(|c| c.path).collect();
+        uncommitted.sort();
+        assert_eq!(uncommitted, ["first", "untracked"]);
+    }
+
+    #[test]
+    fn diff_counts_skip_the_header_lines() {
+        let diff = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n same\n-old\n+new\n+++ starts with pluses";
+        assert_eq!(count_diff_lines(diff), (2, 1));
+    }
+
+    #[test]
+    fn raw_patch_pairs_each_path_with_its_patch() {
+        let out = ":100644 100644 a b M\0x.rs\0:100644 100644 a b R090\0old name\0new name\0:000000 100644 0 c A\0empty\0\0\
+            diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-a\n+diff --git is only text here\n\
+            diff --git a/old name b/new name\nsimilarity index 90%\n\
+            diff --git a/empty b/empty\nnew file mode 100644";
+        let got = parse_raw_patch(out).unwrap();
+        let brief: Vec<_> = got.iter().map(|c| (c.path.as_str(), c.status.as_str(), c.additions, c.deletions)).collect();
+        assert_eq!(brief, [("x.rs", "modified", 1, 1), ("new name", "renamed", 0, 0), ("empty", "added", 0, 0)]);
+        assert!(got[2].diff.ends_with("new file mode 100644"));
+        assert!(parse_raw_patch("").unwrap().is_empty());
     }
 }

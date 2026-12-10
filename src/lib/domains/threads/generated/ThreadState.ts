@@ -7,6 +7,7 @@ import type { ResolvedCall } from "./ResolvedCall";
 import type { ThreadMeta } from "./ThreadMeta";
 import type { ThreadStatus } from "./ThreadStatus";
 import type { ThreadUsage } from "./ThreadUsage";
+import type { TurnCheckpoint } from "./TurnCheckpoint";
 
 /**
  * The fold of a thread's events. `messages` live in `thread_messages` (and in the
@@ -28,4 +29,12 @@ permission_mode: string | null,
 /**
  * `None` = the provider's default.
  */
-effort: string | null, last_seq: number, };
+effort: string | null, 
+/**
+ * How many turns have started.
+ */
+turns: number, 
+/**
+ * Oldest first, capped at `CHECKPOINTS`. A turn that could not be checkpointed is missing.
+ */
+checkpoints: Array<TurnCheckpoint>, last_seq: number, };

@@ -87,7 +87,7 @@
       </div>
     {:else if panel === 'git-changes' && workspaceRoot}
       <div class="h-full overflow-auto p-4">
-        <GitChangesPanel {workspaceRoot} {onCommit} />
+        <GitChangesPanel {threadId} {workspaceRoot} {onCommit} />
       </div>
     {/if}
   </div>

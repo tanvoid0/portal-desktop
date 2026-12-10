@@ -383,6 +383,8 @@
       "backend_session_id": null,
       "permission_mode": null,
       "effort": "high",
+      "turns": 3,
+      "checkpoints": [],
       "last_seq": 22
     },
     "partial_text": "",

@@ -323,6 +323,8 @@
       "backend_session_id": "sess",
       "permission_mode": null,
       "effort": null,
+      "turns": 1,
+      "checkpoints": [],
       "last_seq": 16
     },
     "partial_text": "",

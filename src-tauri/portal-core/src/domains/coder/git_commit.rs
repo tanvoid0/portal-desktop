@@ -31,7 +31,7 @@ pub fn prepare_commit(workspace: &str) -> Result<GitCommitDraft, String> {
         return Err("No changes to commit".into());
     }
 
-    let changes = git_list_changes(workspace);
+    let changes = git_list_changes(workspace)?;
     Ok(GitCommitDraft {
         branch: stats.branch,
         title: fallback_commit_title(&changes),

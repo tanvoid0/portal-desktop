@@ -13,4 +13,4 @@ export type ThreadEvent = { "type": "created", provider: string, model: string |
 /**
  * `run_command` | `list_terminals` | `ask_user`.
  */
-kind: string, payload: unknown, } | { "type": "host_resolved", call_id: string, } | { "type": "enqueued", queue_id: string, text: string, } | { "type": "dequeued", queue_id: string, reason: DequeueReason, } | { "type": "change_recorded", change_id: string, path: string, status: string, } | { "type": "sub_agent_updated", sub_agent: CoderSubAgent, };
+kind: string, payload: unknown, } | { "type": "host_resolved", call_id: string, } | { "type": "enqueued", queue_id: string, text: string, } | { "type": "dequeued", queue_id: string, reason: DequeueReason, } | { "type": "change_recorded", change_id: string, path: string, status: string, } | { "type": "sub_agent_updated", sub_agent: CoderSubAgent, } | { "type": "turn_checkpointed", turn: number, end: boolean, tree: string, at: string, };
