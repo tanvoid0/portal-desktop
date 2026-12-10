@@ -183,7 +183,10 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     Accept/Reject panel (`ChangesPanel`).
   - `agy models` (agy 1.5.28) prints `slug<TAB>name` per line; `list_models` parses it. It takes
     about 8 s, so it answers from a cache and refreshes in the background (the first launcher open
-    after a start has no list, the next has it); a failure is logged and keeps the last list.
+    after a start has no list, the next has it); a failure is logged and keeps the last list. The
+    model chip (`choiceLabel`, `ProviderModelPicker`) names an agent backend's model by its list
+    label ("Gemini 4 Hydrogen (Medium)", "Sonnet") and falls back to the id for a typed one;
+    Portal's catalog has ids only, so its chip keeps the id.
   - Attachments (`ProviderCapabilities.attachments`, `agents/attachments.rs`, `coder_save_attachment`,
     `utils/attachment.ts`, `CoderComposer.svelte`): the Plus button, and a paste or drop on the
     prompt (`AIComposerShell` `onFiles`; a paste that carries text stays a text paste), add a file

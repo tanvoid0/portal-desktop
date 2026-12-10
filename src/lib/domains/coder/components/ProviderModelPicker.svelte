@@ -121,7 +121,7 @@
           open && 'border-ring'
         )}
       >
-        <span class="min-w-0 truncate">{choiceLabel(value, offered)}</span>
+        <span class="min-w-0 truncate">{choiceLabel(value, offered, backendsQuery.data ?? [])}</span>
         <ChevronsUpDown class="size-3 shrink-0 opacity-50" />
       </Button>
     {/snippet}

@@ -141,4 +141,27 @@ describe('choiceLabel', () => {
       choiceLabel({ provider: 'portal', llmProvider: 'anthropic', model: 'sonnet' }, providers)
     ).toBe('Portal · sonnet');
   });
+
+  it("reads an agent backend's model as its list names it", () => {
+    const claude = { provider: 'claude-code', llmProvider: null, model: 'sonnet' };
+    expect(choiceLabel(claude, providers, backends)).toBe('Claude Code · Sonnet');
+  });
+
+  it('falls back to the id for a model the list does not have, or no list yet', () => {
+    const typed = { provider: 'claude-code', llmProvider: null, model: 'claude-opus-4-1' };
+    expect(choiceLabel(typed, providers, backends)).toBe('Claude Code · claude-opus-4-1');
+    const claude = { provider: 'claude-code', llmProvider: null, model: 'sonnet' };
+    expect(choiceLabel(claude, providers)).toBe('Claude Code · sonnet');
+    expect(choiceLabel(claude, providers, [{ ...backends[0], models: [] }])).toBe(
+      'Claude Code · sonnet'
+    );
+  });
+
+  it('keeps a blank label from hiding the id, and never relabels Portal', () => {
+    const blank: BackendInfo[] = [{ ...backends[0], models: [{ id: 'sonnet', label: '' }] }];
+    const claude = { provider: 'claude-code', llmProvider: null, model: 'sonnet' };
+    expect(choiceLabel(claude, providers, blank)).toBe('Claude Code · sonnet');
+    const portal = { provider: 'portal', llmProvider: 'anthropic', model: 'sonnet' };
+    expect(choiceLabel(portal, providers, backends)).toBe('Portal · sonnet');
+  });
 });
