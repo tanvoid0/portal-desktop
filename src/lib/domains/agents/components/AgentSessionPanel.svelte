@@ -372,6 +372,7 @@
         workspaceRoot={detail?.session.cwd ?? ''}
         queue={caps.queue}
         claudeCommands={backendId === 'claude-code'}
+        cliCommands={thread?.slashCommands}
         permissionModes={caps.permission_modes}
         permissionMode={thread?.permissionMode ?? defaultMode}
         onPermissionModeChange={(m) => switchTo((id) => agentRuns.setPermissionMode(id, m))}

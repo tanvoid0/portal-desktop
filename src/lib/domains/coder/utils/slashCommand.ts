@@ -3,8 +3,8 @@
 import { replaceWord } from './fileMention.js';
 import type { ShortcutAction } from './coderShortcuts.js';
 
-/** Where a command comes from: this app, or a file Claude Code reads. */
-export type SlashSource = 'app' | 'command' | 'skill';
+/** Where a command comes from: this app, a file Claude Code reads, or Claude Code's own list for the thread. */
+export type SlashSource = 'app' | 'command' | 'skill' | 'cli';
 
 export interface SlashEntry {
   /** What follows the `/`: `model`, `review`, `team:review`. */
@@ -80,6 +80,25 @@ export function toSlashEntries(raw: unknown): SlashEntry[] {
       source: r.kind,
       scope: r.scope === 'user' ? 'user' : 'project',
     });
+  }
+  return out;
+}
+
+/**
+ * The commands Claude Code lists for a thread (its built-ins such as `compact`, a plugin's
+ * commands and skills, and the folders' ones too) as entries. A name that `known` already has is
+ * left out, so this app's own command or the file's entry, which carries a description, wins.
+ */
+export function cliEntries(
+  names: readonly string[] | undefined,
+  known: readonly SlashEntry[]
+): SlashEntry[] {
+  const seen = new Set(known.map((e) => e.name));
+  const out: SlashEntry[] = [];
+  for (const name of names ?? []) {
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push({ name, description: '', source: 'cli' });
   }
   return out;
 }

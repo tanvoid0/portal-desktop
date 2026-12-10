@@ -383,6 +383,7 @@
       "backend_session_id": null,
       "permission_mode": null,
       "effort": "high",
+      "slash_commands": [],
       "turns": 3,
       "checkpoints": [],
       "last_seq": 22

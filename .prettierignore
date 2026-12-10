@@ -24,6 +24,10 @@ node_modules/
 # Generated hook cache (impeccable plugin)
 .impeccable/
 
+# Thread fixtures: `fixtures_match_checked_in` compares them byte for byte with serde's
+# pretty output, which prettier would rewrite (it joins short arrays onto one line)
+src/lib/domains/threads/utils/fixtures/
+
 # ts-rs output: `cargo test` regenerates it unformatted (pnpm gen:types)
 src/lib/domains/*/generated/
 src-tauri/portal-core/bindings/

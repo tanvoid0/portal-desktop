@@ -233,8 +233,10 @@ fn read_skills(dir: &Path, scope: CommandScope, follow_links: bool) -> Vec<Slash
         if parsed.hidden {
             continue;
         }
-        let folder = entry.file_name().to_string_lossy().into_owned();
-        let name = parsed.name.unwrap_or(folder);
+        // The folder names the command, whatever the file's `name:` says: the CLI lists a skill
+        // in a `graphify` folder with `name: graphify-windows` as `/graphify` (v2.1.333, its
+        // init line), and does not know the other.
+        let name = entry.file_name().to_string_lossy().into_owned();
         if !is_valid_name(&name) {
             continue;
         }
@@ -280,7 +282,6 @@ fn describe(description: Option<String>, first_line: Option<String>) -> String {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Parsed {
-    name: Option<String>,
     description: Option<String>,
     /// The first line of the body, without a heading's `#`: the stand-in for a missing description.
     first_line: Option<String>,
@@ -288,8 +289,8 @@ struct Parsed {
     hidden: bool,
 }
 
-/// The `name`, `description` and `user-invocable` of a markdown file's front matter, and its first
-/// body line.
+/// The `description` and `user-invocable` of a markdown file's front matter, and its first body
+/// line. Not its `name`: a file's place on disk names the command.
 fn parse(text: &str) -> Parsed {
     let text = text.trim_start_matches('\u{feff}');
     let lines: Vec<&str> = text.lines().collect();
@@ -327,7 +328,7 @@ fn read_fields(lines: &[&str], parsed: &mut Parsed) {
             continue;
         };
         let key = key.trim();
-        if !matches!(key, "name" | "description" | "user-invocable") {
+        if !matches!(key, "description" | "user-invocable") {
             continue;
         }
         let rest = rest.trim();
@@ -349,7 +350,6 @@ fn read_fields(lines: &[&str], parsed: &mut Parsed) {
             unquote(rest).to_string()
         };
         match key {
-            "name" => parsed.name = Some(value).filter(|v| !v.is_empty()),
             "description" => parsed.description = Some(value),
             _ => parsed.hidden = value.eq_ignore_ascii_case("false"),
         }
@@ -383,10 +383,9 @@ mod tests {
     }
 
     #[test]
-    fn front_matter_gives_name_and_description_and_a_block_scalar_is_joined() {
+    fn front_matter_gives_the_description_and_a_block_scalar_is_joined() {
         let text = "---\r\nname: review\r\ndescription: >-\r\n  Review a diff\r\n  for bugs\r\nmodel: x\r\n---\r\n# Body\r\n";
         let p = parse(text);
-        assert_eq!(p.name.as_deref(), Some("review"));
         assert_eq!(p.description.as_deref(), Some("Review a diff for bugs"));
         assert_eq!(p.first_line.as_deref(), Some("Body"));
     }
@@ -404,8 +403,8 @@ mod tests {
         assert_eq!(p.description, None);
         assert_eq!(p.first_line.as_deref(), Some("Fix the build"));
         // An unclosed fence is a body, not front matter.
-        let p = parse("---\nname: x\nnot closed");
-        assert_eq!(p.name, None);
+        let p = parse("---\ndescription: x\nnot closed");
+        assert_eq!(p.description, None);
     }
 
     #[test]
@@ -417,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn commands_nest_into_colon_names_and_skills_use_their_folder_or_name() {
+    fn commands_nest_into_colon_names_and_skills_are_named_by_their_folder() {
         let dir = tempfile::tempdir().unwrap();
         let claude = dir.path();
         write(
@@ -431,13 +430,14 @@ mod tests {
         write(
             claude,
             "skills/graph/SKILL.md",
+            // The CLI lists this one as `/graph`; it does not know the front matter's name.
             "---\nname: graphify\ndescription: Build a graph\n---\n",
         );
         write(claude, "skills/plain/SKILL.md", "no front matter");
         write(claude, "skills/empty/readme.md", "no SKILL.md here");
 
         let list = collect(claude, None);
-        assert_eq!(names(&list), ["ship", "team:review", "graphify", "plain"]);
+        assert_eq!(names(&list), ["ship", "team:review", "graph", "plain"]);
         assert_eq!(list[0].description, "Ship it");
         assert_eq!(list[1].description, "Review the diff");
         assert_eq!(list[2].kind, CommandKind::Skill);
@@ -474,9 +474,9 @@ mod tests {
 
     #[test]
     fn a_value_on_the_next_line_is_read_and_a_cut_off_fence_is_not_a_description() {
-        let p = parse("---\ndescription:\n  Starts below\nname: x\n---\nbody");
+        let p = parse("---\ndescription:\n  Starts below\nuser-invocable: false\n---\nbody");
         assert_eq!(p.description.as_deref(), Some("Starts below"));
-        assert_eq!(p.name.as_deref(), Some("x"));
+        assert!(p.hidden, "the next key still reads after a value that starts on its own line");
         // Front matter longer than the head read has no closing fence in what was read.
         let p = parse("---\ndescription: long\nmore: stuff");
         assert_eq!(p.first_line.as_deref(), Some("description: long"));

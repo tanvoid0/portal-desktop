@@ -44,6 +44,8 @@ export interface ThreadView {
   permissionMode: string | null;
   /** Null = the provider's default. */
   effort: string | null;
+  /** The commands a message can name, as the provider last listed them (no slash); empty until it does. */
+  slashCommands: string[];
   /** How many turns have started. */
   turns: number;
   /** Oldest first. A turn that could not be checkpointed is missing. */
@@ -90,6 +92,7 @@ export function emptyView(): ThreadView {
     backendSessionId: null,
     permissionMode: null,
     effort: null,
+    slashCommands: [],
     turns: 0,
     checkpoints: [],
     waitingSeconds: 0,
@@ -119,6 +122,7 @@ export function fromSnapshot(s: ThreadSnapshot): ThreadView {
     backendSessionId: st.backend_session_id,
     permissionMode: st.permission_mode,
     effort: st.effort,
+    slashCommands: st.slash_commands,
     turns: st.turns,
     checkpoints: st.checkpoints,
     waitingSeconds: s.waited_seconds,
@@ -224,6 +228,9 @@ export function applyEvent(v: ThreadView, f: ThreadEventFrame): ThreadView | nul
       break;
     case 'effort_set':
       n.effort = e.effort;
+      break;
+    case 'slash_commands_set':
+      n.slashCommands = e.names;
       break;
     case 'change_recorded':
       break; // the body lives in `coder_file_changes`

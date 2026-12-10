@@ -59,6 +59,9 @@ fn script() -> Vec<A> {
     vec![
         A::Message { role: "user".into(), text: "go".into(), parent_tool_use_id: None },
         A::SessionStarted { session_id: "sess".into() },
+        A::SlashCommands { names: vec!["compact".into(), "review".into()] },
+        A::SlashCommands { names: vec!["compact".into(), "review".into()] }, // listed again: no event
+        A::SlashCommands { names: vec![] },                                  // nothing listed: no event
         td("he"),
         td("llo"),
         A::Message { role: "assistant".into(), text: "hello".into(), parent_tool_use_id: None },
@@ -105,6 +108,9 @@ async fn replay_matches_projection() {
     assert!(state.approvals.is_empty());
     assert_eq!(state.backend_session_id.as_deref(), Some("sess"));
     assert_eq!(state.usage.total_cost_usd, Some(0.5));
+    assert_eq!(state.slash_commands, ["compact", "review"]);
+    let listed = page.events.iter().filter(|f| matches!(f.event, ThreadEvent::SlashCommandsSet { .. }));
+    assert_eq!(listed.count(), 1, "the same list twice, and an empty one, add nothing to the log");
     // user, hello, tool call (carries the thinking), tool result, done
     assert_eq!(state.messages.len(), 5);
     assert_eq!(state.messages[0].role, "user");

@@ -140,8 +140,23 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     `user-invocable: false` is left out; on a name defined twice the one Claude runs is listed (a
     skill beats a command, a personal skill beats the project's). Picking one of ours runs it and
     sends nothing; picking a file's command writes `/name ` for the user to add arguments to and
-    send (the CLI expands it, seen with `/team:review` over stream-json input). Codex prompts and
-    the CLI's own built-ins are not listed.
+    send (the CLI expands it, seen with `/team:review` over stream-json input). Codex prompts are
+    not listed.
+  - The CLI's own list (`AgentEvent::SlashCommands`, `slash_commands_event` in `claude_code.rs`):
+    the `init` line's `slash_commands` (built-ins like `compact` and `context`, plugins' commands and
+    skills, the folders' ones), minus `terminal_slash_commands` and the `__` internal ones, rides the
+    thread as `ThreadEvent::SlashCommandsSet` into `ThreadState.slash_commands` (logged only when the
+    list changes, since every run sends it) and `ThreadView.slashCommands`. The composer lists the
+    names the app's own commands and the files' entries do not already have, last, with no
+    description (`cliEntries`, note "Claude Code"). It is there once the thread has had a run; the
+    launcher has none. Headless Claude answers `/compact` and `/cost` itself, so the built-ins work
+    as a sent message. The list also settled how a skill is named: by its folder, not by the
+    front matter's `name` (the CLI lists a `graphify` folder as `/graphify` though its file says
+    `graphify-windows`), so `read_skills` ignores `name`.
+  - Footer hint (`utils/composerHints.ts`, `CoderComposer.svelte`): the line under the composer
+    lists a key only where it does something on that page (Shift+Tab with the mode chip, `@` with a
+    folder, `/` with something to list, the model and permission shortcuts through
+    `shortcutBus.canPerform`); the full line is the tooltip, for a window too narrow to show it.
   - Left: Steer, attachments, diff-line review comments, thinking blocks and usage display.
 - **Phase 6:** nothing built yet. There is no `agents/acp.rs`.
 

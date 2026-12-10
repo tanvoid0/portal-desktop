@@ -137,6 +137,10 @@ pub enum ThreadEvent {
     PermissionModeSet {
         mode: String,
     },
+    /// The commands the provider takes as a message, as it last listed them (names, no slash).
+    SlashCommandsSet {
+        names: Vec<String>,
+    },
     /// An id from the provider's `ProviderCapabilities::efforts`; null = its default.
     EffortSet {
         effort: Option<String>,
@@ -268,6 +272,8 @@ pub struct ThreadState {
     pub permission_mode: Option<String>,
     /// `None` = the provider's default.
     pub effort: Option<String>,
+    /// What the provider last listed as commands a message can name; empty until it does.
+    pub slash_commands: Vec<String>,
     /// How many turns have started.
     pub turns: u32,
     /// Oldest first, capped at `CHECKPOINTS`. A turn that could not be checkpointed is missing.

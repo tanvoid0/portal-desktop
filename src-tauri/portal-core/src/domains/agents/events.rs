@@ -78,6 +78,11 @@ pub enum AgentEvent {
     PermissionModeChanged {
         mode: String,
     },
+    /// The commands the backend takes as a message (`compact`, a skill's name, a plugin's
+    /// `team:review`), as it lists them when a session starts: names only, no leading slash.
+    SlashCommands {
+        names: Vec<String>,
+    },
     Todos {
         #[ts(type = "unknown")]
         items: Value,

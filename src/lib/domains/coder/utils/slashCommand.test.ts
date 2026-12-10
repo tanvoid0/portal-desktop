@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   APP_COMMANDS,
+  cliEntries,
   dropCommand,
   findSlashCommand,
   insertCommand,
@@ -104,6 +105,34 @@ describe('matchCommands', () => {
   it('prefers the shorter name among equal fits for a typed query', () => {
     const list = [file('deploy-staging'), file('deploy')];
     expect(matchCommands(list, 'dep').map((e) => e.name)).toEqual(['deploy', 'deploy-staging']);
+  });
+});
+
+describe('cliEntries', () => {
+  it("lists the CLI's names as entries with no description, in its order", () => {
+    expect(cliEntries(['compact', 'context'], [])).toEqual([
+      { name: 'compact', description: '', source: 'cli' },
+      { name: 'context', description: '', source: 'cli' },
+    ]);
+  });
+
+  it("leaves out a name the app's own or a file's entry already has", () => {
+    const known = [...APP_COMMANDS.slice(0, 1), file('review', 'Review the diff')];
+    const names = cliEntries(['model', 'review', 'compact', 'team:review'], known).map(
+      (e) => e.name
+    );
+    expect(names).toEqual(['compact', 'team:review']);
+  });
+
+  it('lists a repeated name once, skips an empty one, and takes no list as none', () => {
+    expect(cliEntries(['init', '', 'init'], []).map((e) => e.name)).toEqual(['init']);
+    expect(cliEntries(undefined, [])).toEqual([]);
+  });
+
+  it('is found by matchCommands after the entries that carry a description', () => {
+    const known = [file('review', 'Review the diff')];
+    const list = [...known, ...cliEntries(['review', 'security-review', 'compact'], known)];
+    expect(matchCommands(list, 'review').map((e) => e.name)).toEqual(['review', 'security-review']);
   });
 });
 

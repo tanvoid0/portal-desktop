@@ -24,6 +24,16 @@ it('follows the permission mode the provider reports', () => {
   expect(applyEvent(emptyView(), { ...at, event })?.permissionMode).toBe('plan');
 });
 
+it('follows the commands the provider lists, newest list winning', () => {
+  const at = { thread_id: 't', provider: 'claude-code', at: '', actor: 'system' };
+  const list = (names: string[]) => ({ type: 'slash_commands_set' as const, names });
+  expect(emptyView().slashCommands).toEqual([]);
+  const first = applyEvent(emptyView(), { ...at, seq: 1, event: list(['compact', 'review']) });
+  expect(first?.slashCommands).toEqual(['compact', 'review']);
+  const next = applyEvent(first!, { ...at, seq: 2, event: list(['compact']) });
+  expect(next?.slashCommands).toEqual(['compact']);
+});
+
 it('keeps the last checkpoints, and ends a turn that has no end where the next one starts', () => {
   const at = '2026-01-01T00:00:00Z';
   const mark = (turn: number, end: boolean, tree: string) => ({

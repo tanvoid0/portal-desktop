@@ -658,6 +658,43 @@ fn permission_mode_event(event: &Value) -> Option<AgentEvent> {
     Some(AgentEvent::PermissionModeChanged { mode: mode.into() })
 }
 
+/// Most command names an init line may hand us; the CLI lists about a hundred.
+const MAX_SLASH_COMMANDS: usize = 500;
+
+/// The commands an `init` line says a message can name: built-ins, skills, a folder's commands
+/// and a plugin's, in the CLI's order. Left out: those that only work in a terminal
+/// (`terminal_slash_commands`, e.g. `doctor`), the CLI's internal ones (named `__...`), and
+/// anything that could not be typed as one word.
+fn slash_commands_event(event: &Value) -> Option<AgentEvent> {
+    let list = |key: &str| -> Vec<String> {
+        event
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(|n| n.trim_start_matches('/').to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let terminal_only = list("terminal_slash_commands");
+    let mut names: Vec<String> = Vec::new();
+    for name in list("slash_commands") {
+        let typable = !name.is_empty()
+            && name.len() <= 100
+            && !name.starts_with("__")
+            && !name.chars().any(char::is_whitespace);
+        if typable && !terminal_only.contains(&name) && !names.contains(&name) {
+            names.push(name);
+        }
+        if names.len() == MAX_SLASH_COMMANDS {
+            break;
+        }
+    }
+    (!names.is_empty()).then_some(AgentEvent::SlashCommands { names })
+}
+
 /// Normalizes one stream-json line into zero or more [`AgentEvent`]s.
 /// `subagent_ids` tracks `Agent`-tool dispatches so their matching
 /// `tool_result` becomes `SubagentFinished` instead of a plain `ToolResult`.
@@ -672,6 +709,7 @@ fn parse_stream_json_line(event: &Value, subagent_ids: &mut HashSet<String>) -> 
                 });
             }
             out.extend(permission_mode_event(event));
+            out.extend(slash_commands_event(event));
         }
         Some("system")
             if event.get("subtype").and_then(Value::as_str) == Some("status")
@@ -868,6 +906,36 @@ mod tests {
         assert_eq!(mode_of(parse_stream_json_line(&status, &mut ids)).as_deref(), Some("plan"));
         let other = json!({"type":"system","subtype":"status","status":"compacting"});
         assert!(matches!(parse_stream_json_line(&other, &mut ids)[..], [AgentEvent::Raw { .. }]));
+    }
+
+    #[test]
+    fn the_init_line_lists_the_commands_a_message_can_name() {
+        let mut ids = HashSet::new();
+        let names_of = |line: &Value, ids: &mut HashSet<String>| {
+            parse_stream_json_line(line, ids).into_iter().find_map(|e| match e {
+                AgentEvent::SlashCommands { names } => Some(names),
+                _ => None,
+            })
+        };
+        let init = json!({
+            "type": "system", "subtype": "init", "session_id": "s",
+            "slash_commands": ["compact", "/context", "doctor", "__remote-workflow", "team:review", "compact", "a b", "", 7],
+            "terminal_slash_commands": ["doctor"],
+        });
+        // Terminal-only, internal, repeated, untypable and non-string entries are dropped.
+        assert_eq!(
+            names_of(&init, &mut ids),
+            Some(vec!["compact".to_string(), "context".into(), "team:review".into()])
+        );
+        // No list, or a list with nothing usable: no event, so the thread keeps what it had.
+        let bare = json!({"type": "system", "subtype": "init", "session_id": "s"});
+        assert_eq!(names_of(&bare, &mut ids), None);
+        let empty = json!({"type": "system", "subtype": "init", "slash_commands": ["doctor"], "terminal_slash_commands": ["doctor"]});
+        assert_eq!(names_of(&empty, &mut ids), None);
+        // A runaway list is cut off.
+        let many: Vec<String> = (0..MAX_SLASH_COMMANDS + 50).map(|i| format!("c{i}")).collect();
+        let huge = json!({"type": "system", "subtype": "init", "slash_commands": many});
+        assert_eq!(names_of(&huge, &mut ids).map(|n| n.len()), Some(MAX_SLASH_COMMANDS));
     }
 
     #[test]

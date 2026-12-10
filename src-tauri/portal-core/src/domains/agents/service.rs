@@ -177,7 +177,8 @@ struct FeedRow {
 /// Streaming/diagnostic events that would drown the feed (stored as
 /// `{"type":"<tag>",...}` — serde's internal tag is serialized first and
 /// `serde_json::to_string` is compact, so `LIKE '{"type":"<tag>"%'` is exact).
-const FEED_NOISE: [&str; 5] = ["text_delta", "thinking_delta", "raw", "usage", "permission_mode_changed"];
+const FEED_NOISE: [&str; 6] =
+    ["text_delta", "thinking_delta", "raw", "usage", "permission_mode_changed", "slash_commands"];
 
 /// One (UTC day, model) cell of token/cost usage. Tokens exclude cache
 /// traffic (`cache_tokens` = cache read + creation) so the chart isn't

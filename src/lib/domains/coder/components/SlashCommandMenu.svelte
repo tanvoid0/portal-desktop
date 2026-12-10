@@ -27,9 +27,10 @@
     document.getElementById(`${id}-opt-${active}`)?.scrollIntoView({ block: 'nearest' });
   });
 
-  /** The right-hand note: the shortcut of an app command, or where a file's command lives. */
+  /** The right-hand note: the shortcut of an app command, where a file's command lives, or who lists it. */
   function note(entry: SlashEntry): string {
     if (entry.source === 'app') return entry.action ? shortcutLabel(entry.action) : '';
+    if (entry.source === 'cli') return 'Claude Code';
     return `${entry.scope === 'user' ? 'your' : 'project'} ${entry.source}`;
   }
 </script>

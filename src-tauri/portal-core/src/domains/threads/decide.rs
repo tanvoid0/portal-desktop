@@ -342,6 +342,12 @@ fn provider(state: &ThreadState, ev: &AgentEvent, ctx: &Ctx) -> Vec<ThreadEvent>
             }
         }
         A::PermissionModeChanged { mode } => out.extend(mode_set(state, mode)),
+        // Every run lists them again; only a change is worth a log entry.
+        A::SlashCommands { names } => {
+            if !names.is_empty() && state.slash_commands != *names {
+                out.push(ThreadEvent::SlashCommandsSet { names: names.clone() });
+            }
+        }
         // A JSON null reads back as `None`, so replayed state would differ from live.
         A::Todos { items } => {
             if !items.is_null() {

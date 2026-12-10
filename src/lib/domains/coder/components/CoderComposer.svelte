@@ -25,9 +25,11 @@
   import { fileMentionQuery } from '../queries/fileMentionQuery.js';
   import { slashCommandsQuery } from '../queries/slashCommandsQuery.js';
   import { shortcutBus } from '../state/shortcutBus.svelte.js';
+  import { composerHints, hintsLine } from '../utils/composerHints.js';
   import { applyMention, findMention } from '../utils/fileMention.js';
   import {
     APP_COMMANDS,
+    cliEntries,
     dropCommand,
     findSlashCommand,
     insertCommand,
@@ -100,6 +102,9 @@
     /** Whether a `/` also lists Claude's custom commands and skills (a Claude Code thread, which expands them). */
     claudeCommands?: boolean;
 
+    /** What Claude Code itself lists for this thread (`compact`, a plugin's skills): offered after the files' ones. */
+    cliCommands?: readonly string[];
+
     onRemoveQueued?: (index: number) => void;
 
     class?: string;
@@ -159,6 +164,7 @@
     queue = true,
 
     claudeCommands = false,
+    cliCommands = [],
 
     onRemoveQueued,
 
@@ -218,21 +224,36 @@
   const appEntries = $derived(
     APP_COMMANDS.filter((c) => !!c.action && shortcutBus.canPerform(c.action))
   );
-  // With nothing to offer (a page without the shortcut handler, no Claude folder), a message
-  // that starts with `/` is just text: no menu, and Esc is left to the prompt.
-  const slashOpen = $derived(!!slash && !slashDismissed && (appEntries.length > 0 || wantsClaude));
+  // With nothing to offer (a page without the shortcut handler, no Claude folder, no list from
+  // Claude Code yet), a message that starts with `/` is just text: no menu, and Esc is left to the prompt.
+  const hasCommands = $derived(appEntries.length > 0 || wantsClaude || cliCommands.length > 0);
+  const slashOpen = $derived(!!slash && !slashDismissed && hasCommands);
   const commandsQuery = createQuery(() => ({
     ...slashCommandsQuery(workspaceRoot),
     enabled: slashOpen && wantsClaude,
   }));
-  const commandHits = $derived(
-    matchCommands([...appEntries, ...(commandsQuery.data ?? [])], slashQuery)
-  );
+  const commandHits = $derived.by(() => {
+    const known = [...appEntries, ...(commandsQuery.data ?? [])];
+    return matchCommands([...known, ...cliEntries(cliCommands, known)], slashQuery);
+  });
   // Wait for the folder's commands, so the list does not reshuffle under the arrow keys.
   const commandsReady = $derived(
     !wantsClaude || commandsQuery.data !== undefined || !!commandsQuery.error
   );
   const slashShown = $derived(slashOpen && commandsReady);
+
+  // The footer lists a key only where it does something on this page.
+  const hintsText = $derived(
+    hintsLine(
+      composerHints({
+        cycleMode: !!agentMode && !!onAgentModeChange,
+        mention: !!workspaceRoot.trim(),
+        commands: hasCommands,
+        model: shortcutBus.canPerform('model'),
+        permission: shortcutBus.canPerform('permission'),
+      })
+    )
+  );
 
   const mention = $derived(disabled || caret === null ? null : findMention(value, caret));
   const mentionQuery = $derived(mention?.query ?? '');
@@ -580,14 +601,8 @@
           <span class="truncate">{workspaceName || 'This PC'}</span>
         </span>
 
-        <span class="truncate">
-          Ctrl+Enter · send{agentMode && onAgentModeChange
-            ? ' · Shift+Tab · cycle mode'
-            : ''}{workspaceRoot.trim() ? ' · @ · mention a file' : ''}{appEntries.length ||
-          wantsClaude
-            ? ' · / · commands'
-            : ''}
-        </span>
+        <!-- The title carries the whole line, for a narrow window that cuts it short. -->
+        <span class="truncate" title={hintsText}>{hintsText}</span>
       </div>
 
       <AIContextBar variant="ring" {contextUsage} {llmUsage} />

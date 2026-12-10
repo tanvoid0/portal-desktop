@@ -125,6 +125,13 @@ export function foldTimelineEvents(rows: AgentEventRow[]): TimelineItem[] {
           label: `Permission mode: ${e.mode}`,
         });
         break;
+      case 'slash_commands':
+        items.push({
+          id: row.id,
+          created_at: row.created_at,
+          label: `Commands listed: ${e.names.length}`,
+        });
+        break;
       case 'turn_done':
         items.push({ id: row.id, created_at: row.created_at, label: 'Turn finished' });
         break;

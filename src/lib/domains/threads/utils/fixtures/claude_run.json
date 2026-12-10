@@ -61,6 +61,20 @@
       "at": "2026-01-01T00:00:00Z",
       "actor": "system",
       "event": {
+        "type": "slash_commands_set",
+        "names": [
+          "compact",
+          "review"
+        ]
+      }
+    },
+    {
+      "thread_id": "run-1",
+      "provider": "claude-code",
+      "seq": 6,
+      "at": "2026-01-01T00:00:00Z",
+      "actor": "system",
+      "event": {
         "type": "message_appended",
         "message": {
           "role": "assistant",
@@ -72,7 +86,7 @@
     {
       "thread_id": "run-1",
       "provider": "claude-code",
-      "seq": 6,
+      "seq": 7,
       "at": "2026-01-01T00:00:00Z",
       "actor": "system",
       "event": {
@@ -97,7 +111,7 @@
     {
       "thread_id": "run-1",
       "provider": "claude-code",
-      "seq": 7,
+      "seq": 8,
       "at": "2026-01-01T00:00:00Z",
       "actor": "system",
       "event": {
@@ -116,7 +130,7 @@
     {
       "thread_id": "run-1",
       "provider": "claude-code",
-      "seq": 8,
+      "seq": 9,
       "at": "2026-01-01T00:00:00Z",
       "actor": "system",
       "event": {
@@ -129,7 +143,7 @@
     {
       "thread_id": "run-1",
       "provider": "claude-code",
-      "seq": 9,
+      "seq": 10,
       "at": "2026-01-01T00:00:00Z",
       "actor": "system",
       "event": {
@@ -145,7 +159,7 @@
     {
       "thread_id": "run-1",
       "provider": "claude-code",
-      "seq": 10,
+      "seq": 11,
       "at": "2026-01-01T00:00:00Z",
       "actor": "system",
       "event": {
@@ -157,7 +171,7 @@
     {
       "thread_id": "run-1",
       "provider": "claude-code",
-      "seq": 11,
+      "seq": 12,
       "at": "2026-01-01T00:00:00Z",
       "actor": "system",
       "event": {
@@ -172,7 +186,7 @@
     {
       "thread_id": "run-1",
       "provider": "claude-code",
-      "seq": 12,
+      "seq": 13,
       "at": "2026-01-01T00:00:00Z",
       "actor": "system",
       "event": {
@@ -183,7 +197,7 @@
     {
       "thread_id": "run-1",
       "provider": "claude-code",
-      "seq": 13,
+      "seq": 14,
       "at": "2026-01-01T00:00:00Z",
       "actor": "system",
       "event": {
@@ -194,7 +208,7 @@
     {
       "thread_id": "run-1",
       "provider": "claude-code",
-      "seq": 14,
+      "seq": 15,
       "at": "2026-01-01T00:00:00Z",
       "actor": "system",
       "event": {
@@ -209,7 +223,7 @@
     {
       "thread_id": "run-1",
       "provider": "claude-code",
-      "seq": 15,
+      "seq": 16,
       "at": "2026-01-01T00:00:00Z",
       "actor": "system",
       "event": {
@@ -222,7 +236,7 @@
     {
       "thread_id": "run-1",
       "provider": "claude-code",
-      "seq": 16,
+      "seq": 17,
       "at": "2026-01-01T00:00:00Z",
       "actor": "system",
       "event": {
@@ -242,12 +256,12 @@
       "model": "opus",
       "llm_provider": null,
       "status": "idle",
-      "last_seq": 16,
+      "last_seq": 17,
       "message_count": 5,
       "created_at": "2026-01-01T00:00:00Z",
       "updated_at": "2026-01-01T00:00:00Z"
     },
-    "seq": 16,
+    "seq": 17,
     "messages": [
       {
         "role": "user",
@@ -323,9 +337,13 @@
       "backend_session_id": "sess",
       "permission_mode": null,
       "effort": null,
+      "slash_commands": [
+        "compact",
+        "review"
+      ],
       "turns": 1,
       "checkpoints": [],
-      "last_seq": 16
+      "last_seq": 17
     },
     "partial_text": "",
     "partial_thinking": "",

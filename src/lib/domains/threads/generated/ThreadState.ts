@@ -31,6 +31,10 @@ permission_mode: string | null,
  */
 effort: string | null, 
 /**
+ * What the provider last listed as commands a message can name; empty until it does.
+ */
+slash_commands: Array<string>, 
+/**
  * How many turns have started.
  */
 turns: number, 
