@@ -298,7 +298,12 @@ impl Drop for StartGuard<'_> {
 }
 
 fn all_backends() -> Vec<Arc<dyn AgentBackend>> {
-    vec![Arc::new(ClaudeCodeBackend), Arc::new(super::codex::CodexBackend), Arc::new(super::cursor::CursorBackend)]
+    vec![
+        Arc::new(ClaudeCodeBackend),
+        Arc::new(super::antigravity::AntigravityBackend),
+        Arc::new(super::codex::CodexBackend),
+        Arc::new(super::cursor::CursorBackend),
+    ]
 }
 
 /// What an agent backend offers; `None` for an id that is not one.
@@ -2179,6 +2184,17 @@ mod tests {
         assert!(check_mode(&claude, "bypassPermissions").is_err());
         assert!(check_mode(&capabilities_for("codex").unwrap(), "bypassPermissions").is_err());
         assert!(capabilities_for("portal").is_none());
+    }
+
+    /// Every adapter is listed once; Antigravity (the Codex stand-in) and Cursor stay offered.
+    #[test]
+    fn every_backend_is_registered_once() {
+        let ids: Vec<_> = all_backends().iter().map(|b| b.id()).collect();
+        assert_eq!(ids, ["claude-code", "antigravity", "codex", "cursor"]);
+        let agy = capabilities_for("antigravity").unwrap();
+        assert!(check_mode(&agy, "").is_ok() && check_mode(&agy, "acceptEdits").is_ok());
+        assert!(check_mode(&agy, "bypassPermissions").is_err());
+        assert!(check_effort(&agy, Some("high")).is_err());
     }
 
     #[test]

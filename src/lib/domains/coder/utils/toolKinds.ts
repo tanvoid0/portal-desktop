@@ -1,8 +1,9 @@
 // One place that maps every backend's tool name/args onto a `ToolKind` plus
 // canonical args, so display, summaries and renderers never branch on raw names.
 // Sources: Portal coder (snake_case), Claude Code native (Bash, Read, ...),
-// Cursor CLI (`<kind>ToolCall` with the suffix stripped: shell, read, ...) and
-// Codex (`commandExecution`).
+// Cursor CLI (`<kind>ToolCall` with the suffix stripped: shell, read, ...),
+// Codex (`commandExecution`) and Antigravity (headless `read_file` / `write_file` with `Path`,
+// `run_command` with `CommandLine`, seen on agy 1.5.28; other names show as a fallback).
 
 export type ToolKind =
   | 'read'
@@ -61,7 +62,8 @@ function pick(o: Record<string, unknown>, ...keys: string[]): unknown {
 export function normalizeTool(name: string, rawArgs: unknown): NormalizedTool {
   const o = (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) as Record<string, unknown>;
   const kind = KINDS[name.toLowerCase()] ?? 'fallback';
-  const path = pick(o, 'path', 'file_path', 'notebook_path', 'target_notebook');
+  // Antigravity's read_file / write_file pass `Path`.
+  const path = pick(o, 'path', 'file_path', 'notebook_path', 'target_notebook', 'Path');
   switch (kind) {
     case 'read':
     case 'list':
@@ -82,7 +84,8 @@ export function normalizeTool(name: string, rawArgs: unknown): NormalizedTool {
       return { kind, args: { path, edits: Array.isArray(o.edits) ? o.edits : [] } };
     case 'command':
       // Cursor shell passes `command`, Codex too; Bash adds description/timeout we drop.
-      return { kind, args: { command: pick(o, 'command', 'cmd') } };
+      // Antigravity's `run_command` passes `CommandLine`.
+      return { kind, args: { command: pick(o, 'command', 'cmd', 'CommandLine') } };
     case 'search':
       return {
         kind,

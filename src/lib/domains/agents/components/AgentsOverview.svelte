@@ -3,7 +3,7 @@
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
   import { goto } from '$app/navigation';
-  import { sessionPath } from '$lib/config/agents-tabs';
+  import { isHiddenBackend, sessionPath } from '$lib/config/agents-tabs';
   import {
     PageContainer,
     PageHeader,
@@ -33,7 +33,9 @@
   const backend = $derived(selected === ALL ? '' : selected);
   const options = $derived([
     { value: ALL, label: 'All backends' },
-    ...(backendsQuery.data ?? []).map((b) => ({ value: b.id, label: b.display_name })),
+    ...(backendsQuery.data ?? [])
+      .filter((b) => !isHiddenBackend(b.id))
+      .map((b) => ({ value: b.id, label: b.display_name })),
   ]);
   const scoped = $derived(
     (sessionsQuery.data ?? []).filter((s) => !backend || s.backend_id === backend)

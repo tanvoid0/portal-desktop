@@ -39,6 +39,16 @@ export function focusedAgentSession(url: {
   return url.pathname === CODER_PATH ? url.searchParams.get('session') : null;
 }
 
+/**
+ * Backends kept out of every picker and filter for now (Codex is not in use). Only the choosing
+ * is hidden: the adapter stays, and a thread that already exists keeps its name and its link.
+ */
+const HIDDEN_BACKENDS: readonly string[] = ['codex'];
+
+export function isHiddenBackend(id: string): boolean {
+  return HIDDEN_BACKENDS.includes(id);
+}
+
 export interface ProviderOption {
   id: string;
   label: string;
@@ -58,7 +68,9 @@ export function providerOptionsFor(
   const options: ProviderOption[] = [];
   if (!caps || caps.includes('coder')) options.push(PORTAL_PROVIDER_OPTION);
   if (!caps || (caps.includes('agents') && caps.includes('coder'))) {
-    for (const b of backends) options.push({ id: b.id, label: b.display_name });
+    for (const b of backends) {
+      if (!isHiddenBackend(b.id)) options.push({ id: b.id, label: b.display_name });
+    }
   }
   return options;
 }

@@ -1,10 +1,11 @@
-//! Agent-CLI integration domain — spawns a real coding-agent CLI (Claude Code
-//! today) as a subprocess backend behind one trait, so a second backend
-//! (Codex, Cursor) is an adapter module, not a rearchitecture. See
+//! Agent-CLI integration domain — spawns a real coding-agent CLI (Claude Code,
+//! Antigravity, Codex, Cursor) as a subprocess backend behind one trait, so another
+//! backend is an adapter module, not a rearchitecture. See
 //! `backend::AgentBackend` / `backend::RunControl`.
 //!
 //! This domain knows nothing about `coder`.
 
+pub mod antigravity;
 pub mod backend;
 pub mod claude_code;
 pub mod codex;

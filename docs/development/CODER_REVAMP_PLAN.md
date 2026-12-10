@@ -347,6 +347,16 @@ a temp repo (checkpoint, diff, revert, untracked files, HEAD and index unchanged
 
 ## Phase 6 — more providers, cross-provider moves
 
+- **Built ahead of the rest of the phase (2026-12-10):** `agents/antigravity.rs`, the adapter for
+  Google's Antigravity CLI (`agy`, which replaced the Gemini CLI), written from its docs and
+  then run against a live signed-in `agy` 1.5.28 (two-turn `live_turn_then_resume`, an `--ignored`
+  test). One process per turn, prompt on stdin as stream-json, `--conversation` to resume,
+  permission mode and model changeable between turns, no approvals. Measured modes: no flag runs
+  shell and writes freely ("Full access", opt-in), `accept-edits` writes and blocks the shell (the
+  default), `plan` changes nothing. Headless tools seen: `read_file` / `write_file` (`Path`),
+  `run_command` (`CommandLine`); other names show as a fallback. Codex stays
+  built but is kept out of every picker (`HIDDEN_BACKENDS` in `src/lib/config/agents-tabs.ts`);
+  Cursor stays registered and offered.
 - `agents/acp.rs`: a generic Agent Client Protocol adapter (JSON-RPC over stdio), strictly to
   spec, no per-agent hacks. Brings Gemini CLI, OpenCode, Goose and others, registered by command
   in settings. Tests from replayed real runs, like the existing adapters (`codex.rs:695`).

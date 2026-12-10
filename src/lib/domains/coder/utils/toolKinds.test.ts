@@ -19,6 +19,23 @@ describe('normalizeTool', () => {
     expect(normalizeTool('commandExecution', { command: 'ls' }).kind).toBe('command');
   });
 
+  it("reads Antigravity's run_command, which passes CommandLine", () => {
+    expect(normalizeTool('run_command', { CommandLine: 'echo hello' })).toEqual({
+      kind: 'command',
+      args: { command: 'echo hello' },
+    });
+  });
+
+  it("reads Antigravity's read_file and write_file, which pass Path", () => {
+    expect(normalizeTool('read_file', { Path: 'C:\\w\\hello.txt' })).toEqual({
+      kind: 'read',
+      args: { path: 'C:\\w\\hello.txt' },
+    });
+    expect(normalizeTool('write_file', { Path: 'C:\\w\\created.txt' }).args.path).toBe(
+      'C:\\w\\created.txt'
+    );
+  });
+
   it('maps file_path and path to canonical path', () => {
     expect(normalizeTool('Read', { file_path: 'a.ts' }).args.path).toBe('a.ts');
     expect(normalizeTool('read_file', { path: 'a.ts' }).args.path).toBe('a.ts');

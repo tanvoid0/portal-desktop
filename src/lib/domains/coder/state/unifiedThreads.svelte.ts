@@ -5,7 +5,7 @@ import { threadStore } from '$lib/domains/threads/state/threadStore.svelte';
 import { agentBackendsQuery } from '$lib/domains/agents/queries/agentsQueries.js';
 import { isMobileShell } from '$lib/domains/mobile/shell';
 import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
-import { canOpenOverview, providerOptionsFor } from '$lib/config/agents-tabs';
+import { canOpenOverview, isHiddenBackend, providerOptionsFor } from '$lib/config/agents-tabs';
 import { isListed, summaryToRow, workingIds } from '../utils/threadRows.js';
 import { errorText } from './coderSession.svelte.js';
 
@@ -60,5 +60,7 @@ export class UnifiedThreads {
   /** The providers a new thread can start on here. */
   readonly providers = $derived(providerOptionsFor(this.backendList, this.caps));
 
-  readonly overview = $derived(canOpenOverview(this.backendList.length, this.caps));
+  readonly overview = $derived(
+    canOpenOverview(this.backendList.filter((b) => !isHiddenBackend(b.id)).length, this.caps)
+  );
 }

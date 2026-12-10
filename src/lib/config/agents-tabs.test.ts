@@ -4,6 +4,7 @@ import {
   agentTabPath,
   canOpenOverview,
   focusedAgentSession,
+  isHiddenBackend,
   providerFromParams,
   providerOptionsFor,
   sessionPath,
@@ -57,13 +58,14 @@ describe('providerOptionsFor', () => {
   const backends = [
     { id: 'claude-code', display_name: 'Claude Code' },
     { id: 'codex', display_name: 'Codex' },
+    { id: 'cursor', display_name: 'Cursor' },
   ];
 
-  it('desktop offers Portal plus every backend', () => {
+  it('desktop offers Portal plus every backend that is not hidden', () => {
     expect(providerOptionsFor(backends, null)).toEqual([
       { id: 'portal', label: 'Portal' },
       { id: 'claude-code', label: 'Claude Code' },
-      { id: 'codex', label: 'Codex' },
+      { id: 'cursor', label: 'Cursor' },
     ]);
   });
 
@@ -73,9 +75,16 @@ describe('providerOptionsFor', () => {
     expect(providerOptionsFor(backends, ['coder', 'agents']).map((o) => o.id)).toEqual([
       'portal',
       'claude-code',
-      'codex',
+      'cursor',
     ]);
     expect(providerOptionsFor(backends, [])).toEqual([]);
+  });
+
+  it('keeps Codex out of the choices, but still names and links its threads', () => {
+    expect(providerOptionsFor(backends, null).map((o) => o.id)).not.toContain('codex');
+    expect(isHiddenBackend('codex')).toBe(true);
+    expect(isHiddenBackend('claude-code')).toBe(false);
+    expect(sessionPath('codex', 's1')).toBe('/ai/coder?provider=codex&session=s1');
   });
 });
 
