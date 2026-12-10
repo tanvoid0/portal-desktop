@@ -65,7 +65,7 @@ export function shortcutLabel(action: ShortcutAction, mac: boolean = isMacPlatfo
   return mac ? `⌘${b.shift ? '⇧' : ''}${letter}` : `Ctrl+${b.shift ? 'Shift+' : ''}${letter}`;
 }
 
-/** A control's tooltip with its shortcut after it: "Provider and model (Ctrl+Shift+M)". */
+/** A control's tooltip with its shortcut after it: "Model (Ctrl+Shift+M)". */
 export function withShortcut(text: string | undefined, action: ShortcutAction): string {
   const label = shortcutLabel(action);
   return text ? `${text} (${label})` : label;

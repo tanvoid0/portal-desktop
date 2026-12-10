@@ -1,13 +1,13 @@
 <script lang="ts">
   import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
   import ChevronDown from '~icons/fa6-solid/chevron-down';
-  import Shield from '~icons/fa6-solid/shield';
-  import Zap from '~icons/fa6-solid/bolt';
   import { cn } from '$lib/utils.js';
   import { toast } from '$lib/utils/toast';
   import type { PermissionModeOption } from '$lib/domains/agents/generated';
   import { useShortcutRequests } from '../state/shortcutBus.svelte.js';
   import { withShortcut } from '../utils/coderShortcuts.js';
+  import { permissionModeIcon } from '../utils/optionIcons.js';
+  import MenuOption from './MenuOption.svelte';
 
   interface Props {
     mode: string;
@@ -26,6 +26,7 @@
   // A mode the provider reports but doesn't list (a newer CLI's) shows under its own id.
   const current = $derived(options.find((o) => o.id === mode));
   const isDisabled = $derived(disabled || inert);
+  const TriggerIcon = $derived(permissionModeIcon(mode, current?.auto));
 
   useShortcutRequests('permission', () => {
     if (inert) toast.info('Permission mode does not apply in Ask mode.');
@@ -47,21 +48,25 @@
       isDisabled && 'pointer-events-none opacity-40'
     )}
   >
-    {#if current?.auto}
-      <Zap class="h-3 w-3 shrink-0" />
-    {:else}
-      <Shield class="h-3 w-3 shrink-0" />
-    {/if}
+    <TriggerIcon class="h-3 w-3 shrink-0" />
     <span class="truncate">{current?.label ?? mode}</span>
     <ChevronDown class="h-3 w-3 shrink-0 opacity-60" />
   </DropdownMenu.Trigger>
-  <DropdownMenu.Content align="end" class="w-56 p-1">
+  <DropdownMenu.Content align="end" class="w-72 p-1">
     <DropdownMenu.RadioGroup value={mode} onValueChange={onModeChange}>
       {#each options as o (o.id)}
-        <DropdownMenu.RadioItem value={o.id} class="rounded-md py-1.5 text-xs">
-          {#snippet children({ checked: _checked })}
-            <span class="shrink-0 font-medium">{o.label}</span>
-            <span class="ml-1 text-xs text-muted-foreground">{o.hint}</span>
+        <DropdownMenu.RadioItem
+          value={o.id}
+          indicator="none"
+          class="items-start gap-2.5 rounded-md px-2 py-2"
+        >
+          {#snippet children({ checked })}
+            <MenuOption
+              icon={permissionModeIcon(o.id, o.auto)}
+              label={o.label}
+              hint={o.hint}
+              {checked}
+            />
           {/snippet}
         </DropdownMenu.RadioItem>
       {/each}

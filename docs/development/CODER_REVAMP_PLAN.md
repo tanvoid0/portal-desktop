@@ -54,11 +54,15 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     list. Engine tabs (`CoderEngineTabs`, `engineTabsFor`, `isAgentTabRoute`) are gone;
     `/ai/coder/<backend>[/<session>]` and `/ai/agents` redirect. Links go through
     `sessionPath(provider, id)`.
-  - New thread: one provider + model picker in the empty composer (`ProviderModelPicker`, groups
-    built in `utils/modelChoices.ts`): Portal's models by engine, then each backend's, with a typed
-    id where a backend can't list its models. Portal's topbar selector shows only on an open
-    thread. Picking another provider hands the prompt, folder and model to its launcher
-    (`startOnProvider`); the first send fixes the provider.
+  - New thread: two pickers in the empty composer (`ProviderModelPicker`, groups built in
+    `utils/modelChoices.ts`). The provider is a button each, the open one named and the rest
+    logo-only; the model is a dropdown of that provider's own models only: the Agent Platform's by
+    engine (it is the provider the app used to call "Portal", `PORTAL_PROVIDER_LABEL`, with its own
+    mark `static/agent-platform.svg`), a backend's with a typed id where it can't list its models.
+    On an open thread the provider is fixed, so only the model dropdown shows. The Agent
+    Platform's topbar selector shows only on an open thread. Picking another provider hands the
+    prompt and folder to its launcher (`startOnProvider`, on that provider's default model); the
+    first send fixes the provider.
   - **Still open in Phase 2:** each panel still owns its own `CoderShell`, so the sidebar remounts
     when the provider changes. The agents panel shares the global `coderUi` workspace state (stars,
     order, expansion) by decision. `coder_thread_list` was checked against `agents_list_sessions`:
@@ -184,9 +188,9 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
   - `agy models` (agy 1.5.28) prints `slug<TAB>name` per line; `list_models` parses it. It takes
     about 8 s, so it answers from a cache and refreshes in the background (the first launcher open
     after a start has no list, the next has it); a failure is logged and keeps the last list. The
-    model chip (`choiceLabel`, `ProviderModelPicker`) names an agent backend's model by its list
+    model chip (`modelLabel`, `ProviderModelPicker`) names an agent backend's model by its list
     label ("Gemini 4 Hydrogen (Medium)", "Sonnet") and falls back to the id for a typed one;
-    Portal's catalog has ids only, so its chip keeps the id.
+    the Agent Platform's catalog has ids only, so its chip keeps the id.
   - Attachments (`ProviderCapabilities.attachments`, `agents/attachments.rs`, `coder_save_attachment`,
     `utils/attachment.ts`, `CoderComposer.svelte`): the Plus button, and a paste or drop on the
     prompt (`AIComposerShell` `onFiles`; a paste that carries text stays a text paste), add a file

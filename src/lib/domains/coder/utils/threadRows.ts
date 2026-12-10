@@ -1,4 +1,4 @@
-import { PORTAL_PROVIDER } from '$lib/config/agents-tabs';
+import { PORTAL_PROVIDER, PORTAL_PROVIDER_LABEL } from '$lib/config/agents-tabs';
 import type { ThreadSummary } from '$lib/domains/threads/generated';
 import type { CoderThread, CoderThreadKind } from '../types.js';
 
@@ -10,12 +10,12 @@ export function isWorking(status: string | undefined): boolean {
   return status === 'running' || status === 'waiting';
 }
 
-/** Display name of a provider: Portal's own, or the backend's, falling back to its id. */
+/** Display name of a provider: the Agent Platform's, or the backend's, falling back to its id. */
 export function providerLabel(
   provider: string,
   backends: ReadonlyArray<{ id: string; display_name: string }>
 ): string {
-  if (provider === PORTAL_PROVIDER) return 'Portal';
+  if (provider === PORTAL_PROVIDER) return PORTAL_PROVIDER_LABEL;
   return backends.find((b) => b.id === provider)?.display_name ?? provider;
 }
 

@@ -54,7 +54,13 @@ export interface ProviderOption {
   label: string;
 }
 
-export const PORTAL_PROVIDER_OPTION: ProviderOption = { id: PORTAL_PROVIDER, label: 'Portal' };
+/** What the user calls that provider: its engine is the Agent Platform (it has its own mark). */
+export const PORTAL_PROVIDER_LABEL = 'Agent Platform';
+
+export const PORTAL_PROVIDER_OPTION: ProviderOption = {
+  id: PORTAL_PROVIDER,
+  label: PORTAL_PROVIDER_LABEL,
+};
 
 /**
  * The providers a new thread can start on. `caps` null = desktop (everything); otherwise the

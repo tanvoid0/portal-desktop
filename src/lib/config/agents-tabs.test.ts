@@ -61,9 +61,9 @@ describe('providerOptionsFor', () => {
     { id: 'cursor', display_name: 'Cursor' },
   ];
 
-  it('desktop offers Portal plus every backend that is not hidden', () => {
+  it('desktop offers the Agent Platform plus every backend that is not hidden', () => {
     expect(providerOptionsFor(backends, null)).toEqual([
-      { id: 'portal', label: 'Portal' },
+      { id: 'portal', label: 'Agent Platform' },
       { id: 'claude-code', label: 'Claude Code' },
       { id: 'cursor', label: 'Cursor' },
     ]);

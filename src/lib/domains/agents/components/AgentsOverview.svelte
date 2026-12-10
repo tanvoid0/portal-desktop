@@ -15,6 +15,7 @@
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
   import Select from '$lib/components/ui/select.svelte';
+  import ProviderLogo from '$lib/components/ui/provider-logo.svelte';
   import { formatSessionDateTime } from '$lib/domains/shared/utils';
   import { agentBackendsQuery, agentSessionsQuery } from '../queries/agentsQueries.js';
   import AgentsBoard from './AgentsBoard.svelte';
@@ -71,6 +72,7 @@
               class="h-auto w-full min-w-0 justify-between gap-3 rounded-none px-3 py-2 text-left font-normal"
               onclick={() => open(s)}
             >
+              <ProviderLogo id={s.backend_id} class="size-5" />
               <span class="min-w-0 flex-1">
                 <span class="block truncate text-sm font-medium">{s.title || s.backend_id}</span>
                 <span class="block truncate text-xs text-muted-foreground">

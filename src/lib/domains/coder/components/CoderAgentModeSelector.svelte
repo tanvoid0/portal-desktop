@@ -4,6 +4,8 @@
   import { cn } from '$lib/utils.js';
   import { AGENT_MODES, autoModeSubtitle, getAgentModeConfig } from '../config/agentModes.js';
   import type { CoderAgentMode } from '../types.js';
+  import { AGENT_MODE_ICONS } from '../utils/optionIcons.js';
+  import MenuOption from './MenuOption.svelte';
 
   interface Props {
     mode: CoderAgentMode;
@@ -33,19 +35,16 @@
     </span>
     <ChevronDown class="h-3 w-3 shrink-0 opacity-60" />
   </DropdownMenu.Trigger>
-  <DropdownMenu.Content align="end" class="w-56 p-1">
+  <DropdownMenu.Content align="end" class="w-72 p-1">
     <DropdownMenu.RadioGroup value={mode} onValueChange={(v) => onModeChange(v as CoderAgentMode)}>
       {#each AGENT_MODES as m (m.value)}
         <DropdownMenu.RadioItem
           value={m.value}
-          class={cn('gap-2 rounded-md py-1.5 pr-2 pl-7 text-xs', m.itemClass)}
+          indicator="none"
+          class={cn('items-start gap-2.5 rounded-md px-2 py-2', m.itemClass)}
         >
-          {#snippet children({ checked: _checked })}
-            <span class={cn('absolute left-2 h-2 w-2 rounded-full', m.dotClass)}></span>
-            <span class="min-w-0 flex-1">
-              <span class="font-medium">{m.label}</span>
-              <span class="ml-1 text-xs text-muted-foreground">{m.hint}</span>
-            </span>
+          {#snippet children({ checked })}
+            <MenuOption icon={AGENT_MODE_ICONS[m.value]} label={m.label} hint={m.hint} {checked} />
           {/snippet}
         </DropdownMenu.RadioItem>
       {/each}

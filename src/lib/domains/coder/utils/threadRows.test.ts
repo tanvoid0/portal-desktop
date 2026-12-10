@@ -31,8 +31,8 @@ function summary(over: Partial<ThreadSummary>): ThreadSummary {
 }
 
 describe('providerLabel', () => {
-  it('names Portal, a known backend, and falls back to the id', () => {
-    expect(providerLabel('portal', backends)).toBe('Portal');
+  it('names the Agent Platform, a known backend, and falls back to the id', () => {
+    expect(providerLabel('portal', backends)).toBe('Agent Platform');
     expect(providerLabel('claude-code', backends)).toBe('Claude Code');
     expect(providerLabel('codex', backends)).toBe('codex');
   });
@@ -93,7 +93,7 @@ describe('engineOptions', () => {
     ];
     expect(engineOptions(rows)).toEqual([
       { value: 'claude-code', label: 'Claude Code', count: 2 },
-      { value: 'portal', label: 'Portal', count: 1 },
+      { value: 'portal', label: 'Agent Platform', count: 1 },
     ]);
   });
 });

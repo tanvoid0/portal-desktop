@@ -7,6 +7,8 @@
   import { cn } from '$lib/utils.js';
   import { FEED_VERBOSITIES, isFeedVerbosity } from '../utils/feedBlocks.js';
   import { feedVerbosity } from '../state/feedVerbosity.svelte.js';
+  import { FEED_VERBOSITY_ICONS } from '../utils/optionIcons.js';
+  import MenuOption from './MenuOption.svelte';
 
   const current = $derived(FEED_VERBOSITIES.find((v) => v.value === feedVerbosity.value));
   const filtered = $derived(feedVerbosity.value !== 'all');
@@ -30,7 +32,7 @@
       <Eye class="h-3 w-3 shrink-0" />
     {/if}
   </DropdownMenu.Trigger>
-  <DropdownMenu.Content align="end" class="w-60 p-1">
+  <DropdownMenu.Content align="end" class="w-72 p-1">
     <DropdownMenu.RadioGroup
       value={feedVerbosity.value}
       onValueChange={(v) => {
@@ -38,10 +40,18 @@
       }}
     >
       {#each FEED_VERBOSITIES as v (v.value)}
-        <DropdownMenu.RadioItem value={v.value} class="rounded-md py-1.5 text-xs">
-          {#snippet children({ checked: _checked })}
-            <span class="shrink-0 font-medium">{v.label}</span>
-            <span class="ml-1 text-xs text-muted-foreground">{v.hint}</span>
+        <DropdownMenu.RadioItem
+          value={v.value}
+          indicator="none"
+          class="items-start gap-2.5 rounded-md px-2 py-2"
+        >
+          {#snippet children({ checked })}
+            <MenuOption
+              icon={FEED_VERBOSITY_ICONS[v.value]}
+              label={v.label}
+              hint={v.hint}
+              {checked}
+            />
           {/snippet}
         </DropdownMenu.RadioItem>
       {/each}

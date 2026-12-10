@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Command as CommandPrimitive, useId } from 'bits-ui';
+  import type { Snippet } from 'svelte';
   import { cn } from '$lib/utils.js';
 
   let {
@@ -7,10 +8,13 @@
     class: className,
     children,
     heading,
+    headingIcon,
     value,
     ...restProps
   }: CommandPrimitive.GroupProps & {
     heading?: string;
+    /** A mark drawn before the heading text (a provider's logo). */
+    headingIcon?: Snippet;
   } = $props();
 </script>
 
@@ -22,7 +26,13 @@
   {...restProps}
 >
   {#if heading}
-    <CommandPrimitive.GroupHeading class="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+    <CommandPrimitive.GroupHeading
+      class={cn(
+        'px-2 py-1.5 text-xs font-medium text-muted-foreground',
+        headingIcon && 'flex items-center gap-1.5'
+      )}
+    >
+      {@render headingIcon?.()}
       {heading}
     </CommandPrimitive.GroupHeading>
   {/if}

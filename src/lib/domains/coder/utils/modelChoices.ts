@@ -1,4 +1,8 @@
-import { PORTAL_PROVIDER, type ProviderOption } from '$lib/config/agents-tabs';
+import {
+  PORTAL_PROVIDER,
+  PORTAL_PROVIDER_LABEL,
+  type ProviderOption,
+} from '$lib/config/agents-tabs';
 import type { BackendInfo } from '$lib/domains/agents/generated/BackendInfo';
 import type { CatalogProvider } from '$lib/domains/ai/types/index.js';
 import {
@@ -55,7 +59,7 @@ function portalGroups(catalog: CatalogProvider[] | null, current: ModelChoice): 
     const llm = current.provider === PORTAL_PROVIDER ? current.llmProvider : null;
     const head = {
       key: PORTAL_PROVIDER,
-      heading: 'Portal',
+      heading: PORTAL_PROVIDER_LABEL,
       provider: PORTAL_PROVIDER,
       llmProvider: llm,
     };
@@ -65,7 +69,7 @@ function portalGroups(catalog: CatalogProvider[] | null, current: ModelChoice): 
   return engines.map((engine) => {
     const head = {
       key: `${PORTAL_PROVIDER}:${engine.id}`,
-      heading: `Portal · ${engine.label}`,
+      heading: `${PORTAL_PROVIDER_LABEL} · ${engine.label}`,
       provider: PORTAL_PROVIDER,
       llmProvider: engine.id,
     };
@@ -126,18 +130,14 @@ export function filterModelGroups(groups: readonly ModelGroup[], query: string):
 }
 
 /**
- * The trigger's text: the provider, then the model (or its default). An agent backend's model
- * reads as its list names it ("Sonnet", "Gemini 4 Hydrogen Medium"), the id only where the list
- * does not have it (a typed id, a list not loaded yet). Portal's catalog has ids only.
+ * The model dropdown's text (the provider is a button beside it): the model, or its default. An
+ * agent backend's model reads as its list names it ("Sonnet", "Gemini 4 Hydrogen Medium"), the id
+ * only where the list does not have it (a typed id, a list not loaded yet). The Agent Platform's
+ * catalog has ids only.
  */
-export function choiceLabel(
-  c: ModelChoice,
-  providers: readonly ProviderOption[],
-  backends: readonly BackendInfo[] = []
-): string {
-  const provider = providers.find((p) => p.id === c.provider)?.label ?? c.provider;
+export function modelLabel(c: ModelChoice, backends: readonly BackendInfo[] = []): string {
   const named = c.model
     ? backends.find((b) => b.id === c.provider)?.models.find((m) => m.id === c.model)?.label
     : undefined;
-  return `${provider} · ${named || c.model || DEFAULT_MODEL_LABEL}`;
+  return named || c.model || DEFAULT_MODEL_LABEL;
 }

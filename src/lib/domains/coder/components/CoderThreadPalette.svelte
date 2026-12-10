@@ -7,6 +7,8 @@
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
+  import ProviderLogo from '$lib/components/ui/provider-logo.svelte';
+  import { PORTAL_PROVIDER } from '$lib/config/agents-tabs';
   import Search from '~icons/fa6-solid/magnifying-glass';
   import {
     moveIndex,
@@ -133,6 +135,7 @@
           onpointermove={(e) => hover(i, e)}
           onclick={() => choose(thread)}
         >
+          <ProviderLogo id={thread.provider ?? PORTAL_PROVIDER} class="size-5" />
           <span class="min-w-0 flex-1">
             <span class="block truncate text-sm font-medium"
               >{thread.title || 'Untitled session'}</span

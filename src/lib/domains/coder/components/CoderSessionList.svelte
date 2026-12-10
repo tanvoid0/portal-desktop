@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Button } from '$lib/components/ui/button';
   import Select from '$lib/components/ui/select.svelte';
+  import ProviderLogo from '$lib/components/ui/provider-logo.svelte';
   import Plus from '~icons/fa6-solid/plus';
   import Search from '~icons/fa6-solid/magnifying-glass';
   import X from '~icons/fa6-solid/xmark';
@@ -143,7 +144,7 @@
     const t = byId.get(id);
     const out: SessionCardBadge[] = [];
     if (engines.length > 1 && t?.provider_label)
-      out.push({ label: t.provider_label, variant: 'outline' });
+      out.push({ label: t.provider_label, variant: 'outline', logo: t.provider });
     if (t?.status === 'waiting') out.push({ label: 'Waiting for you', variant: 'destructive' });
     return [...out, ...(badgeFor?.(id) ?? [])];
   };
@@ -234,10 +235,11 @@
           <Button
             size="sm"
             variant={engineFilter === e.value ? 'secondary' : 'ghost'}
-            class="h-6 rounded-full px-2.5 text-xs"
+            class="h-6 gap-1.5 rounded-full px-2.5 text-xs"
             aria-pressed={engineFilter === e.value}
             onclick={() => (engineFilter = e.value)}
           >
+            <ProviderLogo id={e.value} class="size-3" />
             {e.label}
             <span class="text-muted-foreground">{e.count}</span>
           </Button>

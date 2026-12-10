@@ -255,6 +255,7 @@
         />
       {:else}
         <CoderEmptyHero
+          provider={backendId}
           title={`Start a ${backend?.display_name ?? 'agent'} session`}
           description={`Describe a task. ${backend?.display_name ?? 'The agent'} explores, edits, and runs commands in the project you pick.`}
         />

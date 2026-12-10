@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { HTMLAttributes } from 'svelte/elements';
   import { Button } from '$lib/components/ui/button';
+  import ProviderLogo from '$lib/components/ui/provider-logo.svelte';
   import Trash2 from '~icons/fa6-solid/trash';
   import { cn } from '$lib/utils';
   import {
@@ -13,6 +14,8 @@
     label: string;
     variant?: 'default' | 'secondary' | 'outline' | 'destructive';
     class?: string;
+    /** A provider id: its logo is drawn in place of the text, which stays as the tooltip. */
+    logo?: string;
   }
 
   interface Props {
@@ -127,14 +130,21 @@
   {/if}
 
   {#each trailingBadges as badge (badge.label)}
-    <span
-      class={cn(
-        'shrink-0 rounded px-1 text-[10px]',
-        isActive ? 'bg-primary-foreground/20' : 'bg-muted text-muted-foreground'
-      )}
-    >
-      {badge.label}
-    </span>
+    {#if badge.logo}
+      <span class="shrink-0" title={badge.label}>
+        <ProviderLogo id={badge.logo} class="size-3.5" />
+        <span class="sr-only">{badge.label}</span>
+      </span>
+    {:else}
+      <span
+        class={cn(
+          'shrink-0 rounded px-1 text-[10px]',
+          isActive ? 'bg-primary-foreground/20' : 'bg-muted text-muted-foreground'
+        )}
+      >
+        {badge.label}
+      </span>
+    {/if}
   {/each}
 
   {#if metric}
