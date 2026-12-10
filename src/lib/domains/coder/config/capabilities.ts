@@ -7,6 +7,7 @@ export const NO_CAPABILITIES: ProviderCapabilities = {
   agent_modes: false,
   permission_modes: [],
   model_switch: false,
+  efforts: [],
   queue: false,
   context_usage: false,
   cost: false,

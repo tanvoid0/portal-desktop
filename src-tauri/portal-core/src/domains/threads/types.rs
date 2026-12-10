@@ -137,6 +137,10 @@ pub enum ThreadEvent {
     PermissionModeSet {
         mode: String,
     },
+    /// An id from the provider's `ProviderCapabilities::efforts`; null = its default.
+    EffortSet {
+        effort: Option<String>,
+    },
     /// Edit, retry and platform reconcile: keep the first `keep` messages, then append `tail`.
     MessagesRewritten {
         keep: u32,
@@ -239,6 +243,8 @@ pub struct ThreadState {
     pub backend_session_id: Option<String>,
     /// `None` until the provider reports one or a client picks one: its default.
     pub permission_mode: Option<String>,
+    /// `None` = the provider's default.
+    pub effort: Option<String>,
     #[ts(type = "number")]
     pub last_seq: i64,
     /// The first N turns of an imported session's transcript are already in this thread
@@ -302,6 +308,7 @@ pub enum ThreadCommand {
     ResolveHost { call_id: String, result: Value },
     SetModel { model: Option<String>, llm_provider: Option<String> },
     SetPermissionMode { mode: String },
+    SetEffort { effort: Option<String> },
     // Producer inputs.
     Provider(AgentEvent),
     Portal(PortalInput),

@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn capabilities_are_launch_only() {
         let caps = CursorBackend.capabilities();
-        assert!(caps.permission_modes.is_empty() && !caps.model_switch);
+        assert!(caps.permission_modes.is_empty() && !caps.model_switch && caps.efforts.is_empty());
         assert!(caps.queue && caps.end_run);
     }
 

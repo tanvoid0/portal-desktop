@@ -28,7 +28,8 @@ export const agentsApi = {
     model?: string | null,
     resumeSessionId?: string | null,
     taskId?: string | null,
-    permissionMode?: string | null
+    permissionMode?: string | null,
+    effort?: string | null
   ): Promise<string> {
     return invokeClient.post<string>('agents_start_run', {
       backendId,
@@ -38,6 +39,7 @@ export const agentsApi = {
       resumeSessionId: resumeSessionId ?? null,
       taskId: taskId ?? null,
       permissionMode: permissionMode ?? null,
+      effort: effort ?? null,
       commandId: commandId(),
     });
   },
@@ -90,6 +92,11 @@ export const agentsApi = {
   /** `null` = the provider's default model. Rejects when the live CLI refuses it. */
   setModel(runId: string, model: string | null): Promise<void> {
     return invokeClient.post<void>('agents_set_model', { runId, model, commandId: commandId() });
+  },
+
+  /** `null` = the provider's default effort. Rejects when the model has no such level. */
+  setEffort(runId: string, effort: string | null): Promise<void> {
+    return invokeClient.post<void>('agents_set_effort', { runId, effort, commandId: commandId() });
   },
 
   interrupt(runId: string): Promise<void> {

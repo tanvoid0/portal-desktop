@@ -328,6 +328,9 @@ async fn drive_portal_turn(hub: &Arc<ThreadHub>, id: &str) {
     let ack = cmd(hub, id, ThreadCommand::ResolveHost { call_id: "h1".into(), result: json!("late") }, "local", Some("c6")).await;
     assert_eq!(ack.resolved_by.as_deref(), Some("device:phone"));
     cmd(hub, id, ThreadCommand::SetModel { model: Some("m".into()), llm_provider: Some("p".into()) }, "local", None).await;
+    let effort = || ThreadCommand::SetEffort { effort: Some("high".into()) };
+    let seq = cmd(hub, id, effort(), "local", None).await.seq;
+    assert_eq!(cmd(hub, id, effort(), "local", None).await.seq, seq, "the same level again logs nothing");
     let sub_agent = serde_json::from_value(json!({
         "id": "sa1", "coordinatorThreadId": id, "childThreadId": "c1", "title": "t", "workspaceRoot": "/w",
         "branch": "b", "status": "running", "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",

@@ -13,5 +13,6 @@ export type { AgentToolCount } from './AgentToolCount';
 export type { AgentUsageCell } from './AgentUsageCell';
 export type { BackendInfo } from './BackendInfo';
 export type { BackendModel } from './BackendModel';
+export type { EffortOption } from './EffortOption';
 export type { PermissionModeOption } from './PermissionModeOption';
 export type { ProviderCapabilities } from './ProviderCapabilities';

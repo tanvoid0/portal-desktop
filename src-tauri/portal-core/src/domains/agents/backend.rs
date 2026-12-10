@@ -43,6 +43,15 @@ impl PermissionModeOption {
     }
 }
 
+/// One reasoning-effort level a provider offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../../src/lib/domains/agents/generated/")]
+pub struct EffortOption {
+    /// Sent back verbatim to set it.
+    pub id: String,
+    pub label: String,
+}
+
 /// What a provider really offers. The UI shows a control only where this says so, and
 /// never branches on the provider's name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
@@ -53,6 +62,8 @@ pub struct ProviderCapabilities {
     pub permission_modes: Vec<PermissionModeOption>,
     /// The model can change after the thread has started.
     pub model_switch: bool,
+    /// Lowest first, switchable mid-thread, beside the provider's own default; empty = no choice.
+    pub efforts: Vec<EffortOption>,
     pub queue: bool,
     pub context_usage: bool,
     pub cost: bool,
@@ -79,6 +90,10 @@ impl ProviderCapabilities {
 
     pub fn offers_mode(&self, mode: &str) -> bool {
         self.permission_modes.iter().any(|m| m.id == mode)
+    }
+
+    pub fn offers_effort(&self, effort: &str) -> bool {
+        self.efforts.iter().any(|e| e.id == effort)
     }
 }
 
@@ -107,6 +122,8 @@ pub struct StartParams {
     /// `"bypassPermissions"`). Empty defaults to the backend's own default
     /// (claude-code: `"manual"`, ask everything via the hook relay).
     pub permission_mode: String,
+    /// One of the backend's `ProviderCapabilities::efforts`; `None` = its default.
+    pub effort: Option<String>,
     /// Pass `--setting-sources ""` so only `--settings` (the per-run hook
     /// file) and admin policy apply, isolating the run from the user's real
     /// `~/.claude/settings.json` and project `CLAUDE.md`. The agents Run
@@ -154,6 +171,11 @@ pub trait RunControl: Send + Sync {
     /// Switch a live run's model (`None` = the provider's default), from the next turn on.
     async fn set_model(&self, _model: Option<&str>) -> Result<(), String> {
         Err("this provider can't switch its model mid-thread".into())
+    }
+    /// Switch a live run's effort (`None` = the provider's default), from the next turn on;
+    /// only asked for a level `capabilities` lists.
+    async fn set_effort(&self, _effort: Option<&str>) -> Result<(), String> {
+        Err("this provider can't switch its effort mid-thread".into())
     }
 }
 

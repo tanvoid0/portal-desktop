@@ -78,6 +78,7 @@ pub fn apply(s: &mut ThreadState, e: &ThreadEvent, actor: &str) {
             s.meta.llm_provider = llm_provider.clone();
         }
         E::PermissionModeSet { mode } => s.permission_mode = Some(mode.clone()),
+        E::EffortSet { effort } => s.effort = effort.clone(),
         // The change body lives in `coder_file_changes`; the log only announces it.
         E::ChangeRecorded { .. } => {}
         E::SubAgentUpdated { sub_agent } => match s.sub_agents.iter_mut().find(|a| a.id == sub_agent.id) {

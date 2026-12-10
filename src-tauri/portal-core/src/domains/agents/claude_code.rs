@@ -35,7 +35,8 @@ use tokio::sync::{mpsc::UnboundedSender, oneshot, Mutex};
 use crate::process_ext::NoWindowExt;
 
 use super::backend::{
-    AgentBackend, BackendModel, PermissionModeOption, ProviderCapabilities, RunControl, StartParams,
+    AgentBackend, BackendModel, EffortOption, PermissionModeOption, ProviderCapabilities, RunControl,
+    StartParams,
 };
 use super::events::AgentEvent;
 use super::process;
@@ -96,6 +97,18 @@ impl AgentBackend for ClaudeCodeBackend {
                 PermissionModeOption::new("plan", "Plan", "Read and plan, change nothing", false),
             ],
             model_switch: true,
+            efforts: [
+                ("low", "Low"),
+                ("medium", "Medium"),
+                ("high", "High"),
+                ("xhigh", "Extra high"),
+                ("max", "Max"),
+            ]
+            .map(|(id, label)| EffortOption {
+                id: id.into(),
+                label: label.into(),
+            })
+            .into(),
             ..ProviderCapabilities::cli()
         }
     }
@@ -171,6 +184,9 @@ impl AgentBackend for ClaudeCodeBackend {
         }
         if let Some(model) = params.model.as_deref().filter(|m| !m.trim().is_empty()) {
             cmd.arg("--model").arg(model);
+        }
+        if let Some(effort) = &params.effort {
+            cmd.arg("--effort").arg(effort);
         }
         if let Some(sid) = &params.resume_session_id {
             cmd.arg("--resume").arg(sid);
@@ -292,7 +308,7 @@ impl AgentBackend for ClaudeCodeBackend {
 
 /// `control_request`s awaiting their `control_response`, by request id.
 type ControlMap =
-    Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<Result<(), String>>>>>;
+    Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>>;
 
 struct ClaudeCodeRun {
     stdin: Arc<Mutex<ChildStdin>>,
@@ -304,8 +320,8 @@ struct ClaudeCodeRun {
 }
 
 impl ClaudeCodeRun {
-    /// Sends a `control_request` and waits for the CLI's verdict.
-    async fn control(&self, request: Value) -> Result<(), String> {
+    /// Sends a `control_request` and waits for the CLI's answer.
+    async fn control(&self, request: Value) -> Result<Value, String> {
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         let controls = || self.controls.lock().unwrap_or_else(|e| e.into_inner());
@@ -322,6 +338,19 @@ impl ClaudeCodeRun {
         };
         controls().remove(&id);
         result
+    }
+
+    /// The effort the CLI runs at now; `None` on a model that has no such setting.
+    async fn effort(&self) -> Result<Option<String>, String> {
+        let settings = self.control(json!({ "subtype": "get_settings" })).await?;
+        Ok(settings["applied"]["effort"].as_str().map(str::to_string))
+    }
+
+    async fn apply_effort(&self, effort: Option<&str>) -> Result<(), String> {
+        let settings = json!({ "effortLevel": effort });
+        self.control(json!({ "subtype": "apply_flag_settings", "settings": settings }))
+            .await
+            .map(drop)
     }
 }
 
@@ -379,11 +408,30 @@ impl RunControl for ClaudeCodeRun {
         let mode = if mode == ASK_MODE { ASK_MODE_WIRE } else { mode };
         self.control(json!({ "subtype": "set_permission_mode", "mode": mode }))
             .await
+            .map(drop)
     }
 
     async fn set_model(&self, model: Option<&str>) -> Result<(), String> {
         self.control(json!({ "subtype": "set_model", "model": model.unwrap_or("default") }))
             .await
+            .map(drop)
+    }
+
+    /// The CLI answers "success" to a level the model lacks and runs at another one (or none),
+    /// so read back what it applied and undo a level that did not take.
+    async fn set_effort(&self, effort: Option<&str>) -> Result<(), String> {
+        let before = self.effort().await?;
+        self.apply_effort(effort).await?;
+        let Some(wanted) = effort else { return Ok(()) };
+        let now = self.effort().await?;
+        if now.as_deref() == Some(wanted) {
+            return Ok(());
+        }
+        self.apply_effort(before.as_deref()).await?;
+        Err(match now {
+            Some(_) => format!("this model has no '{wanted}' effort"),
+            None => "this model has no effort setting".into(),
+        })
     }
 }
 
@@ -581,21 +629,25 @@ fn tool_result_text(content: Option<&Value>) -> String {
     }
 }
 
-/// Hands a `control_response` to the request waiting for it. False when the line is not
-/// one, or nobody waits (an `interrupt` is fire-and-forget).
+/// Hands a `control_response` to the request waiting for it; true for any such line, waited
+/// for or not (an `interrupt` is fire-and-forget). It must never reach the event log: a late
+/// `get_settings` answer holds the user's whole settings file.
 fn settle_control(event: &Value, controls: &ControlMap) -> bool {
     if event.get("type").and_then(Value::as_str) != Some("control_response") {
         return false;
     }
     let response = &event["response"];
     let id = response["request_id"].as_str().unwrap_or("");
-    let Some(tx) = controls.lock().unwrap_or_else(|e| e.into_inner()).remove(id) else {
-        return false;
-    };
-    let _ = tx.send(match response["subtype"].as_str() {
-        Some("success") => Ok(()),
+    let verdict = match response["subtype"].as_str() {
+        Some("success") => Ok(response["response"].clone()),
         _ => Err(response["error"].as_str().unwrap_or("claude refused").to_string()),
-    });
+    };
+    let waiter = controls.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    match (waiter, verdict) {
+        (Some(tx), verdict) => drop(tx.send(verdict)),
+        (None, Err(e)) => eprintln!("agents: claude refused a request nobody waits for: {e}"),
+        (None, Ok(_)) => {}
+    }
     true
 }
 
@@ -797,6 +849,8 @@ mod tests {
         assert!(!caps.offers_mode("bypassPermissions"));
         assert!(caps.model_switch && caps.queue && caps.end_run);
         assert!(!caps.agent_modes && !caps.agent_changes && !caps.edit_rerun);
+        let efforts: Vec<_> = caps.efforts.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max"]);
     }
 
     #[test]
@@ -824,10 +878,17 @@ mod tests {
         let reply = |id: &str| {
             json!({"type":"control_response","response":{"subtype":"error","request_id":id,"error":"Model 'x' not found"}})
         };
-        assert!(!settle_control(&reply("other"), &controls));
+        assert!(settle_control(&reply("other"), &controls), "swallowed, so it is never logged");
+        assert!(rx.try_recv().is_err());
         assert!(!settle_control(&json!({"type":"result"}), &controls));
         assert!(settle_control(&reply("r1"), &controls));
         assert_eq!(rx.try_recv().unwrap(), Err("Model 'x' not found".to_string()));
+
+        let (tx, mut rx) = oneshot::channel();
+        controls.lock().unwrap().insert("r2".into(), tx);
+        let ok = json!({"type":"control_response","response":{"subtype":"success","request_id":"r2","response":{"applied":{"effort":"low"}}}});
+        assert!(settle_control(&ok, &controls));
+        assert_eq!(rx.try_recv().unwrap().unwrap()["applied"]["effort"], "low");
     }
 
     #[test]

@@ -1135,6 +1135,7 @@ pub fn run() {
             domains::agents::agents_delete_session,
             domains::agents::agents_set_permission_mode,
             domains::agents::agents_set_model,
+            domains::agents::agents_set_effort,
             domains::threads::coder_capabilities,
             domains::threads::coder_thread_list,
             domains::threads::coder_thread_snapshot,

@@ -126,7 +126,7 @@
         class="max-h-40 min-h-[36px] w-full resize-none border-0 bg-transparent px-1 py-1 text-xs leading-relaxed shadow-none outline-none placeholder:text-muted-foreground/70 focus-visible:ring-0 dark:bg-transparent"
       />
 
-      <div class="mt-1 flex items-center gap-1">
+      <div class="mt-1 flex flex-wrap items-center gap-1">
         {#if leading}
           {@render leading()}
         {/if}

@@ -16,6 +16,7 @@
   import CoderEmptyHero from '$lib/domains/coder/components/CoderEmptyHero.svelte';
   import CoderProjectSelector from '$lib/domains/coder/components/CoderProjectSelector.svelte';
   import ProviderModelPicker from '$lib/domains/coder/components/ProviderModelPicker.svelte';
+  import CoderEffortSelector from '$lib/domains/coder/components/CoderEffortSelector.svelte';
   import type { ModelChoice } from '$lib/domains/coder/utils/modelChoices.js';
   import type { ProviderSeed } from '$lib/domains/coder/services/threadActions.js';
   import type { ProviderOption } from '$lib/config/agents-tabs';
@@ -70,11 +71,12 @@
 
   let starting = $state(false);
   let draft = $state('');
-  // Launch settings for a new run; a started thread keeps its own model and mode.
+  // Launch settings for a new run; a started thread keeps its own model, mode and effort.
   let cwd = $state(untrack(() => initialCwd) ?? '');
   let modelName = $state('');
   let launchMode = $state<string | null>(null);
-  /** A model or mode switch the CLI has not answered yet. */
+  let launchEffort = $state<string | null>(null);
+  /** A model, mode or effort switch the CLI has not answered yet. */
   let switching = $state(false);
   let scrollViewport = $state<HTMLElement | null>(null);
   let pinnedToBottom = $state(true);
@@ -90,6 +92,7 @@
     if (!sessionId && initialCwd) cwd = initialCwd;
     if (!sessionId && initialModel) modelName = initialModel;
     launchMode = null;
+    launchEffort = null;
     feedView = 'transcript';
   });
 
@@ -157,7 +160,8 @@
         prompt,
         modelName.trim() || null,
         taskId,
-        launchMode
+        launchMode,
+        launchEffort
       );
       draft = '';
       onStarted(id);
@@ -272,6 +276,12 @@
                   disabled={starting}
                   onPick={pickModel}
                 />
+                <CoderEffortSelector
+                  effort={launchEffort}
+                  options={caps.efforts}
+                  onEffortChange={(e) => (launchEffort = e)}
+                  disabled={starting}
+                />
               {/snippet}
             </CoderComposer>
           </PageContainer>
@@ -371,6 +381,14 @@
               providers={[]}
               disabled={switching}
               onPick={(c) => switchTo((id) => agentRuns.setModel(id, c.model))}
+            />
+          {/if}
+          {#if thread}
+            <CoderEffortSelector
+              effort={thread.effort}
+              options={caps.efforts}
+              onEffortChange={(e) => switchTo((id) => agentRuns.setEffort(id, e))}
+              disabled={switching}
             />
           {/if}
         {/snippet}

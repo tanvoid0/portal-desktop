@@ -90,6 +90,8 @@ pub fn decide(state: &ThreadState, cmd: &ThreadCommand, ctx: &Ctx) -> Result<Vec
             Ok(if same { vec![] } else { vec![E::ModelSet { model: model.clone(), llm_provider: llm_provider.clone() }] })
         }
         C::SetPermissionMode { mode } => Ok(mode_set(state, mode)),
+        C::SetEffort { effort } if *effort == state.effort => Ok(vec![]),
+        C::SetEffort { effort } => Ok(vec![E::EffortSet { effort: effort.clone() }]),
         C::ChangeRecorded { change_id, path, status } => Ok(vec![E::ChangeRecorded {
             change_id: change_id.clone(),
             path: path.clone(),

@@ -39,6 +39,7 @@ pub async fn agents_start_run(
     resume_session_id: Option<String>,
     task_id: Option<String>,
     permission_mode: Option<String>,
+    effort: Option<String>,
     command_id: Option<String>,
 ) -> Result<String, String> {
     let params = StartParams {
@@ -48,6 +49,7 @@ pub async fn agents_start_run(
         resume_session_id,
         task_id,
         permission_mode: permission_mode.unwrap_or_default(),
+        effort,
         // #546: Agents runs should see the user's real `~/.claude/settings.json`
         // and project `CLAUDE.md`, same as a `claude` CLI session by hand —
         // same as coder already does (`coder/service.rs`'s own `start` call).
@@ -66,6 +68,18 @@ pub async fn agents_set_permission_mode(
     command_id: Option<String>,
 ) -> Result<(), String> {
     service.set_permission_mode(&run_id, mode, &caller.actor(), command_id).await
+}
+
+/// `effort: null` = the provider's default; else only one it lists (`coder_capabilities`).
+#[portal_rpc_macro::rpc(cap = "agents.exec")]
+pub async fn agents_set_effort(
+    caller: Caller,
+    service: State<'_, Arc<AgentRunService>>,
+    run_id: String,
+    effort: Option<String>,
+    command_id: Option<String>,
+) -> Result<(), String> {
+    service.set_effort(&run_id, effort, &caller.actor(), command_id).await
 }
 
 /// `model: null` = the provider's default.

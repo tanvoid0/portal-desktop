@@ -24,4 +24,8 @@ recently_resolved: Array<ResolvedCall>, error: string | null, backend_session_id
 /**
  * `None` until the provider reports one or a client picks one: its default.
  */
-permission_mode: string | null, last_seq: number, };
+permission_mode: string | null, 
+/**
+ * `None` = the provider's default.
+ */
+effort: string | null, last_seq: number, };

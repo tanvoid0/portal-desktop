@@ -39,6 +39,8 @@ export interface ThreadView {
   backendSessionId: string | null;
   /** Null until the provider reports one or a client picks one: the provider's default. */
   permissionMode: string | null;
+  /** Null = the provider's default. */
+  effort: string | null;
   /** Live-only, from heartbeat frames. */
   waitingSeconds: number;
   canRetry: boolean;
@@ -80,6 +82,7 @@ export function emptyView(): ThreadView {
     stopping: false,
     backendSessionId: null,
     permissionMode: null,
+    effort: null,
     waitingSeconds: 0,
     canRetry: false,
     seq: 0,
@@ -106,6 +109,7 @@ export function fromSnapshot(s: ThreadSnapshot): ThreadView {
     stopping: st.stopping,
     backendSessionId: st.backend_session_id,
     permissionMode: st.permission_mode,
+    effort: st.effort,
     waitingSeconds: s.waited_seconds,
     canRetry: false,
     seq: s.seq,
@@ -205,6 +209,9 @@ export function applyEvent(v: ThreadView, f: ThreadEventFrame): ThreadView | nul
       break;
     case 'permission_mode_set':
       n.permissionMode = e.mode;
+      break;
+    case 'effort_set':
+      n.effort = e.effort;
       break;
     case 'change_recorded':
       break; // the body lives in `coder_file_changes`

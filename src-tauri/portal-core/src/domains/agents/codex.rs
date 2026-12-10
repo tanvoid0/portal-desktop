@@ -670,7 +670,7 @@ mod tests {
     fn capabilities_offer_no_mode_or_model_switch() {
         let caps = CodexBackend.capabilities();
         assert_eq!(policy_for_mode("manual"), policy_for_mode("acceptEdits"));
-        assert!(caps.permission_modes.is_empty() && !caps.model_switch);
+        assert!(caps.permission_modes.is_empty() && !caps.model_switch && caps.efforts.is_empty());
         assert!(caps.queue && caps.end_run);
     }
 

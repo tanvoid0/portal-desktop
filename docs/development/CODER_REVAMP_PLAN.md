@@ -79,11 +79,17 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     and Cursor list no modes and no model switch (Codex maps both modes to one policy).
   - Found: headless Claude has no `ExitPlanMode`, so a plan arrives as text and the user leaves
     plan mode with the chip. In plan mode the CLI runs Haiku's turns on Sonnet.
-  - Left: the effort picker, and Codex's per-turn overrides (Codex is not installed here).
-- **Phases 3 to 6:** nothing built yet. `agentCapabilities(_backend)` in
-  `coder/config/capabilities.ts` is still the single stub, no checkpoint refs exist and
-  `AgentsWorkspace.svelte` still passes `changes={[]}`, and there is no steer, verbosity filter,
-  thread palette or `agents/acp.rs`.
+  - Effort picker (2026-12-10): `ProviderCapabilities::efforts` (Claude Code: low, medium, high,
+    xhigh, max; nobody else lists any), `--effort` at launch and resume, `agents_set_effort` for a
+    live thread, kept as `ThreadState::effort` (null = the provider's default). The CLI answers
+    "success" to a level the model lacks, so the adapter reads back what it applied and refuses
+    instead. Run on the dev daemon with the real CLI; in the app, the launcher's and an open
+    thread's effort, permission chip and model picker were clicked, a refused model included.
+  - Left: Codex's per-turn overrides (Codex is not installed here). A model picked after an effort
+    it lacks (Haiku 4.5, Opus 4.6's xhigh) is not checked: the CLI quietly runs at its own level.
+- **Phases 4 to 6:** nothing built yet. No checkpoint refs exist, `AgentsWorkspace.svelte` still
+  passes `changes={[]}`, and there is no steer, verbosity filter, thread palette or
+  `agents/acp.rs`.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the
 hub before a second client can use it. Phases 3 and 4 are independent (adapters vs git module)

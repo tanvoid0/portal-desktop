@@ -314,6 +314,15 @@ fn check_mode(caps: &ProviderCapabilities, mode: &str) -> Result<(), String> {
     Err(format!("this provider has no '{mode}' permission mode"))
 }
 
+/// `None` = the backend's own default. Anything else must be listed, which also keeps it fit
+/// for the CLI's command line.
+fn check_effort(caps: &ProviderCapabilities, effort: Option<&str>) -> Result<(), String> {
+    match effort {
+        Some(e) if !caps.offers_effort(e) => Err(format!("this provider has no '{e}' effort")),
+        _ => Ok(()),
+    }
+}
+
 impl AgentRunService {
     pub fn new(db: Arc<DatabaseManager>) -> Self {
         Self {
@@ -377,7 +386,7 @@ impl AgentRunService {
     pub async fn start_run(
         self: &Arc<Self>,
         backend_id: &str,
-        params: StartParams,
+        mut params: StartParams,
         actor: &str,
         command_id: Option<String>,
     ) -> Result<String, String> {
@@ -388,7 +397,9 @@ impl AgentRunService {
         let backend = self
             .find_backend(backend_id)
             .ok_or_else(|| format!("unknown backend '{backend_id}'"))?;
+        params.effort = params.effort.filter(|e| !e.is_empty());
         check_mode(&backend.capabilities(), &params.permission_mode)?;
+        check_effort(&backend.capabilities(), params.effort.as_deref())?;
         check_model(params.model.as_deref().unwrap_or_default().trim())?;
         // Held for the run's lifetime via the pump task below, so a run that
         // never gets cancelled still frees its slot once the process exits.
@@ -425,6 +436,13 @@ impl AgentRunService {
             // returned. The command_id only tags this frame: a retried start is a new run,
             // so it cannot dedup.
             self.record_user(&run_id, &params.prompt, actor, command_id).await;
+        }
+        // The CLI reports its mode, never its effort, so the log is told here.
+        if let Some(effort) = params.effort {
+            let set = ThreadCommand::SetEffort { effort: Some(effort) };
+            if let Err(e) = self.command(&run_id, set, actor, None).await {
+                eprintln!("agents: thread log missed the run's effort: {e}");
+            }
         }
 
         self.spawn_pump(run_id.clone(), backend_id.to_string(), rx, permit);
@@ -499,13 +517,15 @@ impl AgentRunService {
             _ => (row, backend_session_id),
         };
 
-        // The mode the thread was last in, where the backend still offers it.
-        let permission_mode = match self.thread_hub.get() {
-            Some(hub) => hub.snapshot(session_id).await.ok().flatten().and_then(|s| s.state.permission_mode),
+        // The mode and effort the thread was last in, where the backend still offers them.
+        let last = match self.thread_hub.get() {
+            Some(hub) => hub.snapshot(session_id).await.ok().flatten().map(|s| s.state),
             None => None,
         }
-        .filter(|m| backend.capabilities().offers_mode(m))
         .unwrap_or_default();
+        let caps = backend.capabilities();
+        let permission_mode = last.permission_mode.filter(|m| caps.offers_mode(m)).unwrap_or_default();
+        let effort = last.effort.filter(|e| caps.offers_effort(e));
 
         let params = StartParams {
             cwd: row.cwd.clone(),
@@ -514,6 +534,7 @@ impl AgentRunService {
             resume_session_id: Some(backend_session_id),
             task_id: row.task_id.clone(),
             permission_mode,
+            effort,
             // Same as `agents_start_run` post-#546: a real `claude` session,
             // not an isolated one — resuming should see the same governance
             // the original run did.
@@ -819,6 +840,17 @@ impl AgentRunService {
             control.set_permission_mode(&mode).await?;
         }
         self.command(run_id, ThreadCommand::SetPermissionMode { mode }, actor, command_id).await
+    }
+
+    /// `None` (or blank) = the provider's default. Same order as `set_permission_mode`.
+    pub async fn set_effort(&self, run_id: &str, effort: Option<String>, actor: &str, command_id: Option<String>) -> Result<(), String> {
+        let effort = effort.filter(|e| !e.is_empty());
+        let (_, caps) = self.session_row(run_id).await?;
+        check_effort(&caps, effort.as_deref())?;
+        if let Some(control) = self.live_control(run_id).await {
+            control.set_effort(effort.as_deref()).await?;
+        }
+        self.command(run_id, ThreadCommand::SetEffort { effort }, actor, command_id).await
     }
 
     /// `None` (or blank) = the provider's default. Same order as `set_permission_mode`.
@@ -2131,6 +2163,14 @@ mod tests {
         assert!(capabilities_for("portal").is_none());
     }
 
+    #[test]
+    fn a_run_starts_only_at_an_effort_its_backend_lists() {
+        let claude = capabilities_for("claude-code").unwrap();
+        assert!(check_effort(&claude, None).is_ok() && check_effort(&claude, Some("max")).is_ok());
+        assert!(check_effort(&claude, Some("high&calc")).is_err());
+        assert!(check_effort(&capabilities_for("codex").unwrap(), Some("high")).is_err());
+    }
+
     /// An empty prompt would open a turn nothing closes (Codex emits no TurnDone for it).
     #[tokio::test]
     async fn empty_prompt_is_refused() {
@@ -2144,6 +2184,7 @@ mod tests {
             resume_session_id: None,
             task_id: None,
             permission_mode: "manual".into(),
+            effort: None,
             isolate_settings: false,
         };
         let err = svc.start_run("claude-code", params, "local", None).await.unwrap_err();

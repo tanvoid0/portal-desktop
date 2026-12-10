@@ -24,6 +24,15 @@ it('follows the permission mode the provider reports', () => {
   expect(applyEvent(emptyView(), { ...at, event })?.permissionMode).toBe('plan');
 });
 
+it('follows the effort a client picks, and its way back to the default', () => {
+  const at = { thread_id: 't', provider: 'claude-code', at: '', actor: 'local' };
+  const set = { type: 'effort_set' as const, effort: 'high' };
+  const high = applyEvent(emptyView(), { ...at, seq: 1, event: set });
+  expect(high?.effort).toBe('high');
+  const back = { type: 'effort_set' as const, effort: null };
+  expect(applyEvent(high!, { ...at, seq: 2, event: back })?.effort).toBeNull();
+});
+
 describe.each([
   ['claude run', claudeRun as unknown as Fixture],
   ['portal turn', portalTurn as unknown as Fixture],
