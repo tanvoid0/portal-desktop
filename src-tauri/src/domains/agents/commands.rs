@@ -38,6 +38,7 @@ pub async fn agents_start_run(
     model: Option<String>,
     resume_session_id: Option<String>,
     task_id: Option<String>,
+    permission_mode: Option<String>,
     command_id: Option<String>,
 ) -> Result<String, String> {
     let params = StartParams {
@@ -46,13 +47,37 @@ pub async fn agents_start_run(
         prompt,
         resume_session_id,
         task_id,
-        permission_mode: "manual".to_string(),
+        permission_mode: permission_mode.unwrap_or_default(),
         // #546: Agents runs should see the user's real `~/.claude/settings.json`
         // and project `CLAUDE.md`, same as a `claude` CLI session by hand —
         // same as coder already does (`coder/service.rs`'s own `start` call).
         isolate_settings: false,
     };
     service.inner().start_run(&backend_id, params, &caller.actor(), command_id).await
+}
+
+/// Only a mode the session's provider lists (`coder_capabilities`) is taken.
+#[portal_rpc_macro::rpc(cap = "agents.exec")]
+pub async fn agents_set_permission_mode(
+    caller: Caller,
+    service: State<'_, Arc<AgentRunService>>,
+    run_id: String,
+    mode: String,
+    command_id: Option<String>,
+) -> Result<(), String> {
+    service.set_permission_mode(&run_id, mode, &caller.actor(), command_id).await
+}
+
+/// `model: null` = the provider's default.
+#[portal_rpc_macro::rpc(cap = "agents.exec")]
+pub async fn agents_set_model(
+    caller: Caller,
+    service: State<'_, Arc<AgentRunService>>,
+    run_id: String,
+    model: Option<String>,
+    command_id: Option<String>,
+) -> Result<(), String> {
+    service.set_model(&run_id, model, &caller.actor(), command_id).await
 }
 
 /// Resumes a prior session in place (same row, same id, same backend

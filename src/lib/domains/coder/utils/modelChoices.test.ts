@@ -74,7 +74,7 @@ describe('buildModelGroups', () => {
       ['anthropic', 'sonnet'],
     ]);
     expect(groups[2].items.map((i) => i.label)).toEqual(['Default model', 'Opus', 'Sonnet']);
-    expect(groups[2].freeText).toBe(false);
+    expect(groups[2].freeText).toBe(true);
     expect(groups[3].items.map((i) => i.model)).toEqual([null]);
     expect(groups[3].freeText).toBe(true);
   });

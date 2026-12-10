@@ -370,6 +370,7 @@
       ],
       "error": "boom",
       "backend_session_id": null,
+      "permission_mode": null,
       "last_seq": 21
     },
     "partial_text": "",

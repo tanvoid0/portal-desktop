@@ -7,7 +7,6 @@
   import { createQuery } from '@tanstack/svelte-query';
   import ApprovalBanner from '$lib/domains/coder/components/ApprovalBanner.svelte';
   import type { PendingApproval } from '$lib/domains/coder/generated';
-  import { agentCapabilities } from '$lib/domains/coder/config/capabilities.js';
   import { focusedAgentSession } from '$lib/config/agents-tabs';
   import { threadStore } from '$lib/domains/threads/state/threadStore.svelte';
   import { agentRuns } from '../state/agentRuns.svelte.js';
@@ -21,7 +20,6 @@
     const out: {
       id: string;
       title: string;
-      backendId: string;
       pending: PendingApproval[];
     }[] = [];
     for (const id of agentRuns.runningIds) {
@@ -32,7 +30,6 @@
       out.push({
         id,
         title: summary?.title || summary?.backend_id || id,
-        backendId: summary?.backend_id ?? '',
         pending,
       });
     }
@@ -52,7 +49,7 @@
         {#each stack.pending as approval (approval.call_id)}
           <ApprovalBanner
             pending={approval}
-            showRemember={agentCapabilities(stack.backendId).rememberRule}
+            showRemember={false}
             onDecision={(approve) => agentRuns.decide(stack.id, approval.call_id, approve)}
           />
         {/each}

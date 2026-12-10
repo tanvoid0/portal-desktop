@@ -27,7 +27,8 @@ export const agentsApi = {
     prompt: string,
     model?: string | null,
     resumeSessionId?: string | null,
-    taskId?: string | null
+    taskId?: string | null,
+    permissionMode?: string | null
   ): Promise<string> {
     return invokeClient.post<string>('agents_start_run', {
       backendId,
@@ -36,6 +37,7 @@ export const agentsApi = {
       model: model ?? null,
       resumeSessionId: resumeSessionId ?? null,
       taskId: taskId ?? null,
+      permissionMode: permissionMode ?? null,
       commandId: commandId(),
     });
   },
@@ -74,6 +76,20 @@ export const agentsApi = {
       allow,
       commandId: commandId(),
     });
+  },
+
+  /** Rejects when the live CLI refuses the mode; nothing changes then. */
+  setPermissionMode(runId: string, mode: string): Promise<void> {
+    return invokeClient.post<void>('agents_set_permission_mode', {
+      runId,
+      mode,
+      commandId: commandId(),
+    });
+  },
+
+  /** `null` = the provider's default model. Rejects when the live CLI refuses it. */
+  setModel(runId: string, model: string | null): Promise<void> {
+    return invokeClient.post<void>('agents_set_model', { runId, model, commandId: commandId() });
   },
 
   interrupt(runId: string): Promise<void> {

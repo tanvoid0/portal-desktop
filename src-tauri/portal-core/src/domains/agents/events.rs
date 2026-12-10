@@ -73,6 +73,11 @@ pub enum AgentEvent {
         request_id: String,
         allowed: bool,
     },
+    /// The backend's permission mode, as the backend reports it (at start, on a switch,
+    /// or when it leaves plan mode by itself).
+    PermissionModeChanged {
+        mode: String,
+    },
     Todos {
         #[ts(type = "unknown")]
         items: Value,

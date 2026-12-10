@@ -207,7 +207,8 @@ class AgentRunsState {
     cwd: string,
     prompt: string,
     model?: string | null,
-    taskId?: string | null
+    taskId?: string | null,
+    permissionMode?: string | null
   ): Promise<string> {
     await this.ensureInit();
     const id = await agentsApi.startRun(
@@ -216,7 +217,8 @@ class AgentRunsState {
       prompt,
       model ?? null,
       null,
-      taskId ?? null
+      taskId ?? null,
+      permissionMode ?? null
     );
     this.markRunning(id, true);
     await this.attach(id);
@@ -246,6 +248,15 @@ class AgentRunsState {
 
   decide(sessionId: string, requestId: string, allow: boolean): Promise<void> {
     return agentsApi.decidePermission(sessionId, requestId, allow);
+  }
+
+  setPermissionMode(sessionId: string, mode: string): Promise<void> {
+    return agentsApi.setPermissionMode(sessionId, mode);
+  }
+
+  async setModel(sessionId: string, model: string | null): Promise<void> {
+    await agentsApi.setModel(sessionId, model);
+    this.invalidateSessions();
   }
 
   interrupt(sessionId: string): Promise<void> {

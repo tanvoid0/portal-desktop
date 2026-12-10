@@ -16,7 +16,10 @@
   import { goto } from '$app/navigation';
   import ProviderModelPicker from './ProviderModelPicker.svelte';
   import type { ModelChoice } from '../utils/modelChoices.js';
-  import { PORTAL_CAPABILITIES as caps } from '../config/capabilities.js';
+  import { createQuery } from '@tanstack/svelte-query';
+  import { toast } from '$lib/utils/toast';
+  import { capabilitiesQuery, NO_CAPABILITIES } from '../config/capabilities.js';
+  import type { PermissionMode } from '../types.js';
   import PlatformStatusBanner from '$lib/domains/ai/components/PlatformStatusBanner.svelte';
   import CoderShell from './CoderShell.svelte';
   import CoderSessionList from './CoderSessionList.svelte';
@@ -32,6 +35,13 @@
   import PageContainer from '$lib/components/shell/page-container.svelte';
 
   const p = new CoderPanelState();
+
+  const capsQuery = createQuery(() => capabilitiesQuery(PORTAL_PROVIDER));
+  const caps = $derived(capsQuery.data ?? NO_CAPABILITIES);
+  $effect(() => {
+    if (capsQuery.error)
+      toast.error(`Could not read what Portal's coder offers: ${capsQuery.error}`);
+  });
   // The one list every provider's threads share; this panel opens only Portal's own in place.
   const unified = new UnifiedThreads(() => p.activeThreadId);
 
@@ -116,7 +126,7 @@
 {#snippet banner()}
   <PlatformStatusBanner blocks="Sending, retry and approvals" />
 
-  {#if caps.subAgents && p.multitaskMode && p.thread?.thread_kind === 'coordinator'}
+  {#if caps.sub_agents && p.multitaskMode && p.thread?.thread_kind === 'coordinator'}
     <CoderMultitaskBar
       subAgents={p.subAgents}
       coordinatorId={p.thread.id}
@@ -149,13 +159,14 @@
             running={p.running}
             queuedMessages={p.queuedMessages}
             onRemoveQueued={p.removeQueued}
-            agentMode={caps.agentModes ? coderSession.agentMode : undefined}
+            agentMode={caps.agent_modes ? coderSession.agentMode : undefined}
             effectiveMode={p.effectiveMode}
-            onAgentModeChange={caps.agentModes ? (m) => coderSession.changeAgentMode(m) : undefined}
-            permissionMode={caps.permissionModes ? coderSession.permissionMode : undefined}
-            onPermissionModeChange={caps.permissionModes
-              ? (m) => coderSession.changePermissionMode(m)
+            onAgentModeChange={caps.agent_modes
+              ? (m) => coderSession.changeAgentMode(m)
               : undefined}
+            permissionModes={caps.permission_modes}
+            permissionMode={coderSession.permissionMode}
+            onPermissionModeChange={(m) => coderSession.changePermissionMode(m as PermissionMode)}
             queue={caps.queue}
             workspaceRoot={coderSession.workspaceRoot}
             onToggleChanges={p.openChanges}
@@ -163,8 +174,8 @@
             showChanges={p.showChanges}
             showGitChanges={p.showGitChanges}
             pendingChangeCount={p.pendingChangeCount}
-            contextUsage={caps.contextUsage ? p.contextUsage : null}
-            llmUsage={caps.contextUsage ? p.llmUsage : null}
+            contextUsage={caps.context_usage ? p.contextUsage : null}
+            llmUsage={caps.context_usage ? p.llmUsage : null}
             class="px-0 pb-0"
           >
             {#snippet model()}
@@ -200,13 +211,13 @@
           pending={p.pending}
           error={p.error}
           showRetry={caps.retry && p.showRetry}
-          showRemember={caps.rememberRule}
-          showSubAgentInline={caps.subAgents && p.showSubAgentInline}
+          showRemember={caps.remember_rule}
+          showSubAgentInline={caps.sub_agents && p.showSubAgentInline}
           subAgents={p.subAgents}
           coordinatorId={p.thread?.id}
           workspaceRoot={p.workspaceRoot}
           threadId={p.activeThreadId ?? undefined}
-          canEdit={caps.editRerun && p.canEditMessages}
+          canEdit={caps.edit_rerun && p.canEditMessages}
           onEditMessage={(idx, text) => void coderSession.editMessage(idx, text)}
           onRetry={caps.retry && !p.platformBlocked ? () => coderSession.retry() : undefined}
           decisionsDisabled={p.platformBlocked}
@@ -238,13 +249,12 @@
       canStop={(p.running || !!p.pending) && !p.stopping}
       queuedMessages={p.queuedMessages}
       onRemoveQueued={p.removeQueued}
-      agentMode={caps.agentModes ? coderSession.agentMode : undefined}
+      agentMode={caps.agent_modes ? coderSession.agentMode : undefined}
       effectiveMode={p.effectiveMode}
-      onAgentModeChange={caps.agentModes ? (m) => coderSession.changeAgentMode(m) : undefined}
-      permissionMode={caps.permissionModes ? coderSession.permissionMode : undefined}
-      onPermissionModeChange={caps.permissionModes
-        ? (m) => coderSession.changePermissionMode(m)
-        : undefined}
+      onAgentModeChange={caps.agent_modes ? (m) => coderSession.changeAgentMode(m) : undefined}
+      permissionModes={caps.permission_modes}
+      permissionMode={coderSession.permissionMode}
+      onPermissionModeChange={(m) => coderSession.changePermissionMode(m as PermissionMode)}
       queue={caps.queue}
       workspaceRoot={coderSession.workspaceRoot}
       onToggleChanges={p.openChanges}
@@ -253,8 +263,8 @@
       showGitChanges={p.showGitChanges}
       pendingChangeCount={p.pendingChangeCount}
       changesRevision={p.changesRevision}
-      contextUsage={caps.contextUsage ? p.contextUsage : null}
-      llmUsage={caps.contextUsage ? p.llmUsage : null}
+      contextUsage={caps.context_usage ? p.contextUsage : null}
+      llmUsage={caps.context_usage ? p.llmUsage : null}
       class="pt-0"
     />
   </div>
@@ -277,7 +287,7 @@
     workspaceName={p.workspaceName}
     gitStats={p.gitStats}
     pendingChangeCount={p.pendingChangeCount}
-    agentChanges={caps.agentChanges}
+    agentChanges={caps.agent_changes}
   />
 {/snippet}
 

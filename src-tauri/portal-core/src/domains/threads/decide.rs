@@ -89,6 +89,7 @@ pub fn decide(state: &ThreadState, cmd: &ThreadCommand, ctx: &Ctx) -> Result<Vec
             let same = *model == state.meta.model && *llm_provider == state.meta.llm_provider;
             Ok(if same { vec![] } else { vec![E::ModelSet { model: model.clone(), llm_provider: llm_provider.clone() }] })
         }
+        C::SetPermissionMode { mode } => Ok(mode_set(state, mode)),
         C::ChangeRecorded { change_id, path, status } => Ok(vec![E::ChangeRecorded {
             change_id: change_id.clone(),
             path: path.clone(),
@@ -250,6 +251,13 @@ fn summarize(tool: &str, input: &Value) -> String {
         .to_string()
 }
 
+fn mode_set(state: &ThreadState, mode: &str) -> Vec<ThreadEvent> {
+    if state.permission_mode.as_deref() == Some(mode) {
+        return vec![];
+    }
+    vec![ThreadEvent::PermissionModeSet { mode: mode.into() }]
+}
+
 fn provider(state: &ThreadState, ev: &AgentEvent, ctx: &Ctx) -> Vec<ThreadEvent> {
     // Subagent chatter stays in `agent_events` (Timeline), not the thread log.
     if is_subagent(ev) {
@@ -322,6 +330,7 @@ fn provider(state: &ThreadState, ev: &AgentEvent, ctx: &Ctx) -> Vec<ThreadEvent>
                 });
             }
         }
+        A::PermissionModeChanged { mode } => out.extend(mode_set(state, mode)),
         // A JSON null reads back as `None`, so replayed state would differ from live.
         A::Todos { items } => {
             if !items.is_null() {

@@ -20,4 +20,8 @@ stopping: boolean,
 /**
  * Newest last, capped at `RECENTLY_RESOLVED`; the first-wins check reads it.
  */
-recently_resolved: Array<ResolvedCall>, error: string | null, backend_session_id: string | null, last_seq: number, };
+recently_resolved: Array<ResolvedCall>, error: string | null, backend_session_id: string | null, 
+/**
+ * `None` until the provider reports one or a client picks one: its default.
+ */
+permission_mode: string | null, last_seq: number, };

@@ -1,52 +1,31 @@
-/** What a coder provider offers; the shared UI hides what a provider lacks. */
-export interface CoderCapabilities {
-  agentModes: boolean;
-  permissionModes: boolean;
-  /** `catalog`: switch model any time from the provider catalog; `launch-only`: chosen once at launch. */
-  modelPicker: 'catalog' | 'launch-only';
-  queue: boolean;
-  contextUsage: boolean;
-  cost: boolean;
-  agentChanges: boolean;
-  editRerun: boolean;
-  retry: boolean;
-  subAgents: boolean;
-  timeline: boolean;
-  endRun: boolean;
-  rememberRule: boolean;
-}
+import { invokeClient } from '$lib/utils/invokeClient';
+import { queryKeys } from '$lib/domains/shared/query/keys';
+import type { ProviderCapabilities } from '$lib/domains/agents/generated';
 
-export const PORTAL_CAPABILITIES: CoderCapabilities = {
-  agentModes: true,
-  permissionModes: true,
-  modelPicker: 'catalog',
-  queue: true,
-  contextUsage: true,
+/** Until the hub says what a provider offers, the shared UI shows no optional control. */
+export const NO_CAPABILITIES: ProviderCapabilities = {
+  agent_modes: false,
+  permission_modes: [],
+  model_switch: false,
+  queue: false,
+  context_usage: false,
   cost: false,
-  agentChanges: true,
-  editRerun: true,
-  retry: true,
-  subAgents: true,
+  agent_changes: false,
+  edit_rerun: false,
+  retry: false,
+  sub_agents: false,
   timeline: false,
-  endRun: false,
-  rememberRule: true,
+  end_run: false,
+  remember_rule: false,
 };
 
-// ponytail: identical for every external backend; branch on `backend` here when one differs.
-export function agentCapabilities(_backend: string): CoderCapabilities {
-  return {
-    agentModes: false,
-    permissionModes: false,
-    modelPicker: 'launch-only',
-    queue: true,
-    contextUsage: false,
-    cost: true,
-    agentChanges: false,
-    editRerun: false,
-    retry: false,
-    subAgents: false,
-    timeline: true,
-    endRun: true,
-    rememberRule: false,
-  };
-}
+/** What a provider (`portal` or an agent backend id) offers. Fixed for the life of the hub. */
+export const capabilitiesQuery = (provider: string) => ({
+  queryKey: queryKeys.coder.capabilities(provider),
+  queryFn: () => invokeClient.post<ProviderCapabilities>('coder_capabilities', { provider }),
+  staleTime: Infinity,
+  gcTime: Infinity,
+  // By default a component hears only of fields it has already read; one that reads `data` later
+  // than `error` (a branch that renders late) would miss the first answer for good.
+  notifyOnChangeProps: 'all' as const,
+});

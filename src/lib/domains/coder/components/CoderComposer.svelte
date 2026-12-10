@@ -21,7 +21,8 @@
   import { nextAgentMode } from '../config/agentModes.js';
   import type { ContextUsage, LlmUsage } from '$lib/domains/ai/types/index.js';
   import { coderService } from '../services/coderService.js';
-  import type { CoderAgentMode, GitDiffStats, PermissionMode } from '../types.js';
+  import type { PermissionModeOption } from '$lib/domains/agents/generated';
+  import type { CoderAgentMode, GitDiffStats } from '../types.js';
 
   interface Props {
     value: string;
@@ -46,8 +47,10 @@
     effectiveMode?: CoderAgentMode | null;
 
     onAgentModeChange?: (mode: CoderAgentMode) => void;
-    permissionMode?: PermissionMode;
-    onPermissionModeChange?: (mode: PermissionMode) => void;
+    /** The provider's permission modes; none = no chip. */
+    permissionModes?: PermissionModeOption[];
+    permissionMode?: string;
+    onPermissionModeChange?: (mode: string) => void;
     /** Provider-specific model control, rendered after the mode chips. */
     model?: Snippet;
     workspaceRoot: string;
@@ -102,6 +105,8 @@
     effectiveMode = null,
 
     onAgentModeChange,
+
+    permissionModes = [],
 
     permissionMode,
 
@@ -336,9 +341,10 @@
   {/snippet}
 
   {#snippet trailing()}
-    {#if permissionMode && onPermissionModeChange}
+    {#if permissionModes.length > 0 && permissionMode && onPermissionModeChange}
       <CoderPermissionModeSelector
         mode={permissionMode}
+        options={permissionModes}
         onModeChange={onPermissionModeChange}
         inert={agentMode === 'ask'}
         {disabled}

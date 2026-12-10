@@ -26,7 +26,7 @@ export interface ModelGroup {
   provider: string;
   llmProvider: string | null;
   items: ModelItem[];
-  /** The provider can't list its models, so a typed id is offered as a pick. */
+  /** A typed id is offered as a pick: a backend's list, if it has one, is never all of them. */
   freeText: boolean;
 }
 
@@ -84,7 +84,7 @@ function backendGroup(
   const head = { key: option.id, heading, provider: option.id, llmProvider: null };
   const models = backend?.models ?? [];
   const items = [item(head, null), ...models.map((m) => item(head, m.id, m.label))];
-  return withCurrent({ ...head, items, freeText: models.length === 0 }, current);
+  return withCurrent({ ...head, items, freeText: true }, current);
 }
 
 /**
@@ -103,20 +103,22 @@ export function buildModelGroups(
 }
 
 /**
- * Narrow to what the search matches: a group whose heading matches keeps every model. A provider
- * that can't list its models offers the typed text itself as a model id.
+ * Narrow to what the search matches: a group whose heading matches keeps every model. An agent
+ * backend also offers the typed text itself as a model id.
  */
 export function filterModelGroups(groups: readonly ModelGroup[], query: string): ModelGroup[] {
   const typed = query.trim();
   const q = typed.toLowerCase();
   if (!q) return [...groups];
   return groups.flatMap((g) => {
-    const items = g.heading.toLowerCase().includes(q)
+    const named = g.heading.toLowerCase().includes(q);
+    const items = named
       ? [...g.items]
       : g.items.filter(
           (i) => i.label.toLowerCase().includes(q) || (i.model ?? '').toLowerCase().includes(q)
         );
-    if (g.freeText && !g.items.some((i) => i.model === typed)) {
+    // Searching a provider's own name is not typing a model id.
+    if (g.freeText && !named && !g.items.some((i) => i.model === typed)) {
       items.push({ ...item(g, typed), label: `Use "${typed}"` });
     }
     return items.length ? [{ ...g, items }] : [];

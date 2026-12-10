@@ -59,6 +59,10 @@ impl AgentBackend for CodexBackend {
         which::which("codex").is_ok()
     }
 
+    // No `capabilities` of its own: the two modes short of bypass map to one policy
+    // ([`policy_for_mode`]), so a mode picker would offer the same thing twice, and the
+    // per-turn model override on `turn/start` is unchecked (codex is not installed here).
+
     async fn list_models(&self) -> Vec<BackendModel> {
         if let Some((at, models)) = &*MODEL_CACHE.lock().unwrap() {
             if at.elapsed() < MODEL_TTL {
@@ -661,6 +665,14 @@ fn item_completed(item: &Value, st: &mut TurnState) -> Option<AgentEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capabilities_offer_no_mode_or_model_switch() {
+        let caps = CodexBackend.capabilities();
+        assert_eq!(policy_for_mode("manual"), policy_for_mode("acceptEdits"));
+        assert!(caps.permission_modes.is_empty() && !caps.model_switch);
+        assert!(caps.queue && caps.end_run);
+    }
 
     /// Feeds server->client lines through the same classify/parse/approval
     /// path `Rpc::dispatch` uses and collects the events.

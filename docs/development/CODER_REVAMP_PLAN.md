@@ -21,7 +21,7 @@ Board: epic #1907.
 | 0     | —     | land #1836 (sidebar) and #1845 first                     | —    | #1836 landed      |
 | 1     | #1916 | server-owned threads: one replayable event log, commands | L    | built; S5 pending |
 | 2     | #1908 | one thread list, provider + model picked in composer     | M    | built, see Status |
-| 3     | #1909 | honest per-provider capabilities, mid-thread switching   | M    | not started       |
+| 3     | #1909 | honest per-provider capabilities, mid-thread switching   | M    | built, see Status |
 | 4     | #1910 | diffs for every provider via git checkpoints             | M-L  | not started       |
 | 5     | #1911 | shared composer and feed polish                          | L    | not started       |
 | 6     | #1912 | ACP adapter, provider handoff, multi-model fan-out       | L    | not started       |
@@ -63,6 +63,23 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     when the provider changes. The agents panel shares the global `coderUi` workspace state (stars,
     order, expansion) by decision. `coder_thread_list` was checked against `agents_list_sessions`:
     all 206 rows present.
+- **Phase 3 (2026-12-10):** built. Run on the dev daemon with the real CLI (2.1.333): launch, mode
+  and model switch mid-thread, refused modes and models, switch while ended then resume. In the
+  app only the launcher's permission chip was looked at; the open thread's chip and picker, and the
+  Portal panel's, were not clicked.
+  - `AgentBackend::capabilities()` returns `ProviderCapabilities`; Portal's set is
+    `coder/capabilities.rs`. Clients read both from one command, `coder_capabilities(provider)`,
+    not the thread snapshot: the set is per provider, and a launcher has no thread to snapshot.
+  - Commands `agents_set_permission_mode` and `agents_set_model`. A live CLI switches first
+    (`control_request`), so the log never shows a mode or model it refused; an ended thread records
+    the pick and resumes in it. The mode is `ThreadState::permission_mode`, also fed by what the
+    CLI reports.
+  - Claude Code lists Ask, Accept edits and Plan. `bypassPermissions` is left out: the CLI refuses
+    to switch to it unless it was launched with checks off, and the RPC now refuses it too. Codex
+    and Cursor list no modes and no model switch (Codex maps both modes to one policy).
+  - Found: headless Claude has no `ExitPlanMode`, so a plan arrives as text and the user leaves
+    plan mode with the chip. In plan mode the CLI runs Haiku's turns on Sonnet.
+  - Left: the effort picker, and Codex's per-turn overrides (Codex is not installed here).
 - **Phases 3 to 6:** nothing built yet. `agentCapabilities(_backend)` in
   `coder/config/capabilities.ts` is still the single stub, no checkpoint refs exist and
   `AgentsWorkspace.svelte` still passes `changes={[]}`, and there is no steer, verbosity filter,

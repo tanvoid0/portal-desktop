@@ -4,50 +4,53 @@
   import Shield from '~icons/fa6-solid/shield';
   import Zap from '~icons/fa6-solid/bolt';
   import { cn } from '$lib/utils.js';
-  import { getPermissionModeConfig, PERMISSION_MODES } from '../config/permissionModes.js';
-  import type { PermissionMode } from '../types.js';
+  import type { PermissionModeOption } from '$lib/domains/agents/generated';
 
   interface Props {
-    mode: PermissionMode;
-    onModeChange: (mode: PermissionMode) => void;
+    mode: string;
+    /** The provider's modes, from its capabilities. */
+    options: PermissionModeOption[];
+    onModeChange: (mode: string) => void;
     disabled?: boolean;
     /** When true, permission has no effect (e.g. Ask agent mode). */
     inert?: boolean;
   }
 
-  let { mode, onModeChange, disabled = false, inert = false }: Props = $props();
+  let { mode, options, onModeChange, disabled = false, inert = false }: Props = $props();
 
-  const config = $derived(getPermissionModeConfig(mode));
+  // A mode the provider reports but doesn't list (a newer CLI's) shows under its own id.
+  const current = $derived(options.find((o) => o.id === mode));
   const isDisabled = $derived(disabled || inert);
 </script>
 
 <DropdownMenu.Root>
   <DropdownMenu.Trigger
     disabled={isDisabled}
-    title={inert ? 'Not applicable in Ask mode' : config.hint}
+    title={inert ? 'Not applicable in Ask mode' : current?.hint}
+    aria-label={`Permission mode: ${current?.label ?? mode}`}
     class={cn(
-      'inline-flex h-7 max-w-[96px] items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors',
-      mode === 'auto-accept-all'
+      'inline-flex h-7 max-w-[8.5rem] items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors',
+      current?.auto
         ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
         : 'border-border/80 bg-muted/40 text-muted-foreground hover:text-foreground',
       isDisabled && 'pointer-events-none opacity-40'
     )}
   >
-    {#if mode === 'auto-accept-all'}
+    {#if current?.auto}
       <Zap class="h-3 w-3 shrink-0" />
     {:else}
       <Shield class="h-3 w-3 shrink-0" />
     {/if}
-    <span class="truncate">{config.label}</span>
+    <span class="truncate">{current?.label ?? mode}</span>
     <ChevronDown class="h-3 w-3 shrink-0 opacity-60" />
   </DropdownMenu.Trigger>
-  <DropdownMenu.Content align="end" class="w-44 p-1">
-    <DropdownMenu.RadioGroup value={mode} onValueChange={(v) => onModeChange(v as PermissionMode)}>
-      {#each PERMISSION_MODES as m (m.value)}
-        <DropdownMenu.RadioItem value={m.value} class="rounded-md py-1.5 text-xs">
+  <DropdownMenu.Content align="end" class="w-56 p-1">
+    <DropdownMenu.RadioGroup value={mode} onValueChange={onModeChange}>
+      {#each options as o (o.id)}
+        <DropdownMenu.RadioItem value={o.id} class="rounded-md py-1.5 text-xs">
           {#snippet children({ checked: _checked })}
-            <span class="font-medium">{m.label}</span>
-            <span class="ml-1 text-xs text-muted-foreground">{m.hint}</span>
+            <span class="shrink-0 font-medium">{o.label}</span>
+            <span class="ml-1 text-xs text-muted-foreground">{o.hint}</span>
           {/snippet}
         </DropdownMenu.RadioItem>
       {/each}

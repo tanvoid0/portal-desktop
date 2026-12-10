@@ -25,7 +25,7 @@ use crate::domains::coder::types::ChatMessage;
 use crate::domains::threads::{AckStatus, CommandAck, Effect, Envelope, ThreadCommand, ThreadEffects, ThreadHub};
 use crate::events::{EventSink, EventSinkExt};
 
-use super::backend::{AgentBackend, BackendModel, RunControl, StartParams};
+use super::backend::{check_model, AgentBackend, BackendModel, ProviderCapabilities, RunControl, StartParams};
 use super::claude_code::ClaudeCodeBackend;
 use super::entities::{agent_event, agent_message, agent_session};
 use super::events::AgentEvent;
@@ -177,7 +177,7 @@ struct FeedRow {
 /// Streaming/diagnostic events that would drown the feed (stored as
 /// `{"type":"<tag>",...}` — serde's internal tag is serialized first and
 /// `serde_json::to_string` is compact, so `LIKE '{"type":"<tag>"%'` is exact).
-const FEED_NOISE: [&str; 4] = ["text_delta", "thinking_delta", "raw", "usage"];
+const FEED_NOISE: [&str; 5] = ["text_delta", "thinking_delta", "raw", "usage", "permission_mode_changed"];
 
 /// One (UTC day, model) cell of token/cost usage. Tokens exclude cache
 /// traffic (`cache_tokens` = cache read + creation) so the chart isn't
@@ -241,7 +241,7 @@ pub struct AgentSessionDetail {
 }
 
 struct RunEntry {
-    control: Box<dyn RunControl>,
+    control: Arc<dyn RunControl>,
     ring: VecDeque<AgentEventSeq>,
     /// Monotonic per-run counter shared by `agent_messages.seq` and
     /// `agent_events.seq` — only needs to be strictly increasing within a
@@ -296,10 +296,28 @@ impl Drop for StartGuard<'_> {
     }
 }
 
+fn all_backends() -> Vec<Arc<dyn AgentBackend>> {
+    vec![Arc::new(ClaudeCodeBackend), Arc::new(super::codex::CodexBackend), Arc::new(super::cursor::CursorBackend)]
+}
+
+/// What an agent backend offers; `None` for an id that is not one.
+pub fn capabilities_for(backend_id: &str) -> Option<ProviderCapabilities> {
+    all_backends().iter().find(|b| b.id() == backend_id).map(|b| b.capabilities())
+}
+
+/// Empty = the backend's own default. Anything else must be a mode it lists, so a caller
+/// (a paired phone included) can't ask for one the UI never offers.
+fn check_mode(caps: &ProviderCapabilities, mode: &str) -> Result<(), String> {
+    if mode.is_empty() || caps.offers_mode(mode) {
+        return Ok(());
+    }
+    Err(format!("this provider has no '{mode}' permission mode"))
+}
+
 impl AgentRunService {
     pub fn new(db: Arc<DatabaseManager>) -> Self {
         Self {
-            backends: vec![Arc::new(ClaudeCodeBackend), Arc::new(super::codex::CodexBackend), Arc::new(super::cursor::CursorBackend)],
+            backends: all_backends(),
             runs: Mutex::new(HashMap::new()),
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_RUNS)),
             sink: Mutex::new(None),
@@ -370,6 +388,8 @@ impl AgentRunService {
         let backend = self
             .find_backend(backend_id)
             .ok_or_else(|| format!("unknown backend '{backend_id}'"))?;
+        check_mode(&backend.capabilities(), &params.permission_mode)?;
+        check_model(params.model.as_deref().unwrap_or_default().trim())?;
         // Held for the run's lifetime via the pump task below, so a run that
         // never gets cancelled still frees its slot once the process exits.
         let permit = Arc::clone(&self.semaphore)
@@ -388,7 +408,7 @@ impl AgentRunService {
         self.runs.lock().await.insert(
             run_id.clone(),
             RunEntry {
-                control,
+                control: Arc::from(control),
                 ring: VecDeque::new(),
                 next_seq: if has_prompt { 1 } else { 0 },
                 exited: false,
@@ -479,13 +499,21 @@ impl AgentRunService {
             _ => (row, backend_session_id),
         };
 
+        // The mode the thread was last in, where the backend still offers it.
+        let permission_mode = match self.thread_hub.get() {
+            Some(hub) => hub.snapshot(session_id).await.ok().flatten().and_then(|s| s.state.permission_mode),
+            None => None,
+        }
+        .filter(|m| backend.capabilities().offers_mode(m))
+        .unwrap_or_default();
+
         let params = StartParams {
             cwd: row.cwd.clone(),
             model: row.model.clone(),
             prompt: text.clone(),
             resume_session_id: Some(backend_session_id),
             task_id: row.task_id.clone(),
-            permission_mode: "manual".to_string(),
+            permission_mode,
             // Same as `agents_start_run` post-#546: a real `claude` session,
             // not an isolated one — resuming should see the same governance
             // the original run did.
@@ -533,7 +561,7 @@ impl AgentRunService {
         self.runs.lock().await.insert(
             session_id.to_string(),
             RunEntry {
-                control,
+                control: Arc::from(control),
                 ring: VecDeque::new(),
                 next_seq: seq + 1,
                 exited: false,
@@ -761,6 +789,56 @@ impl AgentRunService {
         };
         self.persist_message(run_id, seq, "user", &text, None).await;
         Ok(())
+    }
+
+    /// A run's control handle, out of the `runs` lock: a CLI can take seconds to answer.
+    async fn live_control(&self, run_id: &str) -> Option<Arc<dyn RunControl>> {
+        self.runs.lock().await.get(run_id).filter(|e| !e.exited).map(|e| Arc::clone(&e.control))
+    }
+
+    async fn session_row(&self, run_id: &str) -> Result<(agent_session::Model, ProviderCapabilities), String> {
+        let row = agent_session::Entity::find_by_id(run_id.to_string())
+            .one(self.db.get_connection())
+            .await
+            .map_err(|e| format!("agents: load session failed: {e}"))?
+            .ok_or("session not found")?;
+        let backend = self
+            .find_backend(&row.backend_id)
+            .ok_or_else(|| format!("unknown backend '{}'", row.backend_id))?;
+        Ok((row, backend.capabilities()))
+    }
+
+    /// A live CLI switches first, so the log never shows a mode it refused. An ended run
+    /// only records it: the next resume starts in it.
+    pub async fn set_permission_mode(&self, run_id: &str, mode: String, actor: &str, command_id: Option<String>) -> Result<(), String> {
+        let (_, caps) = self.session_row(run_id).await?;
+        if !caps.offers_mode(&mode) {
+            return Err(format!("this provider has no '{mode}' permission mode"));
+        }
+        if let Some(control) = self.live_control(run_id).await {
+            control.set_permission_mode(&mode).await?;
+        }
+        self.command(run_id, ThreadCommand::SetPermissionMode { mode }, actor, command_id).await
+    }
+
+    /// `None` (or blank) = the provider's default. Same order as `set_permission_mode`.
+    pub async fn set_model(&self, run_id: &str, model: Option<String>, actor: &str, command_id: Option<String>) -> Result<(), String> {
+        let model = model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+        let (row, caps) = self.session_row(run_id).await?;
+        if !caps.model_switch {
+            return Err("this provider's model is fixed once a thread starts".into());
+        }
+        check_model(model.as_deref().unwrap_or_default())?;
+        if let Some(control) = self.live_control(run_id).await {
+            control.set_model(model.as_deref()).await?;
+        }
+        // A resume starts on the row's model.
+        let mut am: agent_session::ActiveModel = row.into();
+        am.model = Set(model.clone());
+        am.update(self.db.get_connection())
+            .await
+            .map_err(|e| format!("agents: persist model failed: {e}"))?;
+        self.command(run_id, ThreadCommand::SetModel { model, llm_provider: None }, actor, command_id).await
     }
 
     pub async fn cancel(&self, run_id: &str) -> Result<(), String> {
@@ -1513,7 +1591,7 @@ mod tests {
         svc.runs.lock().await.insert(
             "sess-1".to_string(),
             RunEntry {
-                control: Box::new(FakeControl),
+                control: Arc::new(FakeControl),
                 ring: VecDeque::new(),
                 next_seq: 1,
                 exited: false,
@@ -1923,7 +2001,7 @@ mod tests {
         let calls = Arc::new(std::sync::Mutex::new(Calls::default()));
         svc.runs.lock().await.insert(
             "run-1".into(),
-            RunEntry { control: Box::new(RecControl(calls.clone())), ring: VecDeque::new(), next_seq: 1, exited: false, start: None },
+            RunEntry { control: Arc::new(RecControl(calls.clone())), ring: VecDeque::new(), next_seq: 1, exited: false, start: None },
         );
         (svc, hub, calls, dir)
     }
@@ -2013,6 +2091,44 @@ mod tests {
         let texts: Vec<_> = snap.messages.iter().map(|m| m.content.clone().unwrap_or_default()).collect();
         assert_eq!(texts, ["a"], "the removed message never started");
         let _ = calls;
+    }
+
+    /// A mode or model the backend refused, or never offers, must not reach the log.
+    #[tokio::test]
+    async fn a_refused_mode_or_model_is_not_recorded() {
+        let (svc, hub, _calls, _dir) = hub_service().await;
+        feed(&hub, vec![AgentEvent::SessionStarted { session_id: "b".into() }]);
+        let state = || async { hub.snapshot("run-1").await.unwrap().unwrap().state };
+        let before = state().await.meta.model;
+
+        // Never offered: refused before the CLI hears of it.
+        let err = svc.set_permission_mode("run-1", "bypassPermissions".into(), "local", None).await.unwrap_err();
+        assert!(err.contains("bypassPermissions"), "{err}");
+        let err = svc.set_model("run-1", Some("x&calc".into()), "local", None).await.unwrap_err();
+        assert!(err.contains("not a model id"), "{err}");
+        // Offered, but this live run's control refuses (`RecControl` keeps the trait default).
+        assert!(svc.set_permission_mode("run-1", "plan".into(), "local", None).await.is_err());
+        assert!(svc.set_model("run-1", Some("opus".into()), "local", None).await.is_err());
+        assert_eq!(state().await.permission_mode, None);
+        assert_eq!(state().await.meta.model, before);
+
+        // Ended: nothing to ask, so it is kept for the resume.
+        svc.runs.lock().await.get_mut("run-1").unwrap().exited = true;
+        svc.set_permission_mode("run-1", "plan".into(), "local", None).await.unwrap();
+        svc.set_model("run-1", Some("opus".into()), "local", None).await.unwrap();
+        assert_eq!(state().await.permission_mode.as_deref(), Some("plan"));
+        assert_eq!(state().await.meta.model.as_deref(), Some("opus"));
+        let (row, _) = svc.session_row("run-1").await.unwrap();
+        assert_eq!(row.model.as_deref(), Some("opus"));
+    }
+
+    #[test]
+    fn a_run_starts_only_in_a_mode_its_backend_lists() {
+        let claude = capabilities_for("claude-code").unwrap();
+        assert!(check_mode(&claude, "").is_ok() && check_mode(&claude, "plan").is_ok());
+        assert!(check_mode(&claude, "bypassPermissions").is_err());
+        assert!(check_mode(&capabilities_for("codex").unwrap(), "bypassPermissions").is_err());
+        assert!(capabilities_for("portal").is_none());
     }
 
     /// An empty prompt would open a turn nothing closes (Codex emits no TurnDone for it).

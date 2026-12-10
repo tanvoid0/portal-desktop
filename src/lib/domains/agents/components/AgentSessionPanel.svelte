@@ -20,7 +20,7 @@
   import type { ProviderSeed } from '$lib/domains/coder/services/threadActions.js';
   import type { ProviderOption } from '$lib/config/agents-tabs';
   import AgentSessionTimeline from './AgentSessionTimeline.svelte';
-  import { agentCapabilities } from '$lib/domains/coder/config/capabilities.js';
+  import { capabilitiesQuery, NO_CAPABILITIES } from '$lib/domains/coder/config/capabilities.js';
   import { threadStore } from '$lib/domains/threads/state/threadStore.svelte';
   import { agentRuns } from '../state/agentRuns.svelte.js';
   import { agentBackendsQuery, agentSessionQuery } from '../queries/agentsQueries.js';
@@ -70,9 +70,12 @@
 
   let starting = $state(false);
   let draft = $state('');
-  // Launch settings for a new run; the model is fixed once the run starts (QA-085).
+  // Launch settings for a new run; a started thread keeps its own model and mode.
   let cwd = $state(untrack(() => initialCwd) ?? '');
   let modelName = $state('');
+  let launchMode = $state<string | null>(null);
+  /** A model or mode switch the CLI has not answered yet. */
+  let switching = $state(false);
   let scrollViewport = $state<HTMLElement | null>(null);
   let pinnedToBottom = $state(true);
 
@@ -86,10 +89,16 @@
     draft = sessionId ? '' : (initialPrompt ?? '');
     if (!sessionId && initialCwd) cwd = initialCwd;
     if (!sessionId && initialModel) modelName = initialModel;
+    launchMode = null;
     feedView = 'transcript';
   });
 
-  const caps = $derived(agentCapabilities(backendId));
+  const capsQuery = createQuery(() => capabilitiesQuery(backendId));
+  const caps = $derived(capsQuery.data ?? NO_CAPABILITIES);
+  $effect(() => {
+    if (capsQuery.error) toast.error(`Could not read what this agent offers: ${capsQuery.error}`);
+  });
+  const defaultMode = $derived(caps.permission_modes[0]?.id);
   // `agentRuns.attach` holds the thread subscription; null until the first snapshot lands.
   const thread = $derived(sessionId ? threadStore.view(sessionId) : null);
   // A pending approval pauses the turn: `running` stays false so its buttons are live (QA-110).
@@ -147,7 +156,8 @@
         cwd.trim(),
         prompt,
         modelName.trim() || null,
-        taskId
+        taskId,
+        launchMode
       );
       draft = '';
       onStarted(id);
@@ -168,6 +178,19 @@
         model: c.model,
         llmProvider: c.llmProvider,
       });
+  }
+
+  // The chip and the picker follow the thread, so a refused switch leaves them as they were.
+  async function switchTo(change: (id: string) => Promise<void>) {
+    if (!sessionId) return;
+    switching = true;
+    try {
+      await change(sessionId);
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      switching = false;
+    }
   }
 
   async function removeQueued(index: number) {
@@ -235,12 +258,14 @@
               placeholder="What should the agent do?"
               disabled={starting}
               queue={caps.queue}
+              permissionModes={caps.permission_modes}
+              permissionMode={launchMode ?? defaultMode}
+              onPermissionModeChange={(m) => (launchMode = m)}
               workspaceRoot={cwd}
               class="px-0 pb-0"
             >
               {#snippet model()}
-                <!-- Launch-only: chosen here, fixed for the run. A backend with no enumerable
-                     model list takes a typed id so the user isn't stuck on its default. -->
+                <!-- A backend takes a typed id too, so the user isn't stuck on its list. -->
                 <ProviderModelPicker
                   value={{ provider: backendId, llmProvider: null, model: modelName || null }}
                   providers={onSwitchProvider ? providers : []}
@@ -259,7 +284,9 @@
       {running}
       statusLabel={ended ? 'Ended' : running ? 'Running' : (detail?.session.status ?? '…')}
       meta={detail
-        ? `${detail.session.backend_id}${detail.session.model ? ` · ${detail.session.model}` : ''}`
+        ? [detail.session.backend_id, thread ? thread.meta.model : detail.session.model]
+            .filter(Boolean)
+            .join(' · ')
         : undefined}
       costUsd={caps.cost ? (thread?.usage.total_cost_usd ?? null) : null}
       workspaceRoot={detail?.session.cwd ?? ''}
@@ -302,14 +329,14 @@
             {running}
             error={thread?.error}
             pending={firstPending}
-            showRemember={caps.rememberRule}
+            showRemember={caps.remember_rule}
             onDecision={(approve) =>
               firstPending && agentRuns.decide(sessionId ?? '', firstPending.call_id, approve)}
           />
           {#each extraPending as approval (approval.call_id)}
             <ApprovalBanner
               pending={approval}
-              showRemember={caps.rememberRule}
+              showRemember={caps.remember_rule}
               onDecision={(approve) => agentRuns.decide(sessionId ?? '', approval.call_id, approve)}
             />
           {/each}
@@ -332,8 +359,22 @@
         onRemoveQueued={removeQueued}
         workspaceRoot={detail?.session.cwd ?? ''}
         queue={caps.queue}
+        permissionModes={caps.permission_modes}
+        permissionMode={thread?.permissionMode ?? defaultMode}
+        onPermissionModeChange={(m) => switchTo((id) => agentRuns.setPermissionMode(id, m))}
         class="pt-0"
-      />
+      >
+        {#snippet model()}
+          {#if caps.model_switch && thread}
+            <ProviderModelPicker
+              value={{ provider: backendId, llmProvider: null, model: thread.meta.model }}
+              providers={[]}
+              disabled={switching}
+              onPick={(c) => switchTo((id) => agentRuns.setModel(id, c.model))}
+            />
+          {/if}
+        {/snippet}
+      </CoderComposer>
     </div>
   {/if}
 </div>

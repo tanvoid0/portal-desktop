@@ -321,6 +321,7 @@
       ],
       "error": null,
       "backend_session_id": "sess",
+      "permission_mode": null,
       "last_seq": 16
     },
     "partial_text": "",

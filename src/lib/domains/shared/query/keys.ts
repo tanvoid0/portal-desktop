@@ -66,6 +66,9 @@ export const queryKeys = {
     feed: (backendId: string) => ['agents', 'events', backendId] as const,
     analytics: (backendId: string) => ['agents', 'analytics', backendId] as const,
   },
+  coder: {
+    capabilities: (provider: string) => ['coder', 'capabilities', provider] as const,
+  },
   threads: {
     list: ['threads', 'list'] as const,
   },

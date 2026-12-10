@@ -429,6 +429,14 @@ fn tool_event(v: &Value) -> Option<AgentEvent> {
 mod tests {
     use super::*;
 
+    /// Print mode can't ask, so there is no mode to pick; the model is a launch flag.
+    #[test]
+    fn capabilities_are_launch_only() {
+        let caps = CursorBackend.capabilities();
+        assert!(caps.permission_modes.is_empty() && !caps.model_switch);
+        assert!(caps.queue && caps.end_run);
+    }
+
     fn replay(lines: &[Value]) -> (Vec<AgentEvent>, Option<String>) {
         let mut chat = None;
         let ev = lines

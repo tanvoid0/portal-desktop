@@ -6,8 +6,16 @@ use std::sync::Arc;
 
 use tauri::State;
 
-use super::{ThreadEventsPage, ThreadHub, ThreadSnapshot, ThreadSummary};
+use super::{capabilities_for, ThreadEventsPage, ThreadHub, ThreadSnapshot, ThreadSummary};
+use portal_core::domains::agents::ProviderCapabilities;
 use crate::rpc::{Caller, THREAD_READ_CAP};
+
+/// What a provider (`portal`, `claude-code`, …) offers. Nothing of any thread's, so it
+/// needs no transcript cap.
+#[portal_rpc_macro::rpc(cap = "coder")]
+pub async fn coder_capabilities(provider: String) -> Result<ProviderCapabilities, String> {
+    capabilities_for(&provider).ok_or_else(|| format!("unknown provider '{provider}'"))
+}
 
 #[portal_rpc_macro::rpc(cap = "coder")]
 pub async fn coder_thread_list(

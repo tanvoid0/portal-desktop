@@ -7,6 +7,7 @@
 //! the SQLite row to `coder_chat_threads` on the platform.
 
 pub mod agent_mode;
+pub mod capabilities;
 pub mod diff;
 pub mod entities;
 pub mod git_commit;

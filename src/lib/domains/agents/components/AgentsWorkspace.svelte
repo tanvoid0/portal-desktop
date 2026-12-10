@@ -20,6 +20,7 @@
   import { afterNavigate, goto, replaceState } from '$app/navigation';
   import { Button } from '$lib/components/ui/button';
   import { Tabs, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
+  import { createQuery } from '@tanstack/svelte-query';
   import { toast } from '$lib/utils/toast';
   import CoderSessionList from '$lib/domains/coder/components/CoderSessionList.svelte';
   import PanelRightOpen from '~icons/fa6-solid/table-columns';
@@ -27,7 +28,7 @@
   import CoderWorkspacePanel from '$lib/domains/coder/components/CoderWorkspacePanel.svelte';
   import CoderWorkspaceSidebar from '$lib/domains/coder/components/CoderWorkspaceSidebar.svelte';
   import CoderShell from '$lib/domains/coder/components/CoderShell.svelte';
-  import { agentCapabilities } from '$lib/domains/coder/config/capabilities.js';
+  import { capabilitiesQuery, NO_CAPABILITIES } from '$lib/domains/coder/config/capabilities.js';
   import { provideCoderWorkspace } from '$lib/domains/coder/state/coderWorkspaceStore.svelte.js';
   import { UnifiedThreads } from '$lib/domains/coder/state/unifiedThreads.svelte.js';
   import {
@@ -48,7 +49,8 @@
 
   let { backendId }: Props = $props();
 
-  const caps = $derived(agentCapabilities(backendId));
+  const capsQuery = createQuery(() => capabilitiesQuery(backendId));
+  const caps = $derived(capsQuery.data ?? NO_CAPABILITIES);
   let sidebarOpen = $state(false);
   let feedView = $state<'transcript' | 'timeline'>('transcript');
   let prefillCwd = $state<string | undefined>(page.url.searchParams.get('cwd') ?? undefined);
@@ -161,7 +163,7 @@
       </TabsList>
     </Tabs>
   {/if}
-  {#if focusedId && caps.endRun && !agentRuns.isEnded(focusedId)}
+  {#if focusedId && caps.end_run && !agentRuns.isEnded(focusedId)}
     <Button size="sm" variant="outline" class="h-8" onclick={endRun}>End run</Button>
   {/if}
   {#if cwd}
@@ -190,7 +192,7 @@
     runningThreadIds={unified.working}
     pinWorking
     showOverview={unified.overview}
-    showRulesFooter={caps.rememberRule}
+    showRulesFooter={caps.remember_rule}
     onThreadClick={openRow}
     onLaunchWorkspace={(t) => newRun(t.workspace_root)}
     onCreateNew={() => newRun()}
@@ -229,7 +231,7 @@
     threadId={focusedId}
     workspaceRoot={cwd}
     workspaceName={cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''}
-    agentChanges={caps.agentChanges}
+    agentChanges={caps.agent_changes}
   />
 {/snippet}
 

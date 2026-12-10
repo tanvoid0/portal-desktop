@@ -118,6 +118,13 @@ export function foldTimelineEvents(rows: AgentEventRow[]): TimelineItem[] {
             e.total_cost_usd != null ? `Total cost: $${e.total_cost_usd.toFixed(4)}` : undefined,
         });
         break;
+      case 'permission_mode_changed':
+        items.push({
+          id: row.id,
+          created_at: row.created_at,
+          label: `Permission mode: ${e.mode}`,
+        });
+        break;
       case 'turn_done':
         items.push({ id: row.id, created_at: row.created_at, label: 'Turn finished' });
         break;

@@ -34,7 +34,9 @@ use tokio::sync::{mpsc::UnboundedSender, oneshot, Mutex};
 
 use crate::process_ext::NoWindowExt;
 
-use super::backend::{AgentBackend, BackendModel, RunControl, StartParams};
+use super::backend::{
+    AgentBackend, BackendModel, PermissionModeOption, ProviderCapabilities, RunControl, StartParams,
+};
 use super::events::AgentEvent;
 use super::process;
 
@@ -42,6 +44,14 @@ use super::process;
 /// replies with "no decision" (Claude Code then auto-denies — headless has no
 /// terminal to fall through to). Mirrors `permission-relay.js`'s `HOLD_MS`.
 const PERMISSION_HOLD: Duration = Duration::from_secs(300);
+
+/// How long a `control_request` may go unanswered.
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The launch flag calls the ask-first mode `manual`; the CLI reports and takes `default`
+/// over stream-json. `manual` everywhere on our side.
+const ASK_MODE: &str = "manual";
+const ASK_MODE_WIRE: &str = "default";
 
 pub struct ClaudeCodeBackend;
 
@@ -60,11 +70,34 @@ impl AgentBackend for ClaudeCodeBackend {
     }
 
     async fn list_models(&self) -> Vec<BackendModel> {
-        // ponytail: the CLI has no "list models" command; the launcher's
-        // model field is free text (alias like "sonnet"/"opus"/"fable" or a
-        // full name) and empty means "claude's own default". Add a real list
-        // if/when the CLI exposes one.
-        Vec::new()
+        // ponytail: the CLI's aliases, each "the latest of that family"; the picker also
+        // takes a typed id. The `initialize` control reply lists every model, at the cost
+        // of a CLI start (~2 s).
+        [("opus", "Opus"), ("fable", "Fable"), ("sonnet", "Sonnet"), ("haiku", "Haiku")]
+            .map(|(id, label)| BackendModel {
+                id: id.into(),
+                label: label.into(),
+            })
+            .into()
+    }
+
+    /// Checked against CLI 2.1.333. Not listed: `bypassPermissions`, which the CLI refuses
+    /// to switch to unless it was launched with permission checks off.
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            permission_modes: vec![
+                PermissionModeOption::new(ASK_MODE, "Ask", "Ask before edits and commands", false),
+                PermissionModeOption::new(
+                    "acceptEdits",
+                    "Accept edits",
+                    "Edit files without asking",
+                    true,
+                ),
+                PermissionModeOption::new("plan", "Plan", "Read and plan, change nothing", false),
+            ],
+            model_switch: true,
+            ..ProviderCapabilities::cli()
+        }
     }
 
     async fn start(
@@ -109,7 +142,7 @@ impl AgentBackend for ClaudeCodeBackend {
         // its own internal "known-safe" fast-path before the hook relay or
         // this mode get a say (QA-125, confirmed not fixable from here).
         let permission_mode = if params.permission_mode.is_empty() {
-            "manual"
+            ASK_MODE
         } else {
             params.permission_mode.as_str()
         };
@@ -162,6 +195,7 @@ impl AgentBackend for ClaudeCodeBackend {
         // apart from "claude died on its own" when deciding whether a silent
         // exit deserves its stderr surfaced.
         let killed = Arc::new(AtomicBool::new(false));
+        let controls: ControlMap = Arc::default();
 
         // Captured in full (rather than drained and discarded) so a run that
         // dies before emitting anything can still tell the caller why —
@@ -178,6 +212,7 @@ impl AgentBackend for ClaudeCodeBackend {
             let events_tx = events_tx.clone();
             let child = Arc::clone(&child);
             let killed = Arc::clone(&killed);
+            let controls = Arc::clone(&controls);
             tokio::spawn(async move {
                 // Dropped at the end of this task — i.e. once the run is
                 // over — regardless of which branch below gets there.
@@ -185,6 +220,7 @@ impl AgentBackend for ClaudeCodeBackend {
                 let mut lines = BufReader::new(stdout).lines();
                 let mut subagent_ids: HashSet<String> = HashSet::new();
                 let mut any_event = false;
+                let mut last_mode = None;
                 loop {
                     match lines.next_line().await {
                         Ok(Some(line)) => {
@@ -195,7 +231,17 @@ impl AgentBackend for ClaudeCodeBackend {
                             let Ok(event) = serde_json::from_str::<Value>(line) else {
                                 continue; // non-JSON line on a stream-json stream
                             };
+                            if settle_control(&event, &controls) {
+                                continue;
+                            }
                             for e in parse_stream_json_line(&event, &mut subagent_ids) {
+                                // The CLI repeats its mode at the start of every turn.
+                                if let AgentEvent::PermissionModeChanged { mode } = &e {
+                                    if last_mode.as_ref() == Some(mode) {
+                                        continue;
+                                    }
+                                    last_mode = Some(mode.clone());
+                                }
                                 any_event = true;
                                 if events_tx.send(e).is_err() {
                                     break;
@@ -206,6 +252,8 @@ impl AgentBackend for ClaudeCodeBackend {
                         Err(_) => break,
                     }
                 }
+                // Nobody is left to answer: fail the waiters now, not on their timeout.
+                controls.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 // A run that produced nothing and wasn't killed by us died on
                 // its own (bad flag, auth, model) — surface claude's stderr
                 // instead of leaving the caller with a silently empty run.
@@ -235,18 +283,46 @@ impl AgentBackend for ClaudeCodeBackend {
             stdin,
             child,
             pending,
+            controls,
             events_tx,
             killed,
         }))
     }
 }
 
+/// `control_request`s awaiting their `control_response`, by request id.
+type ControlMap =
+    Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<Result<(), String>>>>>;
+
 struct ClaudeCodeRun {
     stdin: Arc<Mutex<ChildStdin>>,
     child: Arc<Mutex<Child>>,
     pending: PendingMap,
+    controls: ControlMap,
     events_tx: UnboundedSender<AgentEvent>,
     killed: Arc<AtomicBool>,
+}
+
+impl ClaudeCodeRun {
+    /// Sends a `control_request` and waits for the CLI's verdict.
+    async fn control(&self, request: Value) -> Result<(), String> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let (tx, rx) = oneshot::channel();
+        let controls = || self.controls.lock().unwrap_or_else(|e| e.into_inner());
+        controls().insert(id.clone(), tx);
+        let line = json!({ "type": "control_request", "request_id": id, "request": request });
+        let written = write_line(&mut *self.stdin.lock().await, &line).await;
+        let result = match written {
+            Err(e) => Err(e),
+            Ok(()) => match tokio::time::timeout(CONTROL_TIMEOUT, rx).await {
+                Ok(Ok(verdict)) => verdict,
+                Ok(Err(_)) => Err("claude exited".into()),
+                Err(_) => Err("claude did not answer".into()),
+            },
+        };
+        controls().remove(&id);
+        result
+    }
 }
 
 #[async_trait]
@@ -297,6 +373,17 @@ impl RunControl for ClaudeCodeRun {
         // loop breaks on the first one and ignores the second.
         let _ = self.events_tx.send(AgentEvent::Exited { code: None });
         Ok(())
+    }
+
+    async fn set_permission_mode(&self, mode: &str) -> Result<(), String> {
+        let mode = if mode == ASK_MODE { ASK_MODE_WIRE } else { mode };
+        self.control(json!({ "subtype": "set_permission_mode", "mode": mode }))
+            .await
+    }
+
+    async fn set_model(&self, model: Option<&str>) -> Result<(), String> {
+        self.control(json!({ "subtype": "set_model", "model": model.unwrap_or("default") }))
+            .await
     }
 }
 
@@ -494,6 +581,31 @@ fn tool_result_text(content: Option<&Value>) -> String {
     }
 }
 
+/// Hands a `control_response` to the request waiting for it. False when the line is not
+/// one, or nobody waits (an `interrupt` is fire-and-forget).
+fn settle_control(event: &Value, controls: &ControlMap) -> bool {
+    if event.get("type").and_then(Value::as_str) != Some("control_response") {
+        return false;
+    }
+    let response = &event["response"];
+    let id = response["request_id"].as_str().unwrap_or("");
+    let Some(tx) = controls.lock().unwrap_or_else(|e| e.into_inner()).remove(id) else {
+        return false;
+    };
+    let _ = tx.send(match response["subtype"].as_str() {
+        Some("success") => Ok(()),
+        _ => Err(response["error"].as_str().unwrap_or("claude refused").to_string()),
+    });
+    true
+}
+
+/// The mode a `system` line reports, in our vocabulary.
+fn permission_mode_event(event: &Value) -> Option<AgentEvent> {
+    let mode = event.get("permissionMode")?.as_str()?;
+    let mode = if mode == ASK_MODE_WIRE { ASK_MODE } else { mode };
+    Some(AgentEvent::PermissionModeChanged { mode: mode.into() })
+}
+
 /// Normalizes one stream-json line into zero or more [`AgentEvent`]s.
 /// `subagent_ids` tracks `Agent`-tool dispatches so their matching
 /// `tool_result` becomes `SubagentFinished` instead of a plain `ToolResult`.
@@ -507,6 +619,13 @@ fn parse_stream_json_line(event: &Value, subagent_ids: &mut HashSet<String>) -> 
                     session_id: sid.to_string(),
                 });
             }
+            out.extend(permission_mode_event(event));
+        }
+        Some("system")
+            if event.get("subtype").and_then(Value::as_str) == Some("status")
+                && event.get("permissionMode").is_some() =>
+        {
+            out.extend(permission_mode_event(event));
         }
         Some("stream_event") => {
             let parent = event
@@ -669,6 +788,47 @@ fn parse_stream_json_line(event: &Value, subagent_ids: &mut HashSet<String>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capabilities_list_only_what_the_cli_switches_to() {
+        let caps = ClaudeCodeBackend.capabilities();
+        let modes: Vec<_> = caps.permission_modes.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(modes, ["manual", "acceptEdits", "plan"], "the default comes first");
+        assert!(!caps.offers_mode("bypassPermissions"));
+        assert!(caps.model_switch && caps.queue && caps.end_run);
+        assert!(!caps.agent_modes && !caps.agent_changes && !caps.edit_rerun);
+    }
+
+    #[test]
+    fn the_cli_reports_its_permission_mode_in_our_words() {
+        let mut ids = HashSet::new();
+        let mode_of = |events: Vec<AgentEvent>| {
+            events.into_iter().find_map(|e| match e {
+                AgentEvent::PermissionModeChanged { mode } => Some(mode),
+                _ => None,
+            })
+        };
+        let init = json!({"type":"system","subtype":"init","session_id":"s","permissionMode":"default"});
+        assert_eq!(mode_of(parse_stream_json_line(&init, &mut ids)).as_deref(), Some("manual"));
+        let status = json!({"type":"system","subtype":"status","status":null,"permissionMode":"plan"});
+        assert_eq!(mode_of(parse_stream_json_line(&status, &mut ids)).as_deref(), Some("plan"));
+        let other = json!({"type":"system","subtype":"status","status":"compacting"});
+        assert!(matches!(parse_stream_json_line(&other, &mut ids)[..], [AgentEvent::Raw { .. }]));
+    }
+
+    #[test]
+    fn a_control_response_settles_only_its_own_request() {
+        let controls: ControlMap = Arc::default();
+        let (tx, mut rx) = oneshot::channel();
+        controls.lock().unwrap().insert("r1".into(), tx);
+        let reply = |id: &str| {
+            json!({"type":"control_response","response":{"subtype":"error","request_id":id,"error":"Model 'x' not found"}})
+        };
+        assert!(!settle_control(&reply("other"), &controls));
+        assert!(!settle_control(&json!({"type":"result"}), &controls));
+        assert!(settle_control(&reply("r1"), &controls));
+        assert_eq!(rx.try_recv().unwrap(), Err("Model 'x' not found".to_string()));
+    }
 
     #[test]
     fn tool_use_agent_marks_subagent_started_and_its_result_finishes_it() {

@@ -15,5 +15,6 @@ pub mod process;
 pub mod service;
 pub mod transcripts;
 
+pub use backend::ProviderCapabilities;
 pub use events::AgentEvent;
-pub use service::AgentRunService;
+pub use service::{capabilities_for, AgentRunService};

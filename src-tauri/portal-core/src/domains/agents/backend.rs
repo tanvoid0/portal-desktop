@@ -20,6 +20,78 @@ pub struct BackendModel {
     pub label: String,
 }
 
+/// One permission mode a provider offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../../src/lib/domains/agents/generated/")]
+pub struct PermissionModeOption {
+    /// Sent back verbatim to set it.
+    pub id: String,
+    pub label: String,
+    pub hint: String,
+    /// Acts without asking first, so the UI marks it.
+    pub auto: bool,
+}
+
+impl PermissionModeOption {
+    pub fn new(id: &str, label: &str, hint: &str, auto: bool) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            hint: hint.into(),
+            auto,
+        }
+    }
+}
+
+/// What a provider really offers. The UI shows a control only where this says so, and
+/// never branches on the provider's name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../../src/lib/domains/agents/generated/")]
+pub struct ProviderCapabilities {
+    pub agent_modes: bool,
+    /// Default first, switchable mid-thread; empty = the provider gives no choice.
+    pub permission_modes: Vec<PermissionModeOption>,
+    /// The model can change after the thread has started.
+    pub model_switch: bool,
+    pub queue: bool,
+    pub context_usage: bool,
+    pub cost: bool,
+    pub agent_changes: bool,
+    pub edit_rerun: bool,
+    pub retry: bool,
+    pub sub_agents: bool,
+    pub timeline: bool,
+    pub end_run: bool,
+    pub remember_rule: bool,
+}
+
+impl ProviderCapabilities {
+    /// What every agent CLI has; an adapter adds the rest.
+    pub fn cli() -> Self {
+        Self {
+            queue: true,
+            cost: true,
+            timeline: true,
+            end_run: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn offers_mode(&self, mode: &str) -> bool {
+        self.permission_modes.iter().any(|m| m.id == mode)
+    }
+}
+
+/// A model id lands on the CLI's command line (`cmd /C` on Windows), so it may hold
+/// nothing a shell reads.
+pub fn check_model(id: &str) -> Result<(), String> {
+    let ok = |c: char| c.is_ascii_alphanumeric() || "._:-/@[]".contains(c);
+    if id.starts_with('-') || !id.chars().all(ok) {
+        return Err(format!("'{id}' is not a model id"));
+    }
+    Ok(())
+}
+
 /// Inputs for starting one run.
 #[derive(Debug, Clone, Default)]
 pub struct StartParams {
@@ -51,6 +123,10 @@ pub trait AgentBackend: Send + Sync {
     /// Is the backend's CLI reachable on this machine right now?
     async fn detect(&self) -> bool;
     async fn list_models(&self) -> Vec<BackendModel>;
+    /// What this CLI really supports; the default is the set every CLI has.
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities::cli()
+    }
     /// Start a run. Normalized events stream out on `events_tx` as they
     /// happen — the caller (the run service) owns fanning them out and
     /// buffering them; the backend only ever produces [`AgentEvent`]s.
@@ -71,4 +147,27 @@ pub trait RunControl: Send + Sync {
     async fn interrupt(&self) -> Result<(), String>;
     /// End the run outright.
     async fn kill(&self) -> Result<(), String>;
+    /// Switch a live run's permission mode; only asked for a mode `capabilities` lists.
+    async fn set_permission_mode(&self, _mode: &str) -> Result<(), String> {
+        Err("this provider can't switch its permission mode mid-thread".into())
+    }
+    /// Switch a live run's model (`None` = the provider's default), from the next turn on.
+    async fn set_model(&self, _model: Option<&str>) -> Result<(), String> {
+        Err("this provider can't switch its model mid-thread".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_ids_hold_nothing_a_shell_reads() {
+        for ok in ["opus", "claude-opus-5-5[1m]", "us.anthropic.claude-x-v1:0", "a/b@c"] {
+            assert!(check_model(ok).is_ok(), "{ok}");
+        }
+        for bad in ["x&calc", "a b", "--settings", "x|y", "%PATH%", "x\"y"] {
+            assert!(check_model(bad).is_err(), "{bad}");
+        }
+    }
 }

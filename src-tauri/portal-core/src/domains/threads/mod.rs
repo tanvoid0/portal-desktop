@@ -21,3 +21,13 @@ mod tests;
 
 pub use hub::ThreadHub;
 pub use types::*;
+
+use crate::domains::agents::ProviderCapabilities;
+
+/// What a thread's provider (`ThreadMeta::provider`) offers; `None` for an unknown one.
+pub fn capabilities_for(provider: &str) -> Option<ProviderCapabilities> {
+    match provider {
+        "portal" => Some(crate::domains::coder::capabilities::portal()),
+        id => crate::domains::agents::capabilities_for(id),
+    }
+}

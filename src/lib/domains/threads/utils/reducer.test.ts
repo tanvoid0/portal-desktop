@@ -18,6 +18,12 @@ function fold(events: ThreadEventFrame[], from: ThreadView = emptyView()): Threa
   }, from);
 }
 
+it('follows the permission mode the provider reports', () => {
+  const at = { thread_id: 't', provider: 'claude-code', seq: 1, at: '', actor: 'system' };
+  const event = { type: 'permission_mode_set' as const, mode: 'plan' };
+  expect(applyEvent(emptyView(), { ...at, event })?.permissionMode).toBe('plan');
+});
+
 describe.each([
   ['claude run', claudeRun as unknown as Fixture],
   ['portal turn', portalTurn as unknown as Fixture],
