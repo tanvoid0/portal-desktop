@@ -446,7 +446,9 @@ a temp repo (checkpoint, diff, revert, untracked files, HEAD and index unchanged
 - Ctrl+K palette over threads (title, project, branch, message text). Check whether an existing
   palette (`k8s-navigation/components/CommandPalette.svelte`) can be lifted first.
 - Shortcuts: model picker, permission picker, new thread, jump to Working.
-- Thinking blocks and usage / limit display the same across providers.
+- Thinking and usage / limit display the same across providers: built for Claude Code as the
+  thinking token count (no blocks, the CLI sends no thinking text), the context ring and the plan
+  limits; see "Usage and plan limits" under Phase 5 in the status list.
 
 ## Phase 6 — more providers, cross-provider moves
 
