@@ -105,9 +105,11 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
   - The limit: a checkpoint cannot tell who wrote a file, so edits another session makes in the
     same folder while a turn runs show as that turn's, and Revert undoes them. The confirmation
     says so.
-  - Left: checkpoints need the workspace to be the root of a git repository. "Uncommitted" and
-    "vs base branch" are refused for a CLI thread whose folder is neither a project nor a Portal
-    thread's (`ensure_known_root`, as before). Nothing rewinds the conversation.
+  - "Uncommitted" and "vs base branch" also read a CLI thread's own folder, project or not
+    (`coder_list_git_changes`). Committing from there still needs a project
+    (`ensure_known_root`).
+  - Left: checkpoints need the workspace to be the root of a git repository. Nothing rewinds the
+    conversation.
 - **Phases 5 and 6:** nothing built yet. There is no steer, verbosity filter, thread palette or
   `agents/acp.rs`.
 

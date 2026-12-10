@@ -17,8 +17,8 @@ use tauri::State;
 
 use crate::domains::ai::platform_config::PlatformConfig;
 use crate::domains::ai::services::AISettingsService;
-use crate::domains::threads::{AckStatus, CommandAck, ThreadCommand};
-use crate::rpc::Caller;
+use crate::domains::threads::{AckStatus, CommandAck, ThreadCommand, ThreadHub};
+use crate::rpc::{Caller, THREAD_READ_CAP};
 
 use super::service::CoderService;
 use super::types::{
@@ -389,14 +389,24 @@ pub async fn coder_get_git_diff_stats(
 }
 
 /// The working tree against the last commit, or with `against_base` against the point where
-/// this branch left its base branch.
+/// this branch left its base branch. Unlike the commands that write, it also takes the exact
+/// folder of any thread: a CLI thread can run outside every project, and whoever may read the
+/// thread already sees its diffs (`coder_turn_changes`).
 #[portal_rpc_macro::rpc(cap = "coder")]
 pub async fn coder_list_git_changes(
+    caller: Caller,
     service: State<'_, Arc<CoderService>>,
+    hub: State<'_, Arc<ThreadHub>>,
     workspace_root: String,
     against_base: Option<bool>,
 ) -> Result<Vec<super::git_status::GitFileChange>, String> {
-    service.ensure_known_root(&workspace_root).await?;
+    super::tools::reject_unc(&workspace_root)?;
+    if let Err(unknown) = service.ensure_known_root(&workspace_root).await {
+        caller.require(THREAD_READ_CAP)?;
+        if !hub.list().await?.iter().any(|t| t.workspace_root == workspace_root) {
+            return Err(unknown);
+        }
+    }
     if against_base.unwrap_or_default() {
         super::git_status::git_branch_changes(&workspace_root)
     } else {

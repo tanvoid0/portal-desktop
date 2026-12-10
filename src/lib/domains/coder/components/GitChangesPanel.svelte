@@ -40,9 +40,16 @@
     { value: 'base', label: 'vs base branch' },
   ]);
 
-  /** Empty until the user picks: the turn at hand, or with none, what is not committed. */
+  /** Empty until the user picks. */
   let picked = $state('');
-  const source = $derived(options.some((o) => o.value === picked) ? picked : options[0].value);
+  // A thread with no checkpoints (run in a terminal, or not in git) has no turn to show.
+  const source = $derived(
+    options.some((o) => o.value === picked)
+      ? picked
+      : view?.checkpoints.length
+        ? THIS_TURN
+        : 'uncommitted'
+  );
   const ofTurn = $derived(source !== 'uncommitted' && source !== 'base');
   const turn = $derived(source === THIS_TURN ? (view?.turns ?? 0) : Number(source));
   const checkpoint = $derived(ofTurn ? view?.checkpoints.find((c) => c.turn === turn) : undefined);
@@ -188,7 +195,8 @@
   {#if ofTurn && !checkpoint}
     <div class="text-xs text-muted-foreground">
       Portal has no checkpoint of this turn, so it cannot show the turn's own changes. It takes one
-      only in the root folder of a git repository. If this is one, the Logs page says what failed.
+      only for a turn it runs itself, in the root folder of a git repository. If a checkpoint
+      failed, the Logs page says why.
     </div>
   {:else if error}
     <div
