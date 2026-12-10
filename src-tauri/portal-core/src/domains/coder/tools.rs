@@ -610,7 +610,7 @@ fn search_files(root: &str, query: &str, rel: &str) -> Result<String, String> {
 /// Depth-first file walk; `f` returns false to stop early. Skips common heavy
 /// dirs to keep searches responsive, and links (junctions included), which
 /// could lead outside the workspace or loop back into it forever.
-fn walk(dir: &Path, f: &mut dyn FnMut(&Path) -> bool) -> bool {
+pub(super) fn walk(dir: &Path, f: &mut dyn FnMut(&Path) -> bool) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return true;
     };

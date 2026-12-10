@@ -70,6 +70,9 @@ export const queryKeys = {
     capabilities: (provider: string) => ['coder', 'capabilities', provider] as const,
     /** Git changes, by what they are compared with. */
     changes: (...of: (string | number | null)[]) => ['coder', 'changes', ...of] as const,
+    /** Files of a workspace that fit what was typed after an `@`. */
+    files: (workspaceRoot: string, query: string) =>
+      ['coder', 'files', workspaceRoot, query] as const,
   },
   threads: {
     list: ['threads', 'list'] as const,

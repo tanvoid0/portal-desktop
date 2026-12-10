@@ -121,8 +121,15 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     `state/shortcutBus.svelte.ts` and opens when asked; the sidebar shows a search button only
     while a palette is mounted. Ignored inside a terminal and while another dialog, popover or menu
     is open. Every control's tooltip carries its shortcut.
-  - Left: Steer, `@` files, `/` commands, attachments, diff-line review comments, thinking blocks
-    and usage display.
+  - `@` file mentions (`utils/fileMention.ts`, `FileMentionMenu.svelte`, `CoderComposer.svelte`):
+    typing `@` at a word's start lists the workspace's files, best match first (arrows move, Enter
+    or Tab inserts `@path`, Esc closes). `coder_find_files` (cap `coder`, `file_search.rs`) lists
+    through `git ls-files --cached --others --exclude-standard` so `.gitignore` is followed, or a
+    walk that skips `node_modules`, `target` and the like outside a repo; the listing is reused for
+    5 s so one mention runs git once. It reads the same folders as `coder_list_git_changes`, a CLI
+    thread outside every project included. The text only names the file: the provider reads it.
+  - Left: Steer, `/` commands, attachments, diff-line review comments, thinking blocks and usage
+    display.
 - **Phase 6:** nothing built yet. There is no `agents/acp.rs`.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the

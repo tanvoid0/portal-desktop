@@ -31,6 +31,15 @@
     footer?: Snippet;
     /** Right-aligned status in the control row, e.g. a token counter. */
     meta?: Snippet;
+    /** Offered every keydown before the shell's own keys; true means it was handled. */
+    onKeyIntercept?: (event: KeyboardEvent) => boolean;
+    /** Where the caret is, or null once the prompt loses focus: a menu follows the word at it. */
+    onCaretChange?: (caret: number | null) => void;
+    /** A menu above the prompt (suggestions); `combobox` wires it to the field for assistive tech. */
+    menu?: Snippet;
+    combobox?: { open: boolean; listId: string; activeId?: string };
+    /** The prompt's own element, for a caller that moves the caret. */
+    textareaEl?: HTMLTextAreaElement | null;
   }
 
   let {
@@ -52,9 +61,12 @@
     footer,
     meta,
     onModeCycle,
+    onKeyIntercept,
+    onCaretChange,
+    menu,
+    combobox,
+    textareaEl = $bindable(null),
   }: Props = $props();
-
-  let textareaEl = $state<HTMLTextAreaElement | null>(null);
 
   const resolvedSendTitle = $derived(
     sendTitle ??
@@ -67,7 +79,13 @@
           : 'Send (Enter)')
   );
 
+  function reportCaret() {
+    onCaretChange?.(textareaEl?.selectionStart ?? null);
+  }
+
   function handleKeydown(event: KeyboardEvent) {
+    if (onKeyIntercept?.(event)) return;
+
     if (event.key === 'Tab' && event.shiftKey) {
       event.preventDefault();
       onModeCycle?.();
@@ -113,16 +131,32 @@
     second row underneath, with status and send pinned right.
     -->
     <div
-      class="rounded-xl border border-border/70 bg-muted/40 px-2.5 py-2 transition-colors focus-within:border-border dark:bg-muted/20"
+      class="relative rounded-xl border border-border/70 bg-muted/40 px-2.5 py-2 transition-colors focus-within:border-border dark:bg-muted/20"
     >
+      {#if menu}
+        {@render menu()}
+      {/if}
+
       <Textarea
         bind:ref={textareaEl}
         bind:value
         {rows}
         {placeholder}
         {disabled}
+        role={combobox ? 'combobox' : undefined}
+        aria-expanded={combobox ? combobox.open : undefined}
+        aria-controls={combobox?.open ? combobox.listId : undefined}
+        aria-activedescendant={combobox?.open ? combobox.activeId : undefined}
+        aria-autocomplete={combobox ? 'list' : undefined}
         onkeydown={handleKeydown}
-        oninput={autoResize}
+        onkeyup={reportCaret}
+        onclick={reportCaret}
+        onfocus={reportCaret}
+        onblur={() => onCaretChange?.(null)}
+        oninput={() => {
+          autoResize();
+          reportCaret();
+        }}
         class="max-h-40 min-h-[36px] w-full resize-none border-0 bg-transparent px-1 py-1 text-xs leading-relaxed shadow-none outline-none placeholder:text-muted-foreground/70 focus-visible:ring-0 dark:bg-transparent"
       />
 

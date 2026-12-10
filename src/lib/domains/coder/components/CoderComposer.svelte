@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Badge } from '$lib/components/ui/badge';
-  import { onMount, type Snippet } from 'svelte';
+  import { onMount, tick, type Snippet } from 'svelte';
+  import { createQuery } from '@tanstack/svelte-query';
 
   import { Button } from '$lib/components/ui/button';
 
@@ -18,7 +19,12 @@
 
   import CoderAgentModeSelector from './CoderAgentModeSelector.svelte';
   import CoderPermissionModeSelector from './CoderPermissionModeSelector.svelte';
+  import FileMentionMenu from './FileMentionMenu.svelte';
   import { nextAgentMode } from '../config/agentModes.js';
+  import { fileMentionQuery } from '../queries/fileMentionQuery.js';
+  import { applyMention, findMention } from '../utils/fileMention.js';
+  import { moveIndex } from '../utils/threadPalette.js';
+  import { getErrorMessage } from '$lib/utils/errorMessage';
   import type { ContextUsage, LlmUsage } from '$lib/domains/ai/types/index.js';
   import { coderService } from '../services/coderService.js';
   import type { PermissionModeOption } from '$lib/domains/agents/generated';
@@ -173,6 +179,85 @@
 
   const queueCount = $derived(queuedMessages.length);
 
+  // `@` file mentions: the word at the caret, and the workspace files that fit it.
+  const uid = $props.id();
+  const mentionListId = `${uid}-file-mention`;
+  let textarea = $state<HTMLTextAreaElement | null>(null);
+  let caret = $state<number | null>(null);
+  /** Where the `@` was whose menu Esc closed; it stays closed until that mention ends. */
+  let dismissedStart = $state<number | null>(null);
+  let highlighted = $state(0);
+  /** The query the file lookup runs, a beat behind the typing. */
+  let lookup = $state('');
+
+  const mention = $derived(disabled || caret === null ? null : findMention(value, caret));
+  const mentionQuery = $derived(mention?.query ?? '');
+  const mentionOpen = $derived(
+    !!mention && !!workspaceRoot.trim() && mention.start !== dismissedStart
+  );
+  const filesQuery = createQuery(() => ({
+    ...fileMentionQuery(workspaceRoot, lookup),
+    enabled: mentionOpen,
+  }));
+  const files = $derived(filesQuery.data ?? []);
+  const menuShown = $derived(mentionOpen && (filesQuery.data !== undefined || !!filesQuery.error));
+  const active = $derived(Math.min(highlighted, Math.max(files.length - 1, 0)));
+  /** The list on screen answers an earlier keystroke, so picking from it could insert the wrong file. */
+  const lookupStale = $derived(lookup !== mentionQuery || filesQuery.isPlaceholderData);
+
+  // A beat between keystrokes, so a fast typist runs one lookup and not one per letter.
+  $effect(() => {
+    const typed = mentionQuery;
+    const timer = setTimeout(() => (lookup = typed), 100);
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    mentionQuery;
+    highlighted = 0;
+  });
+
+  $effect(() => {
+    if (!mention) dismissedStart = null;
+  });
+
+  function pickFile(path: string) {
+    if (!mention) return;
+    const next = applyMention(value, mention, path);
+    value = next.text;
+    caret = next.caret;
+    void tick().then(() => {
+      textarea?.focus();
+      textarea?.setSelectionRange(next.caret, next.caret);
+    });
+  }
+
+  /** The menu's keys, offered before the prompt's own: arrows move, Enter or Tab picks, Esc leaves. */
+  function interceptKey(event: KeyboardEvent): boolean {
+    if (!menuShown || !mention || event.isComposing) return false;
+    if (event.ctrlKey || event.metaKey || event.altKey) return false;
+    switch (event.key) {
+      case 'ArrowDown':
+      case 'ArrowUp':
+        if (!files.length) return false;
+        event.preventDefault();
+        highlighted = moveIndex(active, event.key === 'ArrowDown' ? 1 : -1, files.length);
+        return true;
+      case 'Enter':
+      case 'Tab':
+        if (event.shiftKey || !files.length) return false;
+        event.preventDefault();
+        if (!lookupStale) pickFile(files[active]);
+        return true;
+      case 'Escape':
+        event.preventDefault();
+        dismissedStart = mention.start;
+        return true;
+      default:
+        return false;
+    }
+  }
+
   function cycleAgentMode() {
     if (agentMode && onAgentModeChange) onAgentModeChange(nextAgentMode(agentMode));
   }
@@ -230,8 +315,30 @@
   submitOn="modifier-enter"
   queueSend={queue}
   onModeCycle={cycleAgentMode}
+  bind:textareaEl={textarea}
+  onKeyIntercept={interceptKey}
+  onCaretChange={(c) => (caret = c)}
+  combobox={{
+    open: menuShown,
+    listId: mentionListId,
+    activeId: menuShown && files.length ? `${mentionListId}-opt-${active}` : undefined,
+  }}
   class={className}
 >
+  {#snippet menu()}
+    {#if menuShown}
+      <FileMentionMenu
+        id={mentionListId}
+        {files}
+        {active}
+        query={mentionQuery}
+        error={filesQuery.error ? getErrorMessage(filesQuery.error, 'unknown error') : null}
+        onPick={pickFile}
+        onHover={(i) => (highlighted = i)}
+      />
+    {/if}
+  {/snippet}
+
   {#snippet above()}
     {#if (hasAgentChanges && onToggleChanges) || (hasGitChanges && onToggleGitChanges)}
       <div class="mb-2 flex flex-wrap gap-2">
@@ -383,7 +490,9 @@
         </span>
 
         <span class="truncate">
-          Ctrl+Enter · send{agentMode && onAgentModeChange ? ' · Shift+Tab · cycle mode' : ''}
+          Ctrl+Enter · send{agentMode && onAgentModeChange
+            ? ' · Shift+Tab · cycle mode'
+            : ''}{workspaceRoot.trim() ? ' · @ · mention a file' : ''}
         </span>
       </div>
 

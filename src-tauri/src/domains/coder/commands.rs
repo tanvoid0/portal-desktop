@@ -400,18 +400,46 @@ pub async fn coder_list_git_changes(
     workspace_root: String,
     against_base: Option<bool>,
 ) -> Result<Vec<super::git_status::GitFileChange>, String> {
-    super::tools::reject_unc(&workspace_root)?;
-    if let Err(unknown) = service.ensure_known_root(&workspace_root).await {
-        caller.require(THREAD_READ_CAP)?;
-        if !hub.list().await?.iter().any(|t| t.workspace_root == workspace_root) {
-            return Err(unknown);
-        }
-    }
+    ensure_readable_root(&caller, &service, &hub, &workspace_root).await?;
     if against_base.unwrap_or_default() {
         super::git_status::git_branch_changes(&workspace_root)
     } else {
         super::git_status::git_list_changes(&workspace_root)
     }
+}
+
+/// Files of a workspace whose path fits what was typed after an `@` in the composer, best first,
+/// relative to `workspace_root`. Reads the same folders as `coder_list_git_changes`.
+#[portal_rpc_macro::rpc(cap = "coder")]
+pub async fn coder_find_files(
+    caller: Caller,
+    service: State<'_, Arc<CoderService>>,
+    hub: State<'_, Arc<ThreadHub>>,
+    workspace_root: String,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<String>, String> {
+    ensure_readable_root(&caller, &service, &hub, &workspace_root).await?;
+    super::file_search::find_files(&workspace_root, &query, limit)
+}
+
+/// Gate for commands that only read a folder: a project, a thread's root or a sub-agent worktree
+/// (`ensure_known_root`), or the exact folder of any thread, since a CLI thread can run outside
+/// every project and whoever may read the thread already sees what it did there.
+async fn ensure_readable_root(
+    caller: &Caller,
+    service: &CoderService,
+    hub: &ThreadHub,
+    workspace_root: &str,
+) -> Result<(), String> {
+    super::tools::reject_unc(workspace_root)?;
+    if let Err(unknown) = service.ensure_known_root(workspace_root).await {
+        caller.require(THREAD_READ_CAP)?;
+        if !hub.list().await?.iter().any(|t| t.workspace_root == workspace_root) {
+            return Err(unknown);
+        }
+    }
+    Ok(())
 }
 
 #[portal_rpc_macro::rpc(cap = "coder")]
