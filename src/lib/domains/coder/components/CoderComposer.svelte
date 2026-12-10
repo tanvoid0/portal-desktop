@@ -10,6 +10,7 @@
   import GitBranch from '~icons/fa6-solid/code-branch';
   import X from '~icons/fa6-solid/xmark';
   import ListOrdered from '~icons/fa6-solid/list-ol';
+  import CommentDots from '~icons/fa6-solid/comment-dots';
 
   import { cn } from '$lib/utils.js';
 
@@ -24,9 +25,11 @@
   import { nextAgentMode } from '../config/agentModes.js';
   import { fileMentionQuery } from '../queries/fileMentionQuery.js';
   import { slashCommandsQuery } from '../queries/slashCommandsQuery.js';
+  import { reviewComments } from '../state/reviewComments.svelte.js';
   import { shortcutBus } from '../state/shortcutBus.svelte.js';
   import { composerHints, hintsLine } from '../utils/composerHints.js';
   import { applyMention, findMention } from '../utils/fileMention.js';
+  import { composeReviewMessage } from '../utils/reviewComment.js';
   import {
     APP_COMMANDS,
     cliEntries,
@@ -205,6 +208,24 @@
   );
 
   const queueCount = $derived(queuedMessages.length);
+
+  // Comments written on a diff wait here as chips and go out with the next message.
+  const reviews = $derived(reviewComments.for(workspaceRoot));
+
+  /**
+   * Puts the review comments in front of what was typed, in the prompt itself, then lets the page
+   * send it, so a page whose send reads the prompt needs no idea they exist. If the page refuses
+   * to send, the whole message is still in the box.
+   */
+  function withReviews(go: () => void): () => void {
+    return () => {
+      if (reviews.length > 0) {
+        value = composeReviewMessage(reviews, value);
+        reviewComments.clear(workspaceRoot);
+      }
+      go();
+    };
+  }
 
   // `@` file mentions and `/` commands: the word at the caret, and what fits it. One menu at a
   // time (a mention starts with `@`, a command with `/`).
@@ -413,8 +434,9 @@
 
 <AIComposerShell
   bind:value
-  {onSend}
-  {onSteer}
+  onSend={withReviews(onSend)}
+  onSteer={onSteer && withReviews(onSteer)}
+  hasContent={reviews.length > 0}
   {onStop}
   placeholder={followUpPlaceholder}
   {disabled}
@@ -547,6 +569,43 @@
                 <X class="h-3 w-3" />
               </Button>
             {/if}
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    {#if reviews.length > 0}
+      <div class="mb-2 space-y-1">
+        <div class="flex items-center gap-1.5 px-1 text-xs font-medium text-muted-foreground">
+          <CommentDots class="h-3 w-3" />
+
+          <span>
+            {reviews.length} review {reviews.length === 1 ? 'comment' : 'comments'}, sent with your
+            next message
+          </span>
+        </div>
+
+        {#each reviews as c (c.id)}
+          <div
+            class="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5 text-xs"
+          >
+            <span class="min-w-0 flex-1 truncate" title={c.text}>
+              <span class="font-mono text-foreground/80">{c.path}</span><span
+                class="text-muted-foreground">{c.where ? `, ${c.where}` : ''}</span
+              ><span class="text-foreground/80">: {c.text}</span>
+            </span>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              class="h-5 w-5 shrink-0"
+              title="Remove this review comment"
+              aria-label="Remove the review comment on {c.path}"
+              onclick={() => reviewComments.remove(workspaceRoot, c.id)}
+            >
+              <X class="h-3 w-3" />
+            </Button>
           </div>
         {/each}
       </div>

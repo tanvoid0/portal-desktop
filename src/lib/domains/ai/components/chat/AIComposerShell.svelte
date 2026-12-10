@@ -17,6 +17,9 @@
     onStop?: () => void;
     placeholder?: string;
     disabled?: boolean;
+    /** Something other than the typed text goes with the message (review comments), so an empty
+     *  prompt can still be sent. */
+    hasContent?: boolean;
     running?: boolean;
     /** Show the Stop control — "a live run exists", not just "actively streaming".
      *  Defaults to `running`; pass `running || pending` so Stop stays reachable
@@ -53,6 +56,7 @@
     onStop,
     placeholder = 'Type your message...',
     disabled = false,
+    hasContent = false,
     running = false,
     canStop = running,
     submitOn = 'modifier-enter',
@@ -73,10 +77,12 @@
     textareaEl = $bindable(null),
   }: Props = $props();
 
+  const sendable = $derived(!!value.trim() || hasContent);
+
   const resolvedSendTitle = $derived(
     sendTitle ??
       (running
-        ? value.trim()
+        ? sendable
           ? 'Queue message (Ctrl/Cmd+Enter)'
           : 'Stop agent'
         : submitOn === 'modifier-enter'
@@ -84,7 +90,7 @@
           : 'Send (Enter)')
   );
 
-  const canSteer = $derived(running && !!onSteer && !!value.trim() && !disabled);
+  const canSteer = $derived(running && !!onSteer && sendable && !disabled);
 
   function reportCaret() {
     onCaretChange?.(textareaEl?.selectionStart ?? null);
@@ -187,7 +193,7 @@
             {@render meta()}
           {/if}
 
-          {#if canStop && !value.trim() && onStop}
+          {#if canStop && !sendable && onStop}
             <Button
               type="button"
               onclick={onStop}
@@ -215,12 +221,12 @@
             <Button
               type="button"
               onclick={onSend}
-              disabled={!value.trim() || disabled}
+              disabled={!sendable || disabled}
               size="icon"
               class="h-8 w-8 rounded-full"
               title={resolvedSendTitle}
             >
-              {#if queueSend && running && value.trim()}
+              {#if queueSend && running && sendable}
                 <ListOrdered class="h-4 w-4" />
               {:else}
                 <ArrowUp class="h-4 w-4" />

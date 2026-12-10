@@ -13,6 +13,7 @@
   import { toast } from '$lib/utils/toast';
   import { coderService } from '../services/coderService.js';
   import type { RevertResult } from '../generated';
+  import DiffView from './DiffView.svelte';
 
   interface Props {
     threadId?: string | null;
@@ -176,7 +177,9 @@
       </Button>
     </div>
   </div>
-  <p class="text-xs text-muted-foreground">{about}</p>
+  <p class="text-xs text-muted-foreground">
+    {about} Select lines to leave a review comment; it goes with your next message.
+  </p>
 
   {#if outcome && outcome.skipped.length > 0}
     <div class="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs" role="status">
@@ -236,9 +239,7 @@
           {/if}
         </Button>
         {#if expanded.has(c.path) && c.diff}
-          <pre class="max-h-80 overflow-auto p-2 font-mono text-xs leading-relaxed"><code
-              >{c.diff}</code
-            ></pre>
+          <DiffView path={c.path} diff={c.diff} {workspaceRoot} />
         {/if}
       </div>
     {/each}
