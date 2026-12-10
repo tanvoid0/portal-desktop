@@ -9,6 +9,7 @@ import type {
   AgentSessionDetail,
   AgentSessionSummary,
   BackendInfo,
+  BackendStatus,
 } from '../generated';
 
 /** A fresh id per call: the hub dedups on it, so a user's retry after an error is a new call. */
@@ -19,6 +20,11 @@ const commandId = generateId;
 export const agentsApi = {
   listBackends(): Promise<BackendInfo[]> {
     return invokeClient.post<BackendInfo[]>('agents_list_backends');
+  },
+
+  /** Installed, version and signed in for each agent CLI. Runs `--version` and the like, no model call. */
+  backendStatus(): Promise<BackendStatus[]> {
+    return invokeClient.post<BackendStatus[]>('agents_backend_status');
   },
 
   startRun(

@@ -44,6 +44,7 @@ use crate::process_ext::NoWindowExt;
 
 use super::backend::{AgentBackend, BackendModel, RunControl, StartParams};
 use super::events::AgentEvent;
+use super::cli_status::{self, BackendStatus};
 use super::process;
 
 const BIN: &str = "cursor-agent";
@@ -62,6 +63,19 @@ impl AgentBackend for CursorBackend {
 
     async fn detect(&self) -> bool {
         find_bin().is_ok()
+    }
+
+    /// `cursor-agent --version`; its sign-in is not read (no check has been run against a
+    /// real install here), so `signed_in` stays unknown.
+    async fn status(&self) -> BackendStatus {
+        cli_status::probe(
+            self.id(),
+            self.display_name(),
+            find_bin().ok(),
+            &["--version"],
+            "Not found. Install the Cursor CLI (https://cursor.com/cli).",
+        )
+        .await
     }
 
     async fn list_models(&self) -> Vec<BackendModel> {

@@ -9,6 +9,7 @@ pub mod antigravity;
 pub mod attachments;
 pub mod backend;
 pub mod claude_code;
+pub mod cli_status;
 pub mod codex;
 pub mod cursor;
 pub mod entities;

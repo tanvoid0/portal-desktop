@@ -8,6 +8,17 @@ export const agentBackendsQuery = () => ({
   queryFn: () => agentsApi.listBackends(),
 });
 
+/**
+ * Each agent CLI's install, version and sign-in. It starts a process per CLI, so it is kept for
+ * half a minute; the settings page refetches it on focus (the user may just have installed or
+ * signed in) and on its Refresh button.
+ */
+export const agentBackendStatusQuery = () => ({
+  queryKey: queryKeys.agents.backendStatus,
+  queryFn: () => agentsApi.backendStatus(),
+  staleTime: 30_000,
+});
+
 /** Persisted sessions, most recent first — historical, so no polling. */
 export const agentSessionsQuery = () => ({
   queryKey: queryKeys.agents.sessions,

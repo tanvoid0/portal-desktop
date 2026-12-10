@@ -246,7 +246,22 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     the header, and an idle thread shows "Thought · N tokens" under its last answer. There is no
     thinking block: headless stream-json sends the thinking text empty, so only the token count
     is shown. Left: Codex and Cursor report none of this.
-- **Phase 6:** nothing built yet. There is no `agents/acp.rs`.
+- **Phase 6, part built:** there is no `agents/acp.rs`; only `claude` and `agy` are installed
+  here, so an ACP adapter could not be run against a real agent and was left.
+  - **Agent CLIs status** (2026-12-11; `agents/cli_status.rs`, `AgentBackend::status`, RPC
+    `agents_backend_status` (cap `agents`), `AgentCliStatus.svelte` at `/settings/ai/agents`, under
+    Settings › AI › Agent CLIs): per CLI, whether it is installed, where, which version, and
+    whether it is signed in. Passive: `--version` and, for Claude Code, `claude auth status` (JSON),
+    each under a 5 s timeout, probed side by side; no model call. Antigravity and Cursor report
+    sign-in as unknown (`signed_in: null`, shown "Not checked", and read as ready): `agy` has no
+    sign-in check that stays off the network, and Cursor's was not run against a real install. The
+    page refetches on focus and on Refresh, keeps an answer 30 s, and leaves out `HIDDEN_BACKENDS`.
+    **Run against the real CLIs** (`live_status_of_the_installed_clis`, `--ignored`): Claude Code
+    2.1.333 signed in with claude.ai, `agy` 1.5.28, Cursor not found. Seen in the browser pane (error
+    state against a daemon without the command, then with those three answers, no overflow at 420
+    px); not yet seen on a daemon that carries the command.
+  - Left in Phase 6: `agents/acp.rs`, custom model ids in provider settings, switching provider or
+    model mid-thread, fan-out.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the
 hub before a second client can use it. Phases 3 and 4 are independent (adapters vs git module)

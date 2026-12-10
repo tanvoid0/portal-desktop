@@ -56,6 +56,7 @@ use super::backend::{
     StartParams,
 };
 use super::events::AgentEvent;
+use super::cli_status::{self, BackendStatus};
 use super::process;
 
 const BIN: &str = "agy";
@@ -80,6 +81,23 @@ impl AgentBackend for AntigravityBackend {
 
     async fn detect(&self) -> bool {
         find_bin().is_some()
+    }
+
+    /// `agy --version` only. `agy` has no sign-in check that stays off the network (a signed-out
+    /// `agy models` waits 60 s for a browser), so `signed_in` stays unknown and the hint says how.
+    async fn status(&self) -> BackendStatus {
+        let mut status = cli_status::probe(
+            self.id(),
+            self.display_name(),
+            find_bin(),
+            &["--version"],
+            "Not found. Install the Antigravity CLI (`agy`).",
+        )
+        .await;
+        if status.detected {
+            status.hint = Some("If models do not list, run `agy login` in a terminal.".into());
+        }
+        status
     }
 
     async fn list_models(&self) -> Vec<BackendModel> {

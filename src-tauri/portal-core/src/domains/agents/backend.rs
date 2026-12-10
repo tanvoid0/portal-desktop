@@ -9,6 +9,7 @@ use serde::Serialize;
 use tokio::sync::mpsc::UnboundedSender;
 use ts_rs::TS;
 
+use super::cli_status::BackendStatus;
 use super::events::AgentEvent;
 
 /// What a backend can run with, for the launcher's model picker. Empty when
@@ -146,6 +147,13 @@ pub trait AgentBackend: Send + Sync {
     fn display_name(&self) -> &'static str;
     /// Is the backend's CLI reachable on this machine right now?
     async fn detect(&self) -> bool;
+    /// A passive look at the CLI for the settings page: version, path, signed in. It never
+    /// makes a model call. The default only knows whether the CLI is there.
+    async fn status(&self) -> BackendStatus {
+        let mut status = BackendStatus::new(self.id(), self.display_name());
+        status.detected = self.detect().await;
+        status
+    }
     async fn list_models(&self) -> Vec<BackendModel>;
     /// What this CLI really supports; the default is the set every CLI has.
     fn capabilities(&self) -> ProviderCapabilities {

@@ -7,6 +7,7 @@ use tauri::State;
 use crate::rpc::Caller;
 
 use super::backend::StartParams;
+use super::cli_status::BackendStatus;
 use super::service::{
     AgentAnalytics, AgentEventSeq, AgentFeedPage, AgentRunService, AgentSessionDetail, AgentSessionSummary,
     BackendInfo,
@@ -26,6 +27,15 @@ pub async fn agents_list_backends(
     service: State<'_, Arc<AgentRunService>>,
 ) -> Result<Vec<BackendInfo>, String> {
     Ok(service.list_backends().await)
+}
+
+/// Whether each agent CLI is installed, its version and whether it is signed in. Passive: it
+/// runs `--version` and the like, never a model call, so it is as read-only as the list above.
+#[portal_rpc_macro::rpc(cap = "agents")]
+pub async fn agents_backend_status(
+    service: State<'_, Arc<AgentRunService>>,
+) -> Result<Vec<BackendStatus>, String> {
+    Ok(service.backend_statuses().await)
 }
 
 #[portal_rpc_macro::rpc(cap = "agents.exec")]

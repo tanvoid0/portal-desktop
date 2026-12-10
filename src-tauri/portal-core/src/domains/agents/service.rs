@@ -28,6 +28,7 @@ use crate::events::{EventSink, EventSinkExt};
 use super::attachments;
 use super::backend::{check_model, AgentBackend, BackendModel, ProviderCapabilities, RunControl, StartParams};
 use super::claude_code::ClaudeCodeBackend;
+use super::cli_status::BackendStatus;
 use super::entities::{agent_event, agent_message, agent_session};
 use super::events::AgentEvent;
 use super::transcripts;
@@ -382,6 +383,12 @@ impl AgentRunService {
             });
         }
         out
+    }
+
+    /// Every backend's passive status (installed, version, signed in), probed side by side
+    /// so the slowest CLI sets the time, not the sum. None of it calls a model.
+    pub async fn backend_statuses(&self) -> Vec<BackendStatus> {
+        futures_util::future::join_all(self.backends.iter().map(|b| b.status())).await
     }
 
     fn find_backend(&self, id: &str) -> Option<Arc<dyn AgentBackend>> {

@@ -1122,6 +1122,7 @@ pub fn run() {
             domains::elevation::commands::restart_elevated,
             // Agent-CLI integration (Claude Code today)
             domains::agents::agents_list_backends,
+            domains::agents::agents_backend_status,
             domains::agents::agents_start_run,
             domains::agents::agents_resume_session,
             domains::agents::agents_send_user,

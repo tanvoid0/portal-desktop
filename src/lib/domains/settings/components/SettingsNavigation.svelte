@@ -120,6 +120,11 @@
           path: '/settings/ai/providers',
         },
         {
+          id: 'agents' as const,
+          label: 'Agent CLIs',
+          path: '/settings/ai/agents',
+        },
+        {
           id: 'model-ops' as const,
           label: 'Model ops',
           path: '/settings/ai/model-ops',

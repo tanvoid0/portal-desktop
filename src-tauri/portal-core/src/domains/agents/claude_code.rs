@@ -39,6 +39,7 @@ use super::backend::{
     StartParams,
 };
 use super::events::{AgentEvent, RateLimitWindow};
+use super::cli_status::{self, BackendStatus};
 use super::process;
 
 /// How long an unanswered permission prompt stays open before the hook
@@ -68,6 +69,28 @@ impl AgentBackend for ClaudeCodeBackend {
 
     async fn detect(&self) -> bool {
         which::which("claude").is_ok()
+    }
+
+    /// `claude --version` and `claude auth status` (JSON), neither of which calls the model.
+    async fn status(&self) -> BackendStatus {
+        let mut status = cli_status::probe(
+            self.id(),
+            self.display_name(),
+            which::which("claude").ok(),
+            &["--version"],
+            "Not found. Install Claude Code (https://claude.com/claude-code).",
+        )
+        .await;
+        if let Some(path) = status.path.clone() {
+            let bin = PathBuf::from(path);
+            if let Some(text) = cli_status::run_stdout(&bin, &["auth", "status"]).await {
+                (status.signed_in, status.auth_method) = cli_status::parse_claude_auth(&text);
+            }
+            if status.signed_in == Some(false) {
+                status.hint = Some("Signed out. Run `claude auth login` in a terminal.".into());
+            }
+        }
+        status
     }
 
     async fn list_models(&self) -> Vec<BackendModel> {
