@@ -1,7 +1,7 @@
 ---
 id: QA-214
 title: "A failed or stopped Run on the project Overview is explained only by a toast (raw output, or \"Start failed\" for a stop)"
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: projects/[id] (Overview)
@@ -38,7 +38,11 @@ Manual, steps above (found as a first-time user; dev app on :9222, no reload).
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: the Overview Run (`ProjectDetailState.handleRunCommand`) toasted the failed step's whole `error` text ("Exit code N" + the last output lines, newlines flattened) with no duration, and put nothing on the row. The stop half was already fixed by b084cdd2 (a cancelled step is logged, not toasted; the stopper says "Run stopped"), so no red "Start failed" any more.
+Fix: a failed Run now toasts "<Command> failed" with one line (`failureLine`: "Exit code 1 · FAIL total price includes tax"), auto-dismisses after 8 s and carries a "View output" action to `/pipeline-runs/<id>`. The row shows a red "Failed" badge, "View output", and a "Last run failed: ..." line under the command until the next Run (state keyed by project id + command, so it cannot show on another project).
+Files: src/lib/domains/projects/state/projectDetail.svelte.ts, src/lib/domains/projects/components/ProjectCommands.svelte, src/lib/domains/projects/utils/projectCommandRunner.ts (FailedRun type), src/routes/projects/[id]/+page.svelte (prop), src/lib/domains/actions/failure.ts (`firstErrorLine`, `failureLine`).
+Also: the Actions panel's failed-run toast (QA-155) now uses the same `failureLine`, so it also names the first error line, not just the exit code.
+Checks: prettier --check, eslint --max-warnings 0 and check-shadcn-ui on the touched files; `pnpm check` 0 errors / 0 warnings; vitest src/lib/domains/actions green (new tests in failure.test.ts, runOutput.test.ts); cargo test execution_service:: (24 passed) and cargo clippy --all-targets -D warnings for portal-core, run on a scratch copy with database_explorer/mongo.rs at HEAD (another session's uncommitted mongo.rs does not compile right now). Not run live: no dev instance was allowed, so the tester should re-check in the app.
 
 ## Verification
 

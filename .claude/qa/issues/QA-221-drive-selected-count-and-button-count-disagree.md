@@ -1,7 +1,7 @@
 ---
 id: QA-221
 title: "External drive: \"2 selected\" next to a greyed \"Copy / update selected (0)\", with no reason given"
-status: open
+status: fixing
 severity: minor
 kind: ux
 area: projects/sync (External drive)

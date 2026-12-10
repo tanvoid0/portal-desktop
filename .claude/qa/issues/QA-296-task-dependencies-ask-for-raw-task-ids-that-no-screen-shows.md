@@ -1,7 +1,7 @@
 ---
 id: QA-296
 title: New Task > Advanced Settings asks for "Blocked By (Task IDs)" and "Blocks (Task IDs)" but task ids are not shown on any card or list
-status: open
+status: fixing
 severity: minor
 kind: ux
 area: tasks/create

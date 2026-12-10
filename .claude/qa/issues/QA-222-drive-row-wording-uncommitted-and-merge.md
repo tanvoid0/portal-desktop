@@ -1,7 +1,7 @@
 ---
 id: QA-222
 title: "External drive rows say \"1 uncommitted\" without saying what or where, and \"Merge into this PC\" explains nothing"
-status: open
+status: fixing
 severity: polish
 kind: copy
 area: projects/sync (External drive)

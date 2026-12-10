@@ -1,7 +1,7 @@
 ---
 id: QA-217
 title: "Run details wraps the folder path into a narrow column and pushes the output off screen"
-status: open
+status: fixed
 severity: polish
 kind: ux
 area: pipeline-runs, projects/[id] (History)
@@ -37,7 +37,10 @@ Manual, steps above (found as a first-time user; dev app on :9222, no reload).
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: the folder path sat in the left column of the title row next to `shrink-0` badges and icon buttons, so it got whatever width was left and wrapped (`break-all`) into a column of a few characters.
+Fix: the path is now its own full-width line under "Run details", one truncated line with the full path as tooltip; the title row can wrap at very narrow widths.
+Files: src/lib/domains/actions/components/ActionRunDetail.svelte (the pane in History, the Action Runs rail and /pipeline-runs/<id> all use it).
+Checks: prettier --check, eslint --max-warnings 0 and check-shadcn-ui on the touched files; `pnpm check` 0 errors / 0 warnings; vitest src/lib/domains/actions green (new tests in failure.test.ts, runOutput.test.ts); cargo test execution_service:: (24 passed) and cargo clippy --all-targets -D warnings for portal-core, run on a scratch copy with database_explorer/mongo.rs at HEAD (another session's uncommitted mongo.rs does not compile right now). Not run live: no dev instance was allowed, so the tester should re-check in the app.
 
 ## Verification
 

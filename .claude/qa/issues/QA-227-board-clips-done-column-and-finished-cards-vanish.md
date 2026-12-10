@@ -1,7 +1,7 @@
 ---
 id: QA-227
 title: "The board does not fit its three columns: Done is cut off and a finished card slides out of view silently"
-status: open
+status: fixing
 severity: minor
 kind: ux
 area: tasks

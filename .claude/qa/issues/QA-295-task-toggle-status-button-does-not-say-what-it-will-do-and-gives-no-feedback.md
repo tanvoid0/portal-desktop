@@ -1,7 +1,7 @@
 ---
 id: QA-295
 title: "Toggle Status" does not say what it will change the status to, and nothing confirms it (cycles To Do > In Progress > Completed)
-status: open
+status: fixing
 severity: minor
 kind: copy
 area: tasks/[id]

@@ -1,7 +1,7 @@
 ---
 id: QA-206
 title: Drive sync never says which folder on the drive a project is copied to
-status: open
+status: fixing
 severity: minor
 kind: ux
 area: projects/sync (External drive)

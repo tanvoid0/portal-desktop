@@ -1,7 +1,7 @@
 ---
 id: QA-291
 title: Task counts disagree: sidebar badge and Overview say 96 tasks (49 completed, 51%), the Tasks page says 44
-status: open
+status: fixing
 severity: minor
 kind: ux
 area: dashboard/tasks

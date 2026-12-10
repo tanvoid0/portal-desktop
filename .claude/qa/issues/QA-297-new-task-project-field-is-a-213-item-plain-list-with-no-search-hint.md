@@ -1,7 +1,7 @@
 ---
 id: QA-297
 title: New Task "Project" is a plain 213-item list starting with ".net" and "@tanvoid0"; there is no search, and the recent or current project is not suggested
-status: open
+status: fixing
 severity: minor
 kind: ux
 area: tasks/create

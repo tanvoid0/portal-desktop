@@ -1,7 +1,7 @@
 ---
 id: QA-372
 title: "Drive sync: a Diverged row says \"PC has changes the drive lacks\" when this PC has none"
-status: open
+status: fixing
 severity: minor
 kind: copy
 area: projects/drive-sync

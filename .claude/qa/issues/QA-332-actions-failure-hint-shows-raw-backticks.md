@@ -1,7 +1,7 @@
 ---
 id: QA-332
 title: "Actions failure hint shows raw backticks and splits `--lockfile` across two lines"
-status: open
+status: fixed
 severity: polish
 kind: copy
 area: projects/actions
@@ -37,7 +37,10 @@ manual - steps above
 
 ## Fix
 
-<!-- coder -->
+Root cause: the hints in failure.ts are plain strings with markdown backticks, and the card passed them as plain description text; the flag broke at its hyphen.
+Fix: `hintParts` splits a hint at its backticks and DoctorFailureCard renders those parts as `<code>` with `whitespace-nowrap` (so `pnpm clean --lockfile` stays on one line). The hint strings themselves are unchanged (the doctor's prompt reuses them).
+Files: src/lib/domains/actions/failure.ts (`hintParts`, tested), src/lib/domains/actions/components/DoctorFailureCard.svelte. Fixed together with QA-215 (same card).
+Checks: prettier --check, eslint --max-warnings 0 and check-shadcn-ui on the touched files; `pnpm check` 0 errors / 0 warnings; vitest src/lib/domains/actions green (new tests in failure.test.ts, runOutput.test.ts); cargo test execution_service:: (24 passed) and cargo clippy --all-targets -D warnings for portal-core, run on a scratch copy with database_explorer/mongo.rs at HEAD (another session's uncommitted mongo.rs does not compile right now). Not run live: no dev instance was allowed, so the tester should re-check in the app.
 
 ## Verification
 
