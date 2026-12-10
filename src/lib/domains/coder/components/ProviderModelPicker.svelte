@@ -20,6 +20,9 @@
   import { queryKeys } from '$lib/domains/shared/query/keys';
   import { selectableCatalogProviders } from '$lib/domains/ai/utils/catalog.js';
   import { AI_PROVIDER_SETTINGS_PATH } from '$lib/config/ai-nav';
+  import { toast } from '$lib/utils/toast';
+  import { useShortcutRequests } from '../state/shortcutBus.svelte.js';
+  import { withShortcut } from '../utils/coderShortcuts.js';
   import {
     buildModelGroups,
     choiceKey,
@@ -41,6 +44,11 @@
 
   let open = $state(false);
   let search = $state('');
+
+  useShortcutRequests('model', () => {
+    if (disabled) toast.info('The model cannot be changed right now.');
+    else open = true;
+  });
 
   const backendsQuery = createQuery(agentBackendsQuery);
 
@@ -106,6 +114,7 @@
         role="combobox"
         aria-expanded={open}
         aria-label="Provider and model"
+        title={withShortcut('Provider and model', 'model')}
         {disabled}
         class={cn(
           'h-8 max-w-[min(16rem,60vw)] justify-between gap-1 px-2.5 text-xs font-normal',

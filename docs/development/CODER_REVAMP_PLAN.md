@@ -23,7 +23,7 @@ Board: epic #1907.
 | 2     | #1908 | one thread list, provider + model picked in composer     | M    | built, see Status |
 | 3     | #1909 | honest per-provider capabilities, mid-thread switching   | M    | built, see Status |
 | 4     | #1910 | diffs for every provider via git checkpoints             | M-L  | built, see Status |
-| 5     | #1911 | shared composer and feed polish                          | L    | not started       |
+| 5     | #1911 | shared composer and feed polish                          | L    | part built        |
 | 6     | #1912 | ACP adapter, provider handoff, multi-model fan-out       | L    | not started       |
 | 7     | #1913 | Portal engine as an `AgentBackend`                       | XL   | decide after 1-6  |
 
@@ -110,8 +110,20 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     (`ensure_known_root`).
   - Left: checkpoints need the workspace to be the root of a git repository. Nothing rewinds the
     conversation.
-- **Phases 5 and 6:** nothing built yet. There is no steer, verbosity filter, thread palette or
-  `agents/acp.rs`.
+- **Phase 5, part built:**
+  - Feed verbosity (All / Hide successful / Zen), a filter in `utils/feedBlocks.ts`.
+  - Ctrl+K palette over every provider's threads (`CoderThreadPalette.svelte`, `utils/threadPalette.ts`).
+    Each panel mounts it, because "open" differs: Portal's threads open in place, another provider's
+    by navigating.
+  - Shortcuts (`CoderShortcuts.svelte`, `utils/coderShortcuts.ts`; Cmd for Ctrl on a Mac): Ctrl+K the
+    palette, Ctrl+Shift+O new thread, Ctrl+Shift+A the next Working thread, Ctrl+Shift+M the model
+    picker, Ctrl+Shift+P the permission picker. A control that owns its open state registers with
+    `state/shortcutBus.svelte.ts` and opens when asked; the sidebar shows a search button only
+    while a palette is mounted. Ignored inside a terminal and while another dialog, popover or menu
+    is open. Every control's tooltip carries its shortcut.
+  - Left: Steer, `@` files, `/` commands, attachments, diff-line review comments, thinking blocks
+    and usage display.
+- **Phase 6:** nothing built yet. There is no `agents/acp.rs`.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the
 hub before a second client can use it. Phases 3 and 4 are independent (adapters vs git module)

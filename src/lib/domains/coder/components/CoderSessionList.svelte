@@ -2,6 +2,7 @@
   import { Button } from '$lib/components/ui/button';
   import Select from '$lib/components/ui/select.svelte';
   import Plus from '~icons/fa6-solid/plus';
+  import Search from '~icons/fa6-solid/magnifying-glass';
   import X from '~icons/fa6-solid/xmark';
   import LayoutGrid from '~icons/fa6-solid/table-cells-large';
   import SlidersHorizontal from '~icons/fa6-solid/sliders';
@@ -10,6 +11,8 @@
   import ProjectWorkspaceList from './ProjectWorkspaceList.svelte';
   import CoderSidebarFooter from './CoderSidebarFooter.svelte';
   import { coderUi as defaultUi, type CoderUiState } from '../state/coderUi.svelte.js';
+  import { shortcutBus } from '../state/shortcutBus.svelte.js';
+  import { withShortcut } from '../utils/coderShortcuts.js';
   import { engineOptions } from '../utils/threadRows.js';
   import {
     DEFAULT_SESSION_FILTERS,
@@ -182,6 +185,18 @@
   internalScroll={false}
 >
   {#snippet toolbar()}
+    {#if shortcutBus.has('palette')}
+      <Button
+        onclick={() => shortcutBus.request('palette')}
+        size="icon"
+        variant="ghost"
+        class="h-7 w-7 shrink-0"
+        title={withShortcut('Go to a thread', 'palette')}
+        aria-label="Go to a thread"
+      >
+        <Search class="h-4 w-4" />
+      </Button>
+    {/if}
     <Button
       onclick={() => (filtersOpen = !filtersOpen)}
       size="icon"
@@ -196,7 +211,8 @@
       size="icon"
       variant="ghost"
       class="h-7 w-7 shrink-0"
-      title="New session"
+      title={withShortcut('New session', 'newThread')}
+      aria-label="New session"
     >
       <Plus class="h-4 w-4" />
     </Button>

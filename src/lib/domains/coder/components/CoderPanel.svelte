@@ -24,6 +24,7 @@
   import CoderShell from './CoderShell.svelte';
   import CoderSessionList from './CoderSessionList.svelte';
   import CoderThreadPalette from './CoderThreadPalette.svelte';
+  import CoderShortcuts from './CoderShortcuts.svelte';
   import CoderSessionHeader from './CoderSessionHeader.svelte';
   import CoderTopbarActions from './CoderTopbarActions.svelte';
   import CoderEmptyHero from './CoderEmptyHero.svelte';
@@ -307,6 +308,13 @@
   composer={p.isEmpty ? undefined : composer}
   workspacePanel={p.showWorkspace ? workspacePanel : undefined}
   {workspaceSidebar}
+/>
+
+<CoderShortcuts
+  rows={unified.rows}
+  selectedId={p.activeThreadId}
+  onNewThread={p.newSession}
+  onOpen={openRow}
 />
 
 <CoderThreadPalette

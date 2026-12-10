@@ -25,6 +25,7 @@
   import { getErrorMessage } from '$lib/utils/errorMessage';
   import CoderSessionList from '$lib/domains/coder/components/CoderSessionList.svelte';
   import CoderThreadPalette from '$lib/domains/coder/components/CoderThreadPalette.svelte';
+  import CoderShortcuts from '$lib/domains/coder/components/CoderShortcuts.svelte';
   import PanelRightOpen from '~icons/fa6-solid/table-columns';
   import AgentSessionPanel from './AgentSessionPanel.svelte';
   import CoderWorkspacePanel from '$lib/domains/coder/components/CoderWorkspacePanel.svelte';
@@ -246,6 +247,13 @@
   {body}
   workspacePanel={cwd && coderWorkspaceStore.activePanel !== 'chat' ? workspacePanel : undefined}
   workspaceSidebar={cwd ? workspaceSidebar : undefined}
+/>
+
+<CoderShortcuts
+  rows={unified.rows}
+  selectedId={focusedId}
+  onNewThread={() => newRun()}
+  onOpen={openRow}
 />
 
 <CoderThreadPalette

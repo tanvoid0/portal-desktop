@@ -4,7 +4,10 @@
   import Shield from '~icons/fa6-solid/shield';
   import Zap from '~icons/fa6-solid/bolt';
   import { cn } from '$lib/utils.js';
+  import { toast } from '$lib/utils/toast';
   import type { PermissionModeOption } from '$lib/domains/agents/generated';
+  import { useShortcutRequests } from '../state/shortcutBus.svelte.js';
+  import { withShortcut } from '../utils/coderShortcuts.js';
 
   interface Props {
     mode: string;
@@ -18,15 +21,23 @@
 
   let { mode, options, onModeChange, disabled = false, inert = false }: Props = $props();
 
+  let open = $state(false);
+
   // A mode the provider reports but doesn't list (a newer CLI's) shows under its own id.
   const current = $derived(options.find((o) => o.id === mode));
   const isDisabled = $derived(disabled || inert);
+
+  useShortcutRequests('permission', () => {
+    if (inert) toast.info('Permission mode does not apply in Ask mode.');
+    else if (disabled) toast.info('The permission mode cannot be changed right now.');
+    else open = true;
+  });
 </script>
 
-<DropdownMenu.Root>
+<DropdownMenu.Root bind:open>
   <DropdownMenu.Trigger
     disabled={isDisabled}
-    title={inert ? 'Not applicable in Ask mode' : current?.hint}
+    title={inert ? 'Not applicable in Ask mode' : withShortcut(current?.hint, 'permission')}
     aria-label={`Permission mode: ${current?.label ?? mode}`}
     class={cn(
       'inline-flex h-7 max-w-[8.5rem] items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors',

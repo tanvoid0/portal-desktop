@@ -1,6 +1,7 @@
 <!-- Ctrl+K (Cmd+K) on a coder page: jump to any thread, whatever its provider. One dialog over the
      unified thread list; the panel that mounts it says what "open" means for a row, since Portal's
-     own threads open in place and another provider's by navigating. -->
+     own threads open in place and another provider's by navigating. The key itself is handled by
+     CoderShortcuts, which every panel mounts beside it. -->
 <script lang="ts">
   import * as Dialog from '$lib/components/ui/dialog';
   import { Badge } from '$lib/components/ui/badge';
@@ -13,6 +14,7 @@
     threadStatusLabel,
     threadSubtitle,
   } from '../utils/threadPalette.js';
+  import { useShortcutRequests } from '../state/shortcutBus.svelte.js';
   import type { CoderThread } from '../types.js';
 
   interface Props {
@@ -59,23 +61,11 @@
     onOpen(thread);
   }
 
-  function onWindowKeydown(e: KeyboardEvent) {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.repeat) return;
-    if (e.key.toLowerCase() !== 'k' || e.defaultPrevented) return;
-    // A terminal keeps its Ctrl+K: it is the shell's kill-line there.
-    if (e.target instanceof Element && e.target.closest('.xterm')) return;
-    if (open) {
-      e.preventDefault();
-      open = false;
-      return;
-    }
-    // Another dialog (a confirm, the commit dialog) owns the keyboard until it closes. Not this
-    // one: it stays in the DOM for its exit animation, and Esc then Ctrl+K must still reopen it.
-    if (document.querySelector('[role="dialog"]:not([data-thread-palette]), [role="alertdialog"]'))
-      return;
-    e.preventDefault();
-    show();
-  }
+  // Asked for by Ctrl+K (CoderShortcuts) or the sidebar's search button; asking again closes it.
+  useShortcutRequests('palette', () => {
+    if (open) open = false;
+    else show();
+  });
 
   function onInputKeydown(e: KeyboardEvent) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -92,8 +82,6 @@
     document.getElementById(`${LIST_ID}-opt-${activeIndex}`)?.scrollIntoView({ block: 'nearest' });
   });
 </script>
-
-<svelte:window onkeydown={onWindowKeydown} />
 
 <Dialog.Root bind:open>
   <Dialog.Content
