@@ -1,7 +1,7 @@
 ---
 id: QA-217
 title: "Run details wraps the folder path into a narrow column and pushes the output off screen"
-status: fixed
+status: verified
 severity: polish
 kind: ux
 area: pipeline-runs, projects/[id] (History)
@@ -44,4 +44,13 @@ Checks: prettier --check, eslint --max-warnings 0 and check-shadcn-ui on the tou
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11)
+
+Fixture "QA run details long path": a 196-character folder (two 60-70 character segments without spaces). Ran a failing action there, then `node .claude/qa/scripts/QA-216-217-218-view.mjs <id> <shot> <w> <h>` (the run's own page `/pipeline-runs/<id>`) and `QA-217-218-history-pane.mjs` (Actions > History pane inside the project), at 1024x600, 1280x800 and 1920x1080, light and dark.
+
+- The folder is its own line under "Run details": one line (23 px high) at every size, truncated with an ellipsis at 1024 and 1280, shown in full at 1920; the full path is the tooltip (`title`). The status badge and open/close icons stay on the title row; Re-run, Run in terminal, Copy command, Copy output sit on the next row; command and output start right below. No sideways scroll anywhere.
+- In the History pane at 1024 (rail on top, pane below its column) the path is also one truncated line (`QA-217-after-history-pane-long-path-1024.png`, dark `QA-217-after-history-pane-long-path-1280-dark.png`).
+- Run page: `QA-217-after-long-path-run-details-1024.png`, `-1280.png`, `-1920.png`.
+- Side finding at the same window sizes, filed separately: QA-380 (long path squeezes the project name in the page header), QA-379 (History pane).
+
+Result: verified.

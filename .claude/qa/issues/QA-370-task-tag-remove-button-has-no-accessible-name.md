@@ -1,7 +1,7 @@
 ---
 id: QA-370
 title: Task form tag remove (x) button has no accessible name
-status: fixed
+status: verified
 severity: minor
 kind: a11y
 area: tasks/create, tasks/[id]/edit
@@ -51,4 +51,10 @@ Also (review round 2, commit 7409caa0): removal of the last tag now sticks. It h
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11). Result: fixed, including the "last tag removal persists" part.
+
+Ran `QA-tasks-verify-3-create.mjs` and `QA-tasks-verify-5-edit-persist.mjs` (own checks by aria-label; the original `QA-200-live-4-taskform.mjs` was not rerun because it also writes theme screenshots).
+- Create form, tags `qa-tag` and `qa-keep`: the chip buttons are named "Remove tag qa-tag" and "Remove tag qa-keep" (aria-label and title); the "+" button is named "Add tag" (it was unnamed too).
+- Persistence: saved the task with both tags. Edit: removed `qa-keep`, saved, reloaded the detail: only `qa-tag` listed. Edit again: removed `qa-tag` (the last tag) and the last dependency chip, saved, hard reload: the detail page has no Tags section and the edit form shows 0 tag chips and 0 dependency chips, project still portal_desktop.
+
+Shots: `QA-370-after-last-tag-and-last-dependency-removed-before-save.png`, `QA-370-after-last-tag-removed-persists-detail.png`, `QA-370-after-edit-form-empty-tags-and-deps-after-reload.png`.

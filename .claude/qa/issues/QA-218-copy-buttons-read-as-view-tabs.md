@@ -1,7 +1,7 @@
 ---
 id: QA-218
 title: "Run details \"Command\" and \"Output\" buttons are copy buttons but read as view switches"
-status: fixed
+status: verified
 severity: polish
 kind: copy
 area: pipeline-runs, projects/[id] (History)
@@ -44,4 +44,8 @@ Checks: prettier --check, eslint --max-warnings 0 and check-shadcn-ui on the tou
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11)
+
+Ran `QA-216-217-218-view.mjs` (run page) and `QA-217-218-history-pane.mjs` (History pane, light and dark, 1024/1280/1920): the buttons next to Re-run and Run in terminal read "Copy command" and "Copy output" (same words as the row menu), with the copy icon and a tooltip (`title` "Copy the command to the clipboard" / "Copy the run's output to the clipboard"). Clicking each gives feedback: toasts "Command copied" and "Output copied". Row of four buttons fits at 1024 (second line at the narrow pane). Shots `.claude/qa/shots/QA-216-after-test-js-run-details-1280.png`, `QA-217-after-history-pane-long-path-1024.png`.
+
+Result: verified.

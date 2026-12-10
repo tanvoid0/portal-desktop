@@ -39,7 +39,7 @@ async function seed(collection, docs) {
 export async function ensureFixture() {
   const sources = await rpc('db_list_sources');
   if (!sources.some((s) => s.id === SRC)) throw new Error(`source ${SRC} not discovered - is mongod running and registered as the SDK service?`);
-  await rpc('db_set_editable', { sourceId: SRC, editable: true }); // in-memory, resets on relaunch
+  await rpc('db_set_editable', { sourceId: SRC, editable: true, scope: DB }); // per database since QA-249; in-memory, resets on relaunch
   await seed('qa_docs', [
     { _id: { $oid: '507f1f77bcf86cd799439011' }, z: 1, a: { y: 2, b: 3 }, m: 'order test' },
     { _id: 'str-id', kind: 'string id' },
@@ -74,10 +74,40 @@ export async function dropQaCredentials() {
   for (const c of await rpc('get_credentials')) if (c.name.startsWith('QA mongo ')) await rpc('delete_credential', { id: c.id });
 }
 
+/**
+ * Drops ONLY the fixture database (DB, hard-coded) on the local mongod, over a raw OP_MSG `dropDatabase`
+ * (no driver is installed here, and Portal itself cannot drop a database). Localhost only; nothing else is touched.
+ */
+export async function dropFixtureDb(host = '127.0.0.1', port = 27017) {
+  const { connect } = await import('node:net');
+  const cstr = (s) => Buffer.concat([Buffer.from(s, 'utf8'), Buffer.from([0])]);
+  const i32 = (n) => { const b = Buffer.alloc(4); b.writeInt32LE(n); return b; };
+  const elems = Buffer.concat([
+    Buffer.from([0x10]), cstr('dropDatabase'), i32(1),
+    Buffer.from([0x02]), cstr('$db'), i32(Buffer.byteLength(DB) + 1), cstr(DB),
+  ]);
+  const doc = Buffer.concat([i32(elems.length + 5), elems, Buffer.from([0])]);
+  const body = Buffer.concat([i32(0), Buffer.from([0]), doc]); // flagBits, section kind 0, command document
+  const msg = Buffer.concat([i32(16 + body.length), i32(1), i32(0), i32(2013), body]);
+  return new Promise((resolve, reject) => {
+    const s = connect({ host, port }, () => s.write(msg));
+    const chunks = [];
+    s.on('data', (d) => { chunks.push(d); s.end(); });
+    s.on('error', reject);
+    s.on('close', () => {
+      const reply = Buffer.concat(chunks);
+      const at = reply.indexOf(Buffer.concat([Buffer.from([0x01]), cstr('ok')]));
+      resolve(at >= 0 && reply.readDoubleLE(at + 4) === 1 ? 'ok' : `unexpected reply (${reply.length} bytes)`);
+    });
+  });
+}
+
 if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
   if (process.argv.includes('--drop-creds')) {
     await dropQaCredentials();
     console.log('removed vault credentials named "QA mongo *"');
+  } else if (process.argv.includes('--drop-db')) {
+    console.log(`dropDatabase ${DB}:`, await dropFixtureDb());
   } else {
     await ensureFixture();
     console.log(`fixture ready: ${DB}.{qa_docs,qa_many,qa_big} via rpc :${RPC_PORT}`);

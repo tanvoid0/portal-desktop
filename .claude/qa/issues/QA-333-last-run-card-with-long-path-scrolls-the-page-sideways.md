@@ -1,7 +1,7 @@
 ---
 id: QA-333
 title: "Actions > History: the \"Last run\" card with a long project path makes the whole page scroll sideways"
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: projects/actions
@@ -45,4 +45,8 @@ Checks: prettier --check, eslint --max-warnings 0 and check-shadcn-ui on the tou
 
 ## Verification
 
-<!-- qa-tester -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11)
+
+Fixture "QA run details long path" (196-character folder), workflow "QA Fan Missing" (fan-out over `items_file: missing-list.txt`, which does not exist), run from the Actions catalog with `node .claude/qa/scripts/QA-215-332-333-run.mjs "QA run details long path" "QA Fan Missing" QA-333-after-last-run-card-long-path 1280x800 1024x600`. The run is refused ("Cannot expand workflow ... The system cannot find the file specified. (os error 2)") and History shows the "Last run" card. At 1280 and at 1024: the folder path wraps inside the card header, the error text wraps inside its box, no element scrolls horizontally (`mainScrollsX` false, `docScrollsX` false, no overflowing child), page title and tabs stay in place. (The shots were taken a second after the card appeared, while the panel still said "Running…" and the rail "Loading history…"; the card is complete.) Shots `.claude/qa/shots/QA-333-after-last-run-card-long-path-1280.png`, `QA-333-after-last-run-card-long-path-1024.png`.
+
+Result: verified.

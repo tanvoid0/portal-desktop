@@ -1,7 +1,7 @@
 ---
 id: QA-297
 title: New Task "Project" is a plain 213-item list starting with ".net" and "@tanvoid0"; there is no search, and the recent or current project is not suggested
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: tasks/create
@@ -50,4 +50,15 @@ Gates before commit 7409caa0: prettier, eslint, check-shadcn-ui and vitest on it
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11). Result: fixed (the loading gap is filed separately as QA-385).
+
+Ran `QA-tasks-verify-3-create.mjs`, `QA-tasks-verify-6-project-kept.mjs`, `QA-tasks-verify-10-pickers-keyboard.mjs`, `QA-tasks-verify-10a-archived-group.mjs`, `QA-tasks-verify-14-narrow.mjs`.
+- The Project field is a combobox with a visible search box "Search projects by name or folder...". Once loaded: "No project" first, then 123 active projects, then 89 archived ones in their own group (213 options). Same-named projects now carry their folder or "(no folder, #173)" (QA-287).
+- Search by name: `portal_d` finds portal_desktop (with `D:\projects\portal-desktop` under it) and portal_disk_utility; by folder: `portal-desktop` finds both projects in that folder; no match shows "No projects found."; choosing "No project" clears the field.
+- Keyboard only: clicking the "Project" label opens it; Tab from Description lands on the trigger, Enter opens it with focus in the search box, ArrowDown + Enter picks, the popover closes and focus returns to the trigger.
+- Persisted: the task created with portal_desktop shows "Project portal_desktop" on the detail page and the edit form reads "Loading project..." for about 3 s and then "portal_desktop"; saving the edit while it still said "Loading project..." did not drop the project.
+- 1024x600: popover 446 px, inside the viewport.
+- No "recent projects" group (owner call, as stated in Fix).
+- New: the list is only "No project" with no loading text for 3 to 10 s after the form loads (QA-385).
+
+Shots: `QA-297-after-project-picker-search.png`, `QA-297-after-project-picker-bottom-of-list.png`, `QA-297-after-project-picker-no-match.png`, `QA-297-after-edit-form-project-trigger.png`, `QA-297-after-project-picker-open-1024.png`. (`QA-297-after-project-picker-open.png` and `...-open-while-loading.png` were taken before the list had loaded, see QA-385.)

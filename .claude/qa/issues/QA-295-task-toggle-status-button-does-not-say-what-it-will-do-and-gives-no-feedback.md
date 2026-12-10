@@ -1,7 +1,7 @@
 ---
 id: QA-295
 title: "Toggle Status" does not say what it will change the status to, and nothing confirms it (cycles To Do > In Progress > Completed)
-status: fixed
+status: verified
 severity: minor
 kind: copy
 area: tasks/[id]
@@ -56,4 +56,13 @@ Gates before commit 7409caa0: prettier, eslint, check-shadcn-ui and vitest on it
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11). Result: fixed.
+
+Ran `QA-tasks-verify-7-board-moves.mjs`, `QA-tasks-verify-8-menu-dnd.mjs`, `QA-tasks-verify-13-detail-quick-action.mjs` (fixtures "QA verify A" #691, "QA verify B" #690).
+- Names say the result and the current state: board card button "Move to In Progress: QA verify B (currently To Do)" (aria-label and title equal), then "Move to Completed: QA verify A (currently In Progress)" after a move; the name follows the status. Detail Quick Action reads "Move to In Progress", then "Move to Completed" after pressing.
+- Feedback: every press toasts `Moved to <status> "<title>"` with an Undo button (card icon, context menu Set status > In Progress, drag-and-drop, detail Quick Action). Undo restored the previous status in all four paths (verified by column and by button / pill text).
+- The reliable ways are now discoverable: the context menu lists Open, Set status (To Do, In Progress, Completed, Cancelled), Create subtask, Copy ID, Open in Coder, Run agent here, Edit, Delete.
+- The cycle ends To Do > In Progress > Completed > Cancelled (owner call): the third press on a Completed card toasts `Moved to Archive "QA verify A" is cancelled. Find it under Archive in the project list.` (no Undo) and the card leaves the board. The wording is honest about it; the button name read "Move to Cancelled: ... (currently Completed)" beforehand.
+
+Shots: `QA-295-after-move-toast-with-undo.png`, `QA-295-after-undo-back-in-todo.png`, `QA-295-after-context-menu-set-status-submenu.png`, `QA-295-after-detail-quick-action-toast.png`.
+Not tested: subtask cards' status buttons, list view rows (covered by QA-325).

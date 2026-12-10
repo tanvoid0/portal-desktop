@@ -1,7 +1,7 @@
 ---
 id: QA-253
 title: Clicking another document (or applying a filter) throws away the unsaved text in the Mongo editor without asking
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: database/mongo
@@ -51,4 +51,15 @@ Gates before commit 79d1ff2b: prettier, eslint, check-shadcn-ui and vitest on it
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11 in a clean worktree; the fix commit 79d1ff2b is an ancestor).
+
+Ran `CDP_PORT=9223 node .claude/qa/scripts/QA-253-verify.mjs` (19 checks, all ok) and `QA-253-verify-more.mjs` (6 checks, all ok), both on throwaway collections only:
+- Typing in the editor shows an "Unsaved changes" marker next to Save; a clean document shows none.
+- Clicking another row opens the "Discard changes?" confirm ("The editor has changes you have not saved. Discard them?", Cancel / red Discard). Cancel keeps the typed text and the open document; Discard loads the clicked one.
+- The same prompt, with the same Cancel behaviour, for Enter in the filter box, Next, New document, and selecting another collection in the tree. Switching to the Query tab and back keeps the draft.
+- Typing the original text back clears the marker and a later row click asks nothing (no false positive). After Save (confirm dialog) the marker is gone, the editor closes, the value is in the database, and reopening the document asks nothing.
+- Editing switched off while the draft is dirty: once the switch settles (see QA-389 for the ~3 s lag) the pane says "Unsaved changes. Editing is switched off here, so they cannot be saved." and keeps the text.
+
+Not fixed, filed separately: leaving the page through the nav (or browser back) with a dirty editor still drops the text without a prompt (the Fix section already lists it as not covered) - QA-390. The Redis half is out of scope here (goes to the Redis cluster).
+
+Result: fixed for every in-page path. Screenshots: `QA-253-after-unsaved-marker-beside-save.png`, `QA-253-after-discard-changes-dialog.png`, `QA-253-after-editing-switched-off-with-dirty-draft-settled.png` (`...-dirty-draft.png` and `...-draft-2.png` were taken while the switch was still settling: ignore).

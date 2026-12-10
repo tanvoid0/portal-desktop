@@ -1,7 +1,7 @@
 ---
 id: QA-227
 title: "The board does not fit its three columns: Done is cut off and a finished card slides out of view silently"
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: tasks
@@ -52,4 +52,13 @@ Gates before commit 7409caa0: prettier, eslint, check-shadcn-ui and vitest on it
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11). Result: fixed (the 1024 width scrolls sideways, as the owner call in Fix says).
+
+Ran `QA-tasks-verify-1-board.mjs`, `QA-tasks-verify-7-board-moves.mjs`, `QA-tasks-verify-8-menu-dnd.mjs` with fixtures "QA verify A" and "QA verify B".
+- 1280x800: To Do (29), In Progress (7) and Completed (9) headings all visible side by side (x 514, 770, 1026), no horizontal scroller on the page (`scrollWidth` 1280 = `innerWidth`), "50 older in Archive" under Completed.
+- 1024x600: no page-level sideways scroll; the board scrolls inside its own container (560 px of content in 496 px, visible scrollbar), the Completed column is cut off. That is the documented owner call (fits from about 1090 px), not reopened.
+- Moves now report back: card status button, context menu Set status > In Progress, drag-and-drop To Do > In Progress and the detail Quick Action each toast `Moved to <status> "<title>"` with an Undo button; Undo put the card back every time (checked column and button name afterwards). In Progress > Completed shows `Moved to Completed` with Undo; Completed > Cancelled shows `Moved to Archive "QA verify A" is cancelled. Find it under Archive in the project list.` with no Undo (as the Fix says, no undo out of Completed), and the card leaves the board with the counts moving (46 open / 57 archived).
+- Side effect seen, filed separately as QA-384: at the new column width the project name in the card footer runs into the "+" button.
+
+Shots: `QA-227-after-board-three-columns-1280.png`, `QA-227-after-board-1024-sideways-by-design.png`, `QA-227-after-drag-to-in-progress-toast.png`, `QA-295-after-move-toast-with-undo.png`.
+Not tested: dark theme; the GitHub issues board.

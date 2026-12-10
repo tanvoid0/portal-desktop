@@ -1,0 +1,28 @@
+// Tasks verify 14 (QA-296 / QA-297): New Task form at 1024x600 with the Blocked by picker open; no page-level sideways scroll. Nothing saved.
+process.env.CDP_PORT ??= '9223';
+process.env.CDP_TIMEOUT ??= '30000';
+const { open } = await import('./app.mjs');
+const app = await open('tasks/create');
+const { page } = app;
+await page.locator('#title').waitFor({ timeout: 60000 });
+await page.setViewportSize({ width: 1024, height: 600 });
+await page.waitForTimeout(1000);
+await page.locator('[data-collapsible-trigger]').filter({ hasText: /Advanced Settings/ }).click();
+await page.waitForTimeout(500);
+await page.locator('#blockedBy').scrollIntoViewIfNeeded();
+await page.locator('#blockedBy').click();
+await page.waitForTimeout(800);
+console.log('doc scrollWidth vs innerWidth:', await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]));
+const pop = await page.locator('[role="listbox"]').boundingBox();
+console.log('popover box', JSON.stringify(pop), '| fits viewport:', pop.x >= 0 && pop.x + pop.width <= 1024);
+await page.screenshot({ path: new URL('../shots/QA-296-after-task-picker-open-1024.png', import.meta.url).pathname.replace(/^\//, '') });
+await page.keyboard.press('Escape');
+await page.locator('#project').scrollIntoViewIfNeeded();
+await page.locator('#project').click();
+await page.waitForTimeout(800);
+const pop2 = await page.locator('[role="listbox"]').boundingBox();
+console.log('project popover box', JSON.stringify(pop2), '| fits viewport:', pop2.x >= 0 && pop2.x + pop2.width <= 1024);
+await page.screenshot({ path: new URL('../shots/QA-297-after-project-picker-open-1024.png', import.meta.url).pathname.replace(/^\//, '') });
+await page.keyboard.press('Escape');
+await page.setViewportSize({ width: 1280, height: 800 });
+await app.done();

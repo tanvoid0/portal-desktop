@@ -1,7 +1,7 @@
 ---
 id: QA-332
 title: "Actions failure hint shows raw backticks and splits `--lockfile` across two lines"
-status: fixed
+status: verified
 severity: polish
 kind: copy
 area: projects/actions
@@ -44,4 +44,10 @@ Checks: prettier --check, eslint --max-warnings 0 and check-shadcn-ui on the tou
 
 ## Verification
 
-<!-- qa-tester -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11)
+
+Fixture action "QA Env Fail" defined in the fixture's `.portal/pipeline.yml` (prints `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH` and "pnpm: the lockfile contains entries that the active policies reject" on stderr, exit 1), run from the Actions catalog with `QA-215-332-333-run.mjs ... 1280x800 1024x600`. That gives the hard-coded-command variant of the hint. The card shows no literal backticks (0 found in its text); `.portal/pipeline.yml`, `pnpm clean --lockfile` and `pnpm install` are `<code>` chips; `pnpm clean --lockfile` stays on one line at 1280 and at 1024 (the sentence wraps around the chips). Shots `.claude/qa/shots/QA-332-after-hardcoded-hint-card-1280.png`, `QA-332-after-hardcoded-hint-card-1024.png` (both taken while the panel still said "Running…" for a second; the card itself was complete).
+
+Not tested: the "Switch to npm" variant of the hint (needs a pnpm project that follows the pin); it goes through the same `hintParts` rendering.
+
+Result: verified.

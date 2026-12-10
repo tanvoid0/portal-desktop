@@ -1,7 +1,7 @@
 ---
 id: QA-242
 title: MongoDB errors reach the UI as raw driver Debug dumps (RawDocumentBuf hex, topology blobs, bare "invalid _id")
-status: fixed
+status: verified
 severity: minor
 kind: copy
 area: database/mongo
@@ -73,4 +73,19 @@ Re-check: `CDP_PORT=9223 node .claude/qa/scripts/QA-242.mjs`, then the duplicate
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11 in a clean worktree; the fix commit 79d1ff2b is an ancestor).
+
+Ran `QA-242-verify.mjs` (copy of QA-242.mjs, new shot names), `QA-242-verify-sources.mjs`, `QA-242-verify-writes.mjs`, `QA-242-verify-queries.mjs`, all with `CDP_PORT=9223`, against throwaway vault sources named "QA mongo ..." and the throwaway database. What the screen says now (no `Error: ` prefix, no Debug text, nothing overflows horizontally):
+- Wrong credentials, sidebar (after ~7 s): "Authentication failed for user qa_nouser. Check the username, password and authentication database of this credential."
+- Host down, 127.0.0.1:27999 (after ~22 s of "Loading..."): "Cannot reach 127.0.0.1:27999 (connection refused)".
+- Host that does not resolve: "Cannot reach qa-no-such-host.invalid:27017 (host name not found)".
+- Failing queries, "Query failed" panel: `{"a":{"$bogus":1}}` -> "Unknown filter operator $bogus"; `{bad` -> "invalid JSON: key must be a string at line 1 column 2"; a regex `(` -> "The server rejected the request: Regular expression is invalid: missing closing parenthesis (Location51091)" (readable, still carries the server code).
+- Duplicate `_id` insert (toast): "Insert document failed - A document with this _id already exists". The app log line for the toast carries the same text.
+- Null `_id` document: row labelled `null`; Save and Delete are disabled with "This document has a null _id, so it cannot be edited or deleted here."
+- The raw driver text is still kept in the app log as a WARN (`MongoDB error from <addr>: Kind: ...`, 139 lines this session) and the fixture password does not appear in the log (0 hits).
+
+Not exercised live: the 30 s query limit. The filter `$where` that would make a slow query is refused by the app ("$where is not allowed in a filter", shot `QA-242-after-slow-query-timeout.png`), and no other slow query exists on a 101-document fixture; the sentence "The query took longer than 30 s and was stopped" is covered only by the Rust unit test. Also not run: the TLS and "no suitable server" wordings (no TLS or replica-set source here).
+
+Side notes (not filed): the Postgres source in the same sidebar (`fintrail-postgres (Docker)`) still shows an `Error: error returned from database: ...` prefix; it is outside this Mongo issue. An unreachable source keeps "Loading..." for ~22 s before the reason appears (it was ~15 s before); each failing source also logs a WARN per refetch (already noted in QA-256).
+
+Result: fixed. Screenshots: `QA-242-after-three-source-errors-in-sidebar.png`, `QA-242-after-readable-errors-in-sidebar.png`, `QA-242-after-query-failed-readable.png`, `QA-242-after-invalid-json-filter.png`, `QA-242-after-duplicate-id-toast.png`, `QA-242-after-null-id-save-delete-disabled.png`.

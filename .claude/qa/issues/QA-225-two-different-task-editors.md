@@ -1,7 +1,7 @@
 ---
 id: QA-225
 title: "Task \"Edit\" and \"Edit Task\" open two different editors with different fields"
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: tasks/[id]
@@ -47,4 +47,13 @@ Re-check live: open a task (page and board rail), Edit and Ctrl+E both land on t
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11). Result: fixed.
+
+Ran (fixture "QA verify A" #691 and "QA verify B" #690, created through the New Task form, deleted at the end): `QA-tasks-verify-4-detail.mjs`, `QA-tasks-verify-12-rail-edit.mjs`.
+- Detail page `/tasks/691`: header has one "Edit"; Quick Actions lists only "Move to In Progress" and "Add Subtask" (0 buttons named "Edit Task"); footer hint reads "Ctrl+E to edit".
+- Header Edit goes to `/tasks/691/edit`: full form with Title, Project, Tags, Assignee, Estimated and Actual time, Advanced Settings. Cancel returns to `/tasks/691`. Ctrl+E on the detail page lands on the same `/edit` page; browser Back returns to the detail.
+- Board rail (click a card, `?task=690`): its Edit also goes to `/tasks/690/edit` (same form), Cancel returns to `/tasks/690`.
+- Tags can now be changed from every Edit entry point (the original complaint); QA-370 below removed tags through this form.
+
+Shots: `QA-225-after-task-detail-header.png`, `QA-225-after-edit-opens-full-form.png`, `QA-225-after-click-card-opens-detail.png`.
+Not tested: clearing description / assignee / estimates / due date on the edit form (known, not part of this check).

@@ -1,7 +1,7 @@
 ---
 id: QA-375
 title: 'Terminal view echo lags behind fast typing under CPU load now that keys are sent one at a time'
-status: fixed
+status: verified
 severity: minor
 kind: perf
 area: terminal
@@ -49,4 +49,11 @@ Not yet re-checked live: rerun `CDP_PORT=9223 node .claude/qa/scripts/QA-336-liv
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11): reran `CDP_PORT=9223 node .claude/qa/scripts/QA-336-live-order-under-load.mjs load 10 30 28 11` (own Git Bash tab, HISTFILE unset by the script, 11 busy node loops killed after typing; CPU 39-44% before load, 88% with load, 79-91% at the end of typing) and `noload`. Result: verified.
+- load, 11 loops, run 1: last typed line on screen **10 ms** after the last key (before the fix: 5.2 s). Run 2 (repeat, same arguments): **23 ms**. Typing took 26 s and 41 s.
+- noload: **319 ms** (before the fix: 309 ms, so no change idle).
+- QA-336 regression in every run: 28 typed, 28 run by bash, 0 typed lines not run verbatim, 0 lines never typed, same lines in the same order = true (also in the heavier run below), 0 command-not-found / syntax errors on screen; Portal learned each typed line verbatim.
+- Extra, heavier than the issue's scenario: 16 loops (CPU 91% at start and end of typing; the machine was so starved that typing itself took 88 s): last line on screen 4.6 s after the last key; order and content still 28 of 28 verbatim. Not filed: I could not separate the shell (Git Bash runs its prompt scripts and forks per line, slow when starved) from the key queue; a one-write control run failed on my side (`insertText` drops the Enter, so nothing ran). The scenario of this issue (11 loops) passes twice by a wide margin. If the owner still sees lag on a starved machine, compare the same load with a single-write paste.
+Screenshots: `QA-336-after-28-lines-load-2.png` (11 loops, run 1; last line `qa336-28-g3uxdrsi` and its prompt on screen), `QA-336-after-28-lines-noload-2.png`, `QA-336-after-28-lines-load-4.png` (11 loops, run 2). Taken after the run, page loaded.
+Scripts added: `.claude/qa/scripts/term-nohist.mjs` (helpers), `QA-375-live-shell-speed-under-load.mjs` (the control run, does not work yet: `insertText` strips the Enter; kept as a starting point).
+Cleanup: tab closed, loops killed, learned `qa336` patterns forgotten.

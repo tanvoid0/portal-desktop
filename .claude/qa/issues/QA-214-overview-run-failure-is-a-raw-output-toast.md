@@ -1,7 +1,7 @@
 ---
 id: QA-214
 title: "A failed or stopped Run on the project Overview is explained only by a toast (raw output, or \"Start failed\" for a stop)"
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: projects/[id] (Overview)
@@ -48,4 +48,15 @@ Also (review follow-up, commit 06031156): the row's Failed state retires when th
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11)
+
+Fixture: project "QA run details" (D:\build\qa-fixtures\qa-rundetails, scripts in `.claude/qa/scripts/QA-214-218-setup.mjs`); Test = `npm run test` -> `node test.js`, prints on stdout and stderr, exit 1. Reran `node .claude/qa/scripts/QA-214.mjs`, `QA-214-row-state2.mjs`, `QA-214-stop.mjs`, `QA-214-narrow.mjs`.
+
+- Overview > Test > Run: the toast is now "Test failed / Exit code 1 · FAIL total price includes tax / [View output]" (no raw output) and dismisses itself after ~8 s. The Test row shows a red "Failed" badge, "View output" and "Last run failed: Exit code 1 · FAIL total price includes tax" under the command; the row keeps them after the toast is gone. "View output" opens `/pipeline-runs/<id>`. Shot: `.claude/qa/shots/QA-214-after-failed-run-toast-and-row.png`.
+- Keyed by project: after failing in "QA run details", the same command row in the other fixture project shows no Failed.
+- Retires: when the command text is edited (`npm test` -> `npm test -- --qa-edited`, shot `QA-214-after-edit-retires-failed-row.png`); when a later passing run of the same command in the same folder exists (started by API, row cleared within the 5 s poll); on the next Run and after a passing Run ("Test completed" toast, Failed gone, `QA-214-after-passing-run-clears-failed-row.png`).
+- Stop half: gave the fixture a `dev` script (`node serve.js`, never exits). Start > Run > Stop from the row (confirm "Stop Start?") and from the top bar stop button (confirm "Stop npm run dev in QA run details?"): both show only the toast "Run stopped"; no red "Start failed", no Failed on the row; no `node` process left behind. Shots `QA-214-after-start-running-before-stop.png`, `QA-214-after-stop-no-start-failed.png`, `-2` variants for the top bar.
+- 1024x600 and 1920x1080: row fits, no sideways scroll (`QA-214-after-failed-row-1024.png`, `-1920.png`). At 1024 the Failed badge + View output squeeze the row's label into a 5-line column: filed as QA-383.
+- Not part of this fix, filed separately: the row forgets the failure once you leave the project page (QA-381).
+
+Result: verified.

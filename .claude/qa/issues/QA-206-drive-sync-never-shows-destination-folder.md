@@ -1,7 +1,7 @@
 ---
 id: QA-206
 title: Drive sync never says which folder on the drive a project is copied to
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: projects/sync (External drive)
@@ -54,4 +54,30 @@ Gates before commit 069a450c: prettier, eslint, check-shadcn-ui, `pnpm check` 0 
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11, folder-drive harness). Verdict: **fixed**.
+
+Ran: the External drive tab with twelve "QA drive ..." fixture projects over a plain-folder "drive" shown as `Q:\`
+(`QA-drive-multi.mjs setup`, `QA-drive-multi-verify.mjs rows|dialog|actions|bulk`, `QA-drive-multi-dump.mjs`), every `drive_sync_*`
+call answered by the harness exe built at HEAD (the real portal-core code). Rows at 1280x800 light, dark and 1024x600.
+
+Seen, per row state:
+- never copied: `Will be copied to Q:\build\qa-fixtures\drive\QA drive a never copied` (the original gap: the backend returned no folder here); button tooltip names the same folder.
+- up to date, PC newer, drive newer, diverged, unfinished (file edited on the drive, drive-only tag, unfinished by this PC), uncommitted only: `Drive copy: Q:\...\<project>` on every one.
+- folder already used by something Portal did not create: `Cannot copy: <folder> already exists ... Move or rename it first.`, Copy to drive disabled, tooltip says the same.
+- "Overwrite drive" confirm: `Replace the drive copy of "QA drive e diverged" at Q:\build\qa-fixtures\drive\QA drive e diverged with the one on this PC? ...`; Cancel sends nothing.
+- "Delete drive-only git data" confirm (drive holds a note, a ref and a remote): `Updating the drive copy at Q:\...\QA drive c pc newer deletes this git data ...`, also when it interrupts a bulk run.
+- result lines: `Copied 27 files (26.3 KB) to Q:\...\QA drive a never copied`; `Copied 2 files (24 Bytes) from Q:\...\QA drive d drive newer to this PC`; `Copied 31 files (27 KB) to ...` after Overwrite; same after the confirmed git-data update.
+- the intro line now states the rule ("A project usually goes to the same path as on this PC, without its drive letter; each row shows the exact folder.").
+- no horizontal overflow at 1024; paths wrap (`wrap-anywhere`); dark theme legible.
+
+Evidence: `.claude/qa/shots/QA-206-after-row-destinations-1280.png`, `-1280-dark.png`, `-1024.png`, `QA-206-after-folder-in-use-and-missing-1280.png`,
+`QA-206-after-overwrite-confirm-names-folder-1280.png`, `QA-206-after-drive-only-git-data-confirm-names-folder-1280.png`,
+`QA-206-after-bulk-confirm-names-folder-1280.png`, `QA-206-after-copied-line-names-folder-1280.png`, `QA-206-after-copied-from-drive-line-1280.png`.
+Tooltips are native `title` attributes (not drawn in screenshots): read from the DOM.
+
+Not covered: a real mounted volume and the `volume()` lookup, the apply/project locks (harness does not exercise them), the
+`holdsChanges` and `unchecked` folder states and the "Included in ..." (covered) row (would need a nested project; creating one
+was not possible once the instance's database pool stopped answering, see below). The first dump pass ran with the real project
+list (212 projects); after the instance's DB pool was exhausted (`Failed to acquire connection from pool`, all DB commands, from
+04:43 UTC and not recovering) the later runs answered `get_all_projects` in the page with the 12 fixtures. The drive-sync code under test does not use the database.
+New, found while here: QA-391 (a blocked row says the same thing three times).

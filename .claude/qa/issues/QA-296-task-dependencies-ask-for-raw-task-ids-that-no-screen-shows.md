@@ -1,7 +1,7 @@
 ---
 id: QA-296
 title: New Task > Advanced Settings asks for "Blocked By (Task IDs)" and "Blocks (Task IDs)" but task ids are not shown on any card or list
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: tasks/create
@@ -52,4 +52,13 @@ Gates before commit 7409caa0: prettier, eslint, check-shadcn-ui and vitest on it
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11). Result: fixed.
+
+Ran `QA-tasks-verify-3-create.mjs`, `QA-tasks-verify-5-edit-persist.mjs`, `QA-tasks-verify-14-narrow.mjs`.
+- New Task > "Advanced Settings (optional)": Recurring Task block, then Dependencies with "Blocked by" ("Tasks that must finish first...") and "Blocks" ("Tasks waiting on this one..."), both searchable pickers. Searching `QA verify B` lists "QA verify B / #690 - To Do"; picking it shows "1 selected" plus a chip "QA verify B #690" with a labelled remove button ("Remove QA verify B #690"). "Actual Time" is not on the create form any more (label list: Estimated Time only).
+- Saved A with the dependency; on `/tasks/691/edit` after a full load the chip "QA verify B #690" is back. Removing the last chip and saving: after a hard reload the chip stays gone (round 2 of the Fix: removal persists).
+- 1024x600: picker popover 446 px wide, inside the viewport, no page sideways scroll.
+- Observations, not filed: the task detail page does not list what a task is blocked by (not checked whether the board card badge covers it); the section trigger is a button inside a button, filed as QA-386.
+
+Shots: `QA-296-after-task-picker-open.png`, `QA-296-after-task-picker-chosen.png`, `QA-296-after-edit-form-saved-dependency-and-tags.png`, `QA-296-after-task-picker-open-1024.png`, `QA-370-after-edit-form-empty-tags-and-deps-after-reload.png`.
+Not tested: the "Blocks" picker end to end, a self-dependency chip ("This task"), a deleted dependency ("Task not found").

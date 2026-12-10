@@ -1,7 +1,7 @@
 ---
 id: QA-291
 title: Task counts disagree: sidebar badge and Overview say 96 tasks (49 completed, 51%), the Tasks page says 44
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: dashboard/tasks
@@ -48,4 +48,12 @@ Gates before commit 7409caa0: prettier, eslint, check-shadcn-ui and vitest on it
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11). Result: fixed.
+
+Ran `QA-tasks-verify-2-counts.mjs`, `QA-tasks-verify-11-rail-and-counts.mjs`, `QA-tasks-verify-99b-after-cleanup.mjs`.
+- Instance 2 data: Tasks nav badge 45 with tooltip "45 open tasks (56 more in Archive)"; Tasks page rail "All projects 45" and "Archive 56"; Overview strip "Open tasks 45, Archived 56, Completed 59, Completion 58%"; Overview Tasks card "Open 45, Archived 56, Completed (all time) 59". Same numbers everywhere, and the difference is named.
+- Live update: after creating two fixtures the badge, rail and Overview moved to 47; after the fixture was cancelled (archived) the badge read "46 open tasks (57 more in Archive)" and the rail 46 / 57; after deleting both fixtures it returned to 45 / 56.
+- The badge shows open tasks, with archived ones named in the tooltip (owner call, described honestly).
+- Observation, not an issue: the badge only appears about 8 s after a cold page load on this machine (the overview query is slow); the Overview strip uses "Completed" where the card says "Completed (all time)".
+
+Shot: `QA-291-after-overview-and-nav-badge.png` (badge 45, strip and card 45 / 56 / 59). `QA-227-after-board-three-columns-1280.png` shows the rail 45 / 56.

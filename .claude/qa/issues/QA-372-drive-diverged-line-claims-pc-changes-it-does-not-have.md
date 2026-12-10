@@ -1,7 +1,7 @@
 ---
 id: QA-372
 title: "Drive sync: a Diverged row says \"PC has changes the drive lacks\" when this PC has none"
-status: fixed
+status: verified
 severity: minor
 kind: copy
 area: projects/drive-sync
@@ -50,4 +50,14 @@ Gates before commit 069a450c: prettier, eslint, check-shadcn-ui, `pnpm check` 0 
 
 ## Verification
 
-<!-- qa-tester -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11, folder-drive harness). Verdict: **fixed**.
+
+Ran `QA-drive-multi-verify.mjs rows` (and `QA-drive-multi-dump.mjs`) against the original steps: a finished copy marked unfinished by another PC (`OTHER|x`), this PC untouched.
+- one file edited in the drive copy only: `Diverged: drive has 1 file the PC lacks · 1 uncommitted file on the drive · The last copy to the drive did not finish (started on OTHER)`. No "PC has".
+- only a tag on the drive: `Diverged: drive has changes the PC lacks · The last copy to the drive did not finish (started on OTHER), and the drive holds tags, notes, other refs or remotes this PC does not have. Finish the copy on OTHER ("Update drive" there), or overwrite the drive.` No "PC has".
+- a really diverged row (commits and files on both sides) still names both sides: `Diverged: PC has 1 commit and 2 files the drive lacks, drive has 1 commit and 2 files the PC lacks`.
+- the word "Diverged" is kept (QA-240 matches on it); both unfinished rows still offer Merge into this PC and Overwrite drive.
+
+Evidence: `.claude/qa/shots/QA-372-after-diverged-drive-only-1280.png` (same rows as the before shot), `-1280-dark.png`, `-1024.png`.
+
+Not covered: a drive-only branch on its own (QA-240 case 6 prints it; same code path as the tag case, not rerun here). Same DB-pool caveat as QA-206 for the shot runs.

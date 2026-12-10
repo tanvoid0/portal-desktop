@@ -1,7 +1,7 @@
 ---
 id: QA-337
 title: "A command that finishes while you are on another page is never completed, and the next typed command is recorded as it"
-status: fixed
+status: verified
 severity: major
 kind: bug
 area: terminal, learning
@@ -81,3 +81,15 @@ Screenshots: `QA-337-after-away-command-stops-pending.png` (block red, History r
 Screenshots NOT to cite: `QA-337-after-away-command-settled.png` and `QA-337-after-typed-command-own-row.png` come from my first run, where the sidebar click had not left the page yet (Playwright's `page.url()` is stale after in-app navigation, so the script went on); `QA-337-after-away-row-details-says-running.png` was taken before the dialog opened. Kept, as screenshots are never deleted.
 Status: the fix for this reopening landed in commit 2e832b0b (see `## Fix`) and has not been re-checked live, so the file reads `fixed` again.
 Recorded on the board from the qa-tester's report of the same day (QA loop 3); the board could not be written from that session group when the test ran.
+
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11): re-check of the reopened part. Result: verified.
+Ran `.claude/qa/scripts/QA-337-live-away-nohist.mjs` (a copy of `QA-337-live-away.mjs` that first types `unset HISTFILE` in the fresh Git Bash tab, so ~/.bash_history stays untouched, with the History-row and dialog checks made explicit; the Blocks-view toggle title is `Blocks view (Warp-style)`, so the old script's selector for it never matched) and `QA-376-live-toast-reason-nohist.mjs` (covers `QA-337-live-send-after-exit.mjs`: exit, then send from the input bar). Same steps: input bar `sleep 6; echo qa337-done-away`, Enter, 1.5 s later sidebar to Projects (left after 2102 ms, no reload), 8 s away, back via the sidebar, then `echo qa337-typed-after` typed in the Terminal view.
+- 1.5 s after Enter, on /terminal: History row `⏳ sleep 6; echo qa337-done-away` (really running: the hourglass belongs here) and two spinners.
+- After coming back: no spinner anywhere (the block is red, failed); the History row reads `❔ sleep 6; echo qa337-done-away`, no hourglass; its details dialog reads "Status: ❔ Ended without a result - The shell was closed before it reported how this command finished.", no "Running". This is the part that failed on 2026-12-09: holds now.
+- Nothing learned for the away command (rpc `get_all_patterns` holds no `qa337-done-away`): holds.
+- The typed-after command is its own History row, `echo qa337-typed-after`, green, 33 ms, its own output; the away row kept its `❔` (it did not take the typed command's exit code); one pattern learned, for the typed command: holds.
+- Failed send into an exited shell: typed `exit` in the Terminal view ("Process exited with code: 0"), then `echo qa337-into-dead-shell` from the input bar: toast.error "Could not send the command" with the reason (see QA-376), no History row added, 0 spinners: holds (2 runs).
+- The 2026-12-09 oddity (Command Blocks `0 total` after coming back) did not show in this run.
+Screenshots: `QA-337-after-away-row-ended-without-result.png` (red block, History row `❔`), `QA-337-after-away-row-details-ended-without-result.png` (dialog "Ended without a result"), `QA-337-after-typed-command-own-history-row-round3.png` (typed command's own green row next to the `❔` away row), `QA-376-after-send-into-exited-shell-toast-reason-3.png` (failed-send toast). All taken after the page had loaded.
+Still the owner's call, not tested and not a reason to reopen: finished and learned for a command that ends while the page is left (needs shells that survive navigation).
+Cleanup: tab closed, learned patterns forgotten (instance 2's pattern list is back to its 75 earlier ids).

@@ -1,7 +1,7 @@
 ---
 id: QA-245
 title: Paging with Prev / Next leaves the previous page's document open in the editor, with no row highlighted
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: database/mongo
@@ -48,4 +48,10 @@ Gates before commit 79d1ff2b: prettier, eslint, check-shadcn-ui and vitest on it
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11 in a clean worktree; the fix commit 79d1ff2b is an ancestor).
+
+Ran:
+- `CDP_PORT=9223 node .claude/qa/scripts/QA-245-verify.mjs` (a copy of QA-245.mjs with the verdict text and shot name changed): `portal_qa_scratch.qa_many`, 101 documents. Opened the first document, pressed Next. Page 2 lists `6b1a25d2...206f` first, the editor area says "Select a document.", no row highlighted, `Prev` enabled, label `Page 2`. Verdict line: `ok: selection cleared on paging`.
+- `CDP_PORT=9223 node .claude/qa/scripts/QA-245-254-edges.mjs`, part A: Next, open a document on page 2, Prev. Lands on page 1, editor closed ("Select a document."), 0 highlighted rows. So Prev and Next both clear it.
+- Neighbourhood: a dirty editor plus Next asks "Discard changes?" first, and Cancel stays on page 1 with the text intact (QA-253 verify script).
+Result: fixed. Screenshot: `.claude/qa/shots/QA-245-after-paging-clears-editor.png`.

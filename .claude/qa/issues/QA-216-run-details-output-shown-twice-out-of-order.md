@@ -1,7 +1,7 @@
 ---
 id: QA-216
 title: "Run details shows the same output twice, with the error lines ahead of the lines that ran first"
-status: fixed
+status: reopened
 severity: minor
 kind: ux
 area: pipeline-runs, projects/[id] (History)
@@ -44,4 +44,16 @@ Checks: prettier --check, eslint --max-warnings 0 and check-shadcn-ui on the tou
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11)
+
+Half 1 (shown twice) holds, half 2 (order) does not. The dev exe (D:\build\cargo\portal-desktop-instance-2\debug\portal_desktop.exe, built 08:11) is newer than execution_service.rs (08:03), and the stored logs show the single-writer behaviour (the first lines are interleaved, which per-stream 250 ms batches could never give), so this is the new code and not a stale build.
+
+**Duplicate: fixed.** Failed runs of the fixture (`npm run test`, a 40-line interleaved run, a 3000-line run, a 20000-line flood; Run details at 1280) each show one "Output" box and no red error box above it; the run's `error` ("Exit code 1" + last lines) is not repeated. A step that exits non-zero with no output shows "No output captured." and no box. Path and buttons: see QA-217 / QA-218.
+
+**Order: still wrong, intermittently.** Fixture scripts write numbered lines with `fs.writeSync` to fd 1 (O..., odd) and fd 2 (E..., even) a few ms apart, so the true order is known; stored output read with `get_script_execution`.
+1. `node .claude/qa/scripts/QA-216-run.mjs "QA run details" "QA Mix Ok"` (40 lines, 3 ms apart, exit 0): stored order `1 2 3 4 5 6 8 10 ... 40 7 9 11 ... 39`. Lines 1-6 are right, then the stdout reader stalls and all remaining stderr lines are stored first. "QA Mix Fail" in the long-path project and "QA Long Fail" (3000 lines): same, `first out-of-order tag` found each time. Screenshot of the stored log in Run details: `.claude/qa/shots/QA-216-after-interleaved-run-still-out-of-order-1280.png` (O00001, then E00002 ... E00038, then O00003 ...); also `QA-217-after-long-path-run-details-1920.png` (E00040 and the FAIL line wedged between stdout lines).
+2. `QA-216-probe-order.mjs 40:3 40:3 40:20 40:100 40:300` (lines:gap ms): 3 ms gap: 2 and 3 order breaks; 20 ms gap: 3 breaks; 100 ms and 300 ms gaps: 0. So the readers lag the writer by tens of ms and the stored order depends on which stream is read first.
+3. The original shape, `QA-216-probe-testjs.mjs` (stdout "running 2 tests" and "ok 1", then stderr "FAIL ..." and "expected 120, got 100", then stdout, 5 ms apart): `npm run test` stored out of print order in 4 of 19 runs (including the Overview Run whose Run details shot is `QA-216-after-test-js-run-details-1280.png`: "> node test.js", FAIL, expected, running 2 tests, ok 1, ran 2 tests), `node test.js` in 2 of 20. Every wrong run has the stderr lines ahead of the earlier stdout lines, i.e. the original symptom (FAIL before "running 2 tests") is back for roughly one run in five here.
+4. Flood (`QA Flood Fail`, 20000 lines, no gap): finishes, no hang, no duplicates, log capped to the last 2000 lines; order not expected there.
+
+The PC was busy (CPU 20-60 %, RAM 75-92 %), which widens the reader lag, but the same fixtures are in order only when the writer pauses 100 ms or more between lines, which real test runners do not. Likely cause (not confirmed in code): two reader tasks race, each putting lines on the queue when it gets to them; the queue keeps arrival order but arrival is not print order. Reading both streams through one OS pipe (as a terminal does) would fix the cause instead of narrowing the window; that is the coder's call. Re-verify with `QA-216-probe-testjs.mjs "npm run test" 20` (expect 0 wrong) and `QA-216-run.mjs "QA run details" "QA Mix Ok"` (expect `ascending=true`).

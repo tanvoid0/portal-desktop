@@ -1,7 +1,7 @@
 ---
 id: QA-215
 title: "The Actions failure card says only \"Run failed / unknown / Diagnose & fix\""
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: projects/[id] (Actions)
@@ -46,4 +46,14 @@ Also (review follow-up, commit 06031156): a step that printed nothing no longer 
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10, mode tauri (dev instance 2, CDP :9223, HEAD d9233e11)
+
+Reran `node .claude/qa/scripts/QA-215-332-333-run.mjs "QA run details" "<item>" <shot prefix> 1280x800 1024x600` for three fixture items from the Actions catalog (`.portal/pipeline.yml` of the fixture project).
+
+- Workflow "QA CI" (QA Lint ok, then QA Mix Fail exit 1): card title "QA CI failed at QA Mix Fail (exit 1)", line "FAIL mix.js finished with errors", no "unknown" badge, buttons "Diagnose & fix", and the note "Diagnose & fix starts an AI agent in this project's folder. It may edit files, then runs the action again; you review the changes in Coder." Same at 1024x600, no overflow. Shots `QA-215-after-workflow-failure-card-1280-2.png`, `QA-215-after-workflow-failure-card-1024-2.png`. The failing step's Run details in History has one Output box and no separate red error box (checked in the DOM at 1024 and 1920; my shots of that pane scrolled past it, so none is cited).
+- Action "QA Silent Fail" (exits 3, prints nothing): title "QA Silent Fail failed (exit 3)", no repeated "Exit code 3" line, Run details says "No output captured." Shot `QA-215-after-silent-step-card-in-view-1280.png`.
+- Action "QA Env Fail" (pnpm lockfile text on stderr, exit 1): badge "Environment", title "QA Env Fail failed (exit 1)", the hint, "Show output" collapsible, and no agent note (as designed: Diagnose only reports for environment failures). Shot `QA-332-after-hardcoded-hint-card-1280.png`.
+- Not tested: a fanned-out node heading ("<Node> failed (exit N)"), the "Action setup" badge, the "Switch to npm" button (needs pnpm installed).
+- Seen next to it, filed as QA-382: the toast for the same run says "qa-ci failed" (the id) while the card says "QA CI failed" (the name).
+
+Result: verified.

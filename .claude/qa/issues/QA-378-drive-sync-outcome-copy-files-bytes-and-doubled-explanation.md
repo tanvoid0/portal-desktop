@@ -32,4 +32,6 @@ appears twice in a row, once in the status note and once in red as "tool: this r
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-10 note (not a verification; status stays open), mode tauri (dev instance 2, CDP :9223, HEAD d9233e11, folder-drive harness): seen while verifying QA-206.
+- "Copied 1 files" is gone: an update of exactly one file now reads `Copied 1 file (24 Bytes) from Q:\build\qa-fixtures\drive\QA drive b up to date to this PC` (commit 069a450c builds the line in `copiedLine()` with a plural helper). Other counts read `Copied 2 files`, `Copied 27 files (26.3 KB)`.
+- Still open: the capitalised unit (`24 Bytes`, from `formatFileSize`). Not rerun here: the "Copied" line's colour when there are problems and the doubled explanation (the QA-351 case D fixture was not built).
