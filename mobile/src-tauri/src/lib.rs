@@ -582,13 +582,18 @@ async fn whoami(host: &str, port: u16, token: &str) -> Result<Value, HttpErr> {
     })
 }
 
-/// Error text for a non-2xx `/rpc` reply: the daemon's own body, verbatim.
+/// Error text for a non-2xx `/rpc` reply. The daemon answers `{"error": "<sentence>"}`; the
+/// sentence is what Tauri's own `invoke` rejects with, so that is what the page gets. A body that
+/// is not that shape is handed on as it came.
 fn rpc_error(status: u16, body: &str) -> String {
     if body.trim().is_empty() {
-        format!("daemon answered HTTP {status}")
-    } else {
-        body.to_string()
+        return format!("daemon answered HTTP {status}");
     }
+    let sentence = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("error")?.as_str().map(str::to_string))
+        .filter(|s| !s.trim().is_empty());
+    sentence.unwrap_or_else(|| body.to_string())
 }
 
 fn pair_error(status: u16) -> String {
@@ -843,7 +848,16 @@ mod tests {
     fn pure_helpers() {
         assert_eq!(hostport("192.168.1.5", 18420), "192.168.1.5:18420");
         assert_eq!(hostport("fe80::1", 1), "[fe80::1]:1");
-        assert_eq!(rpc_error(500, r#"{"error":"boom"}"#), r#"{"error":"boom"}"#);
+        assert_eq!(rpc_error(500, r#"{"error":"boom"}"#), "boom");
+        assert_eq!(rpc_error(403, r#"{"error":"no","capability":"x"}"#), "no");
+        for body in [
+            "<html>Bad gateway</html>",
+            r#"{"error":{"code":1}}"#,
+            r#"{"error":" "}"#,
+            "null",
+        ] {
+            assert_eq!(rpc_error(502, body), body);
+        }
         assert!(rpc_error(502, "").contains("502"));
         assert!(pair_error(403).contains("denied"));
         assert!(pair_error(408).contains("in time"));

@@ -22,6 +22,7 @@
   import { Tabs, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
   import { createQuery } from '@tanstack/svelte-query';
   import { toast } from '$lib/utils/toast';
+  import { getErrorMessage } from '$lib/utils/errorMessage';
   import CoderSessionList from '$lib/domains/coder/components/CoderSessionList.svelte';
   import PanelRightOpen from '~icons/fa6-solid/table-columns';
   import AgentSessionPanel from './AgentSessionPanel.svelte';
@@ -149,7 +150,7 @@
     try {
       await agentRuns.cancel(focusedId);
     } catch (e) {
-      toast.error(String(e));
+      toast.error(getErrorMessage(e, 'The request failed'));
     }
   }
 </script>

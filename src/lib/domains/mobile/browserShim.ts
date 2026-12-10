@@ -73,9 +73,21 @@ function hostport(host: string, port: number): string {
   return host.includes(':') && !host.startsWith('[') ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
-/** Non-2xx `/rpc` or `/whoami` reply text — the daemon's own body, verbatim. Mirrors `rpc_error()`. */
+/** Non-2xx `/rpc` or `/whoami` reply text. The daemon answers `{"error": "<sentence>"}`; the
+ * sentence is what Tauri's own `invoke` rejects with, so that is what a caller gets here too.
+ * A body that is not that shape is handed on as it came. Mirrors `rpc_error()`. */
 function rpcError(status: number, body: string): string {
-  return body.trim() ? body : `daemon answered HTTP ${status}`;
+  if (!body.trim()) return `daemon answered HTTP ${status}`;
+  try {
+    const v: unknown = JSON.parse(body);
+    if (v !== null && typeof v === 'object' && 'error' in v) {
+      const sentence = v.error;
+      if (typeof sentence === 'string' && sentence.trim()) return sentence;
+    }
+  } catch {
+    // Not JSON: a proxy's HTML or plain text. Show it as is.
+  }
+  return body;
 }
 
 /** Mirrors Rust's `pair_error()`. */

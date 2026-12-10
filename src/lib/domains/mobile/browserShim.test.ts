@@ -180,3 +180,39 @@ describe('mobile_control_send in the browser client', () => {
     expect(FakeSocket.all).toHaveLength(3);
   });
 });
+
+describe('a refused command in the browser client', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  /** One `/rpc` reply with this status and body, asked for as `agents_set_model`. */
+  async function refusedWith(status: number, body: string): Promise<unknown> {
+    const { tauri, pair } = await install();
+    pair();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status, text: async () => body }))
+    );
+    return tauri.invoke('agents_set_model', { runId: 'r', model: 'x' }).then(
+      () => 'resolved',
+      (e: unknown) => e
+    );
+  }
+
+  it("rejects with the daemon's sentence, not its JSON body", async () => {
+    expect(await refusedWith(500, '{"error":"Model \'x\' not found"}')).toBe("Model 'x' not found");
+    expect(
+      await refusedWith(403, '{"error":"this device is not permitted","capability":"coder"}')
+    ).toBe('this device is not permitted');
+  });
+
+  it('hands on any body that is not {"error": <sentence>} as it came', async () => {
+    expect(await refusedWith(502, '<html>Bad gateway</html>')).toBe('<html>Bad gateway</html>');
+    expect(await refusedWith(500, '{"error":{"code":1}}')).toBe('{"error":{"code":1}}');
+    expect(await refusedWith(500, '{"error":"  "}')).toBe('{"error":"  "}');
+    expect(await refusedWith(500, 'null')).toBe('null');
+    expect(await refusedWith(503, '  ')).toBe('daemon answered HTTP 503');
+  });
+});

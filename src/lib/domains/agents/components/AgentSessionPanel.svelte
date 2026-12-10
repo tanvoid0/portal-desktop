@@ -29,6 +29,7 @@
   import { createProjectsQuery } from '$lib/domains/projects/queries/projectQueries';
   import { createTaskQuery } from '$lib/domains/tasks/queries/taskQueries';
   import { toast } from '$lib/utils/toast';
+  import { getErrorMessage } from '$lib/utils/errorMessage';
 
   const CWD_STORAGE_KEY = 'portal-agents-last-cwd';
 
@@ -166,7 +167,7 @@
       draft = '';
       onStarted(id);
     } catch (e) {
-      toast.error(String(e));
+      toast.error(getErrorMessage(e, 'The request failed'));
     } finally {
       starting = false;
     }
@@ -191,7 +192,7 @@
     try {
       await change(sessionId);
     } catch (e) {
-      toast.error(String(e));
+      toast.error(getErrorMessage(e, 'The request failed'));
     } finally {
       switching = false;
     }
@@ -203,7 +204,7 @@
     try {
       await agentRuns.removeQueued(sessionId, queueId);
     } catch (e) {
-      toast.error(String(e));
+      toast.error(getErrorMessage(e, 'The request failed'));
     }
   }
 
@@ -221,7 +222,7 @@
       }
     } catch (e) {
       if (!draft) draft = text; // keep the message for a retry
-      toast.error(String(e));
+      toast.error(getErrorMessage(e, 'The request failed'));
     }
   }
 </script>

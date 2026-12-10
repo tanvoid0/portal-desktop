@@ -17,6 +17,7 @@
   import type { GitCommitDraft } from '../types.js';
   import { buildChangeTree, flattenChangeTree } from '../utils/changeTree.js';
   import { toast } from '$lib/utils/toast';
+  import { getErrorMessage } from '$lib/utils/errorMessage';
 
   interface Props {
     open?: boolean;
@@ -81,7 +82,7 @@
       onCommitted?.();
     } catch (e) {
       error = String(e);
-      toast.error(String(e));
+      toast.error(getErrorMessage(e, 'The request failed'));
     } finally {
       committing = false;
     }
