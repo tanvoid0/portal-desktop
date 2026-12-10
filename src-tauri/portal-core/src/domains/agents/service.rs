@@ -25,6 +25,7 @@ use crate::domains::coder::types::ChatMessage;
 use crate::domains::threads::{AckStatus, CommandAck, Effect, Envelope, ThreadCommand, ThreadEffects, ThreadHub};
 use crate::events::{EventSink, EventSinkExt};
 
+use super::attachments;
 use super::backend::{check_model, AgentBackend, BackendModel, ProviderCapabilities, RunControl, StartParams};
 use super::claude_code::ClaudeCodeBackend;
 use super::entities::{agent_event, agent_message, agent_session};
@@ -387,6 +388,21 @@ impl AgentRunService {
         self.backends.iter().find(|b| b.id() == id).cloned()
     }
 
+    /// Where attachments are saved, which a backend that takes them is let read without asking.
+    /// Made here if it is not there yet: a CLI ignores a folder that does not exist when it starts.
+    fn read_dirs(&self, caps: &ProviderCapabilities) -> Vec<String> {
+        if !caps.attachments {
+            return Vec::new();
+        }
+        match attachments::ensure_dir(self.db.data_dir()) {
+            Ok(dir) => vec![dir.to_string_lossy().into_owned()],
+            Err(e) => {
+                crate::log_warn!("Attachments", "could not create the attachments folder: {e}");
+                Vec::new()
+            }
+        }
+    }
+
     /// Start a run. Returns immediately once the backend process is up; the
     /// conversation streams via `agents://event` (`{run_id, provider, seq, event}`).
     pub async fn start_run(
@@ -406,6 +422,7 @@ impl AgentRunService {
         params.effort = params.effort.filter(|e| !e.is_empty());
         check_mode(&backend.capabilities(), &params.permission_mode)?;
         check_effort(&backend.capabilities(), params.effort.as_deref())?;
+        params.add_dirs = self.read_dirs(&backend.capabilities());
         check_model(params.model.as_deref().unwrap_or_default().trim())?;
         // Held for the run's lifetime via the pump task below, so a run that
         // never gets cancelled still frees its slot once the process exits.
@@ -556,6 +573,7 @@ impl AgentRunService {
             // not an isolated one — resuming should see the same governance
             // the original run did.
             isolate_settings: false,
+            add_dirs: self.read_dirs(&caps),
         };
         let (tx, rx) = mpsc::unbounded_channel::<AgentEvent>();
         // Running before the process exists, so a transcript sweep can't replace the row
@@ -1297,15 +1315,9 @@ impl AgentRunService {
     }
 
     async fn persist_session_start(&self, run_id: &str, backend_id: &str, params: &StartParams) {
-        // Sidebar label — first non-empty line of the launching prompt, short
-        // enough to sit in a nav row. `None` when the prompt itself is empty
-        // (the launcher's resume-with-no-text case).
-        let title = params
-            .prompt
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .map(|l| truncate_title(l, 80));
+        // Sidebar label; `None` when the prompt itself is empty (the launcher's
+        // resume-with-no-text case).
+        let title = session_title(&params.prompt);
         let am = agent_session::ActiveModel {
             id: Set(run_id.to_string()),
             backend_id: Set(backend_id.to_string()),
@@ -1593,6 +1605,18 @@ async fn tombstone(conn: &impl ConnectionTrait, sid: &str) -> Result<(), String>
     .await
     .map(|_| ())
     .map_err(|e| format!("agents: tombstone session failed: {e}"))
+}
+
+/// A thread's sidebar label: the first non-empty line of its launching prompt, short enough to sit
+/// in a nav row. A prompt of attached files alone starts with their header, which says nothing,
+/// so the files' names stand for it.
+fn session_title(prompt: &str) -> Option<String> {
+    let first = prompt.lines().map(str::trim).find(|l| !l.is_empty())?;
+    if first != attachments::HEADER {
+        return Some(truncate_title(first, 80));
+    }
+    let names: Vec<String> = prompt.lines().filter_map(attachments::mentioned_name).collect();
+    Some(truncate_title(&if names.is_empty() { "Attachments".into() } else { names.join(", ") }, 80))
 }
 
 /// First `max` chars of `s`, `…`-suffixed if it was longer — char-counted,
@@ -2294,9 +2318,38 @@ mod tests {
             permission_mode: "manual".into(),
             effort: None,
             isolate_settings: false,
+            add_dirs: vec![],
         };
         let err = svc.start_run("claude-code", params, "local", None).await.unwrap_err();
         assert!(err.contains("empty"), "{err}");
+    }
+
+    /// A prompt of files alone is titled by their names; any other by its first line.
+    #[test]
+    fn a_thread_is_titled_by_what_was_typed_else_by_its_files() {
+        assert_eq!(session_title("  \n Fix the build\nmore").as_deref(), Some("Fix the build"));
+        assert_eq!(session_title("Look\n\nAttached files:\n@\"/a/1/shot.png\"").as_deref(), Some("Look"));
+        let files = "Attached files:\n@\"C:\\a\\1\\shot.png\"\n@\"C:\\a\\2\\notes.txt\"";
+        assert_eq!(session_title(files).as_deref(), Some("shot.png, notes.txt"));
+        assert_eq!(session_title("Attached files:").as_deref(), Some("Attachments"));
+        assert_eq!(session_title("  \n "), None);
+        let long = format!("Attached files:\n@\"/a/{}.png\"", "x".repeat(100));
+        assert_eq!(session_title(&long).unwrap().chars().count(), 81);
+    }
+
+    /// Only a backend that takes attachments is let read where they are saved, and the folder
+    /// is there for the CLI to be handed before the first file is saved in it.
+    #[tokio::test]
+    async fn the_attachments_folder_is_readable_only_where_they_are_taken() {
+        let (svc, dir) = test_service().await;
+        let want = attachments::dir(dir.path());
+        assert!(!want.exists());
+        let granted = svc.read_dirs(&capabilities_for("claude-code").unwrap());
+        assert_eq!(granted, [want.to_string_lossy().into_owned()]);
+        assert!(want.is_dir());
+        for other in ["codex", "cursor", "antigravity"] {
+            assert!(svc.read_dirs(&capabilities_for(other).unwrap()).is_empty(), "{other}");
+        }
     }
 
     /// A run whose channel closes with no `Exited` is announced as exited once, and a run

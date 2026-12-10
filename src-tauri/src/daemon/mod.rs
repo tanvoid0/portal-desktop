@@ -59,7 +59,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Extension, Path as AxumPath, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path as AxumPath, Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -303,6 +303,14 @@ fn router(state: AppState) -> Router {
         .route("/whoami", get(whoami))
         .route("/events", get(events))
         .route("/rpc/{command}", post(rpc))
+        // A file attached to a message is the one body that is big (base64, 4/3 of the file, up to
+        // 20 MB), so it has its own route and limit; every other command keeps axum's 2 MiB.
+        .route(
+            &format!("/rpc/{SAVE_ATTACHMENT}"),
+            post(rpc_save_attachment).layer(DefaultBodyLimit::max(
+                crate::domains::agents::attachments::MAX_REQUEST_BYTES,
+            )),
+        )
         .route("/pair/request", post(pairing::pair_request))
         .route("/control", get(control::control))
         .layer(middleware::from_fn_with_state(state.clone(), guard));
@@ -599,6 +607,18 @@ async fn events(
     let cutoff = pairing::Cutoff::new(&trust, &state);
     let caps = stream_caps(&trust);
     upgrade.on_upgrade(move |socket| pump(socket, state.tx.subscribe(), caps, cutoff))
+}
+
+/// The command `router` gives a bigger body limit than the rest (see there).
+const SAVE_ATTACHMENT: &str = "coder_save_attachment";
+
+/// `rpc` for `SAVE_ATTACHMENT`, on its own route so only it takes a large body.
+async fn rpc_save_attachment(
+    trust: Extension<Trust>,
+    state: State<AppState>,
+    body: Option<axum::Json<Value>>,
+) -> Response {
+    rpc(AxumPath(SAVE_ATTACHMENT.to_string()), trust, state, body).await
 }
 
 /// Run one command by name. The registry is the command's own namespace, shared
@@ -1243,6 +1263,51 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(registered.status().as_u16(), 503);
+    }
+
+    /// A file attached to a message crosses as base64, which is over axum's 2 MiB default body
+    /// limit long before the 20 MB the composer allows (seen as a 413 from the browser preview).
+    /// Only that command's route takes the larger body.
+    #[tokio::test]
+    async fn only_the_attachment_command_takes_a_large_body() {
+        use crate::domains::agents::attachments::MAX_REQUEST_BYTES;
+        assert!(crate::rpc::is_registered(SAVE_ATTACHMENT));
+        assert_eq!(crate::rpc::capability(SAVE_ATTACHMENT), Some("coder.exec"));
+
+        let (tx, _rx) = broadcast::channel(8);
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let service = router(AppState::new(tx, None, 0))
+                .into_make_service_with_connect_info::<SocketAddr>();
+            let _ = axum::serve(listener, service).await;
+        });
+        let client = reqwest::Client::new();
+        let post = |command: &str, bytes: usize| {
+            client
+                .post(format!("http://{addr}/rpc/{command}"))
+                .json(&json!({ "data": "A".repeat(bytes) }))
+                .send()
+        };
+
+        // A refused body is answered 413, or the connection is cut while it is still being sent
+        // (what a browser reports as "Failed to fetch").
+        let refused = |r: Result<reqwest::Response, reqwest::Error>| match r {
+            Ok(r) => r.status().as_u16() == 413,
+            Err(_) => true,
+        };
+        // Taken: through to dispatch, which needs the app handle this bare listener lacks.
+        let taken = |r: Result<reqwest::Response, reqwest::Error>| r.unwrap().status().as_u16() == 503;
+
+        let mb = 1024 * 1024;
+        // 5 MiB: refused for an ordinary command, taken for the attachment's.
+        assert!(refused(post("coder_list_threads", 5 * mb).await));
+        assert!(taken(post(SAVE_ATTACHMENT, 5 * mb).await));
+        // A body that fits a 20 MB file as base64 is taken; past the limit it is not.
+        assert!(taken(post(SAVE_ATTACHMENT, MAX_REQUEST_BYTES - 1024).await));
+        assert!(refused(post(SAVE_ATTACHMENT, MAX_REQUEST_BYTES + 1024).await));
     }
 
     #[tokio::test]

@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { generateId } from '$lib/domains/shared/utils';
+import { invokeClient } from '$lib/utils/invokeClient';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { ContextUsage, LlmUsage } from '$lib/domains/ai/types/index.js';
 import type { RevertResult } from '../generated';
@@ -23,6 +24,19 @@ import type {
   PermissionRule,
   ThreadTitleEvent,
 } from '../types.js';
+
+/** A file's bytes as base64, which is how they cross to the command. */
+function readBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result);
+      resolve(url.slice(url.indexOf(',') + 1));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error(`Could not read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
 
 /**
  * Thin wrapper over the `coder_*` Tauri commands. The agent loop, tool
@@ -229,6 +243,17 @@ export class CoderService {
     return invoke<GitFileChange[]>('coder_list_git_changes', {
       workspaceRoot,
       againstBase,
+    });
+  }
+
+  /**
+   * Saves a file picked, pasted or dropped on the composer under the app's data folder (never the
+   * workspace) and returns the absolute path the prompt names it by.
+   */
+  async saveAttachment(file: File): Promise<string> {
+    return invokeClient.post<string>('coder_save_attachment', {
+      name: file.name,
+      dataBase64: await readBase64(file),
     });
   }
 

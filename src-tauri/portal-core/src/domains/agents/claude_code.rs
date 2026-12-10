@@ -100,6 +100,10 @@ impl AgentBackend for ClaudeCodeBackend {
             // Measured on the CLI (2.1.333): a user line written to stdin mid-turn is folded
             // into the running turn (one `result`), not run as a second turn.
             steer: true,
+            // Measured on the CLI (2.1.333): `@"<path>"` in the prompt is expanded in place
+            // (an image reaches the model as an image), a file outside `cwd` included, but a
+            // `Read` of one is refused unless its folder is `--add-dir`ed (see `start`).
+            attachments: true,
             efforts: [
                 ("low", "Low"),
                 ("medium", "Medium"),
@@ -190,6 +194,9 @@ impl AgentBackend for ClaudeCodeBackend {
         }
         if let Some(effort) = &params.effort {
             cmd.arg("--effort").arg(effort);
+        }
+        for dir in &params.add_dirs {
+            cmd.arg("--add-dir").arg(dir);
         }
         if let Some(sid) = &params.resume_session_id {
             cmd.arg("--resume").arg(sid);
@@ -888,7 +895,7 @@ mod tests {
         let modes: Vec<_> = caps.permission_modes.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(modes, ["manual", "acceptEdits", "plan"], "the default comes first");
         assert!(!caps.offers_mode("bypassPermissions"));
-        assert!(caps.model_switch && caps.queue && caps.end_run && caps.steer);
+        assert!(caps.model_switch && caps.queue && caps.end_run && caps.steer && caps.attachments);
         assert!(!caps.agent_modes && !caps.agent_changes && !caps.edit_rerun);
         let efforts: Vec<_> = caps.efforts.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max"]);
@@ -1014,6 +1021,49 @@ mod tests {
         assert!(
             matches!(&events[0], AgentEvent::TextDelta { text, parent_tool_use_id }
             if text == "hi" && parent_tool_use_id.as_deref() == Some("tu_1"))
+        );
+    }
+
+    /// Drives the real backend against a signed-in `claude` (one haiku turn):
+    /// `cargo test --lib claude_code::tests::live -- --ignored --nocapture`. A file outside
+    /// `cwd` is read with no permission request once its folder is in `add_dirs` (without it
+    /// the CLI asks, measured on 2.1.333). The user's own settings are left out, since an allow
+    /// rule there would hide the question.
+    #[tokio::test]
+    #[ignore = "needs a signed-in claude and calls the model"]
+    async fn live_read_in_an_added_dir_needs_no_approval() {
+        let cwd = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let file = shared.path().join("notes.txt");
+        std::fs::write(&file, "The secret word is PINEAPPLE-42.\n").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let params = StartParams {
+            cwd: cwd.path().to_string_lossy().into_owned(),
+            model: Some("haiku".into()),
+            prompt: format!("Use the Read tool on {} and reply with the secret word only.", file.display()),
+            isolate_settings: true,
+            add_dirs: vec![shared.path().to_string_lossy().into_owned()],
+            ..StartParams::default()
+        };
+        let run = ClaudeCodeBackend.start(params, tx).await.unwrap();
+        let mut events = Vec::new();
+        loop {
+            let e = tokio::time::timeout(Duration::from_secs(180), rx.recv())
+                .await
+                .unwrap_or_else(|_| panic!("no event for 180 s: {events:?}"))
+                .expect("the run's channel closed");
+            println!("{e:?}");
+            let done = matches!(e, AgentEvent::TurnDone { .. });
+            events.push(e);
+            if done {
+                break;
+            }
+        }
+        run.kill().await.unwrap();
+        assert!(!events.iter().any(|e| matches!(e, AgentEvent::PermissionRequest { .. })), "{events:?}");
+        assert!(
+            matches!(events.last(), Some(AgentEvent::TurnDone { final_text: Some(t), is_error: false }) if t.contains("PINEAPPLE-42")),
+            "{events:?}"
         );
     }
 }

@@ -47,6 +47,8 @@
     combobox?: { open: boolean; listId: string; activeId?: string };
     /** The prompt's own element, for a caller that moves the caret. */
     textareaEl?: HTMLTextAreaElement | null;
+    /** Files pasted or dropped on the prompt. Without it the prompt takes only text, as before. */
+    onFiles?: (files: File[]) => void;
   }
 
   let {
@@ -75,6 +77,7 @@
     menu,
     combobox,
     textareaEl = $bindable(null),
+    onFiles,
   }: Props = $props();
 
   const sendable = $derived(!!value.trim() || hasContent);
@@ -128,6 +131,28 @@
     }
   }
 
+  // A paste that carries text stays a text paste: a copied spreadsheet range also brings a picture
+  // of itself, and a screenshot or a copied file brings no text.
+  function handlePaste(event: ClipboardEvent) {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (!onFiles || files.length === 0 || event.clipboardData?.getData('text/plain')) return;
+    event.preventDefault();
+    onFiles(files);
+  }
+
+  function handleDragOver(event: DragEvent) {
+    if (!onFiles || !event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  }
+
+  function handleDrop(event: DragEvent) {
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (!onFiles || files.length === 0) return;
+    event.preventDefault();
+    onFiles(files);
+  }
+
   function autoResize() {
     if (!textareaEl) return;
     textareaEl.style.height = 'auto';
@@ -169,6 +194,9 @@
         aria-activedescendant={combobox?.open ? combobox.activeId : undefined}
         aria-autocomplete={combobox ? 'list' : undefined}
         onkeydown={handleKeydown}
+        onpaste={handlePaste}
+        ondragover={handleDragOver}
+        ondrop={handleDrop}
         onkeyup={reportCaret}
         onclick={reportCaret}
         onfocus={reportCaret}

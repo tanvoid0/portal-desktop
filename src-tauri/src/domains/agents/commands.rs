@@ -54,6 +54,8 @@ pub async fn agents_start_run(
         // and project `CLAUDE.md`, same as a `claude` CLI session by hand —
         // same as coder already does (`coder/service.rs`'s own `start` call).
         isolate_settings: false,
+        // Filled in by `start_run`, for a backend that takes attachments.
+        add_dirs: Vec::new(),
     };
     service.inner().start_run(&backend_id, params, &caller.actor(), command_id).await
 }

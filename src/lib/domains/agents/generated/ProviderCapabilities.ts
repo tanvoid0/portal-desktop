@@ -22,4 +22,8 @@ efforts: Array<EffortOption>, queue: boolean,
 /**
  * A message sent while a turn runs joins that turn instead of waiting behind it.
  */
-steer: boolean, context_usage: boolean, cost: boolean, agent_changes: boolean, edit_rerun: boolean, retry: boolean, sub_agents: boolean, timeline: boolean, end_run: boolean, remember_rule: boolean, };
+steer: boolean, 
+/**
+ * A message can carry files: the composer attaches them and the prompt names their paths.
+ */
+attachments: boolean, context_usage: boolean, cost: boolean, agent_changes: boolean, edit_rerun: boolean, retry: boolean, sub_agents: boolean, timeline: boolean, end_run: boolean, remember_rule: boolean, };

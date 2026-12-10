@@ -10,6 +10,7 @@ export const NO_CAPABILITIES: ProviderCapabilities = {
   efforts: [],
   queue: false,
   steer: false,
+  attachments: false,
   context_usage: false,
   cost: false,
   agent_changes: false,

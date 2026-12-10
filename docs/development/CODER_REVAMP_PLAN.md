@@ -184,7 +184,34 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
   - `agy models` (agy 1.5.28) prints `slug<TAB>name` per line; `list_models` parses it. It takes
     about 8 s, so it answers from a cache and refreshes in the background (the first launcher open
     after a start has no list, the next has it); a failure is logged and keeps the last list.
-  - Left: attachments, thinking blocks and usage display.
+  - Attachments (`ProviderCapabilities.attachments`, `agents/attachments.rs`, `coder_save_attachment`,
+    `utils/attachment.ts`, `CoderComposer.svelte`): the Plus button, and a paste or drop on the
+    prompt (`AIComposerShell` `onFiles`; a paste that carries text stays a text paste), add a file
+    as a chip above the composer. It is saved at once, as base64 over `coder_save_attachment` (cap
+    `coder.exec`), to `<data dir>/attachments/<id>/<name>`, never the workspace (a checkpoint would
+    see it and a revert would delete it); 20 MB at most, and a save removes the ones older than 30
+    days. A failed save shows a toast, is logged, and leaves no chip. Send puts the typed text
+    first, then `Attached files:` and one `@"<path>"` a file (so the sidebar title is what was
+    typed); the feed and the queue read that block back (`splitAttachmentMessage`) and show names.
+    The composer is keyed per thread in `AgentSessionPanel`, so a chip never goes to another one.
+    **Measured on Claude Code 2.1.333 (haiku, stream-json, folder outside the cwd):** a `Read` of a
+    file there is refused in the default mode ("haven't granted it") and works once the folder is
+    `--add-dir`ed, so the service gives a backend with `attachments` `StartParams.add_dirs` (the
+    attachments folder) and the adapter passes it. `@"<path>"` in a user message is expanded in
+    place, no `Read` call, an image reaching the model as an image, with or without `--add-dir`
+    and with spaces in the name; in a **steer** (a line written mid-turn) it is not expanded, the
+    model reads the path with `Read`, which is why `--add-dir` stays. On for Claude Code only;
+    Cursor, Antigravity, Codex and the Portal engine are not confirmed, so the capability is off
+    and the composer shows no attach button (nor on a paired device without `coder.exec`; the
+    panel reads `mobileConnection` caps as `unifiedThreads` does). Over HTTP (a paired device, the
+    browser preview) a file is 4/3 of its size as base64, past axum's 2 MiB `/rpc` default at about
+    1.5 MB, so `coder_save_attachment` has its own route in `daemon/mod.rs` with a body limit that
+    fits a 20 MB file (`attachments::MAX_REQUEST_BYTES`); every other command keeps the default.
+    The attachments folder is created when a run is started (`read_dirs`), since the CLI ignores
+    an `--add-dir` that does not exist yet and never picks it up later. A thread whose first
+    message is files alone is titled by their names (`session_title`), else "Attachments". A send
+    the page refuses or that fails puts the files back as chips (`CoderComposer` `folded`).
+  - Left: thinking blocks and usage display.
 - **Phase 6:** nothing built yet. There is no `agents/acp.rs`.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the

@@ -30,6 +30,9 @@
   import { createTaskQuery } from '$lib/domains/tasks/queries/taskQueries';
   import { toast } from '$lib/utils/toast';
   import { getErrorMessage } from '$lib/utils/errorMessage';
+  import { canSaveAttachments } from '$lib/domains/coder/utils/attachment.js';
+  import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
+  import { isMobileShell } from '$lib/domains/mobile/shell';
 
   const CWD_STORAGE_KEY = 'portal-agents-last-cwd';
 
@@ -99,6 +102,12 @@
 
   const capsQuery = createQuery(() => capabilitiesQuery(backendId));
   const caps = $derived(capsQuery.data ?? NO_CAPABILITIES);
+  // The provider takes files, and this device may save one (a paired phone can run agents without
+  // being allowed to write for the coder; the desktop is held to no cap).
+  const canAttach = $derived(
+    caps.attachments &&
+      canSaveAttachments(isMobileShell ? (mobileConnection.status?.caps ?? []) : null)
+  );
   $effect(() => {
     if (capsQuery.error) toast.error(`Could not read what this agent offers: ${capsQuery.error}`);
   });
@@ -271,6 +280,7 @@
               onPermissionModeChange={(m) => (launchMode = m)}
               workspaceRoot={cwd}
               claudeCommands={backendId === 'claude-code'}
+              {canAttach}
               class="px-0 pb-0"
             >
               {#snippet model()}
@@ -363,44 +373,48 @@
     {/if}
 
     <div class="shrink-0 bg-gradient-to-t from-background via-background to-transparent pt-2">
-      <CoderComposer
-        bind:value={draft}
-        onSend={() => send()}
-        onSteer={caps.steer && !ended ? () => send(true) : undefined}
-        onStop={() => sessionId && void agentRuns.interrupt(sessionId)}
-        placeholder={ended ? 'Send a message to resume…' : 'Send a follow-up…'}
-        {running}
-        canStop={running || !!firstPending}
-        queuedMessages={thread?.queue.map((q) => q.text) ?? []}
-        onRemoveQueued={removeQueued}
-        workspaceRoot={detail?.session.cwd ?? ''}
-        queue={caps.queue}
-        claudeCommands={backendId === 'claude-code'}
-        cliCommands={thread?.slashCommands}
-        permissionModes={caps.permission_modes}
-        permissionMode={thread?.permissionMode ?? defaultMode}
-        onPermissionModeChange={(m) => switchTo((id) => agentRuns.setPermissionMode(id, m))}
-        class="pt-0"
-      >
-        {#snippet model()}
-          {#if caps.model_switch && thread}
-            <ProviderModelPicker
-              value={{ provider: backendId, llmProvider: null, model: thread.meta.model }}
-              providers={[]}
-              disabled={switching}
-              onPick={(c) => switchTo((id) => agentRuns.setModel(id, c.model))}
-            />
-          {/if}
-          {#if thread}
-            <CoderEffortSelector
-              effort={thread.effort}
-              options={caps.efforts}
-              onEffortChange={(e) => switchTo((id) => agentRuns.setEffort(id, e))}
-              disabled={switching}
-            />
-          {/if}
-        {/snippet}
-      </CoderComposer>
+      <!-- Per thread, so a file attached in one is not sent from another (the draft resets the same way). -->
+      {#key sessionId}
+        <CoderComposer
+          bind:value={draft}
+          onSend={() => send()}
+          onSteer={caps.steer && !ended ? () => send(true) : undefined}
+          onStop={() => sessionId && void agentRuns.interrupt(sessionId)}
+          placeholder={ended ? 'Send a message to resume…' : 'Send a follow-up…'}
+          {running}
+          canStop={running || !!firstPending}
+          queuedMessages={thread?.queue.map((q) => q.text) ?? []}
+          onRemoveQueued={removeQueued}
+          workspaceRoot={detail?.session.cwd ?? ''}
+          queue={caps.queue}
+          claudeCommands={backendId === 'claude-code'}
+          {canAttach}
+          cliCommands={thread?.slashCommands}
+          permissionModes={caps.permission_modes}
+          permissionMode={thread?.permissionMode ?? defaultMode}
+          onPermissionModeChange={(m) => switchTo((id) => agentRuns.setPermissionMode(id, m))}
+          class="pt-0"
+        >
+          {#snippet model()}
+            {#if caps.model_switch && thread}
+              <ProviderModelPicker
+                value={{ provider: backendId, llmProvider: null, model: thread.meta.model }}
+                providers={[]}
+                disabled={switching}
+                onPick={(c) => switchTo((id) => agentRuns.setModel(id, c.model))}
+              />
+            {/if}
+            {#if thread}
+              <CoderEffortSelector
+                effort={thread.effort}
+                options={caps.efforts}
+                onEffortChange={(e) => switchTo((id) => agentRuns.setEffort(id, e))}
+                disabled={switching}
+              />
+            {/if}
+          {/snippet}
+        </CoderComposer>
+      {/key}
     </div>
   {/if}
 </div>

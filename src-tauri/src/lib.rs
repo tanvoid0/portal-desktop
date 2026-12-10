@@ -529,6 +529,7 @@ pub fn run() {
             domains::coder::coder_list_git_changes,
             domains::coder::coder_find_files,
             domains::coder::coder_list_slash_commands,
+            domains::coder::coder_save_attachment,
             domains::coder::coder_prepare_git_commit,
             domains::coder::coder_git_commit,
             domains::coder::coder_git_push,

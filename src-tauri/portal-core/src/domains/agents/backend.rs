@@ -67,6 +67,8 @@ pub struct ProviderCapabilities {
     pub queue: bool,
     /// A message sent while a turn runs joins that turn instead of waiting behind it.
     pub steer: bool,
+    /// A message can carry files: the composer attaches them and the prompt names their paths.
+    pub attachments: bool,
     pub context_usage: bool,
     pub cost: bool,
     pub agent_changes: bool,
@@ -132,6 +134,9 @@ pub struct StartParams {
     /// launcher wants that isolation; coder does not — it needs the user's
     /// real governance loaded, same as the `claude` CLI run by hand.
     pub isolate_settings: bool,
+    /// Folders outside `cwd` the run may read without asking (claude-code: `--add-dir`). The
+    /// service fills it in, for a backend that takes attachments; callers leave it empty.
+    pub add_dirs: Vec<String>,
 }
 
 #[async_trait]

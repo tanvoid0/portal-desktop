@@ -15,6 +15,8 @@ use std::sync::Arc;
 use reqwest::Client;
 use tauri::State;
 
+use crate::database::DatabaseManager;
+use crate::domains::agents;
 use crate::domains::ai::platform_config::PlatformConfig;
 use crate::domains::ai::services::AISettingsService;
 use crate::domains::threads::{AckStatus, CommandAck, ThreadCommand, ThreadHub};
@@ -436,6 +438,36 @@ pub async fn coder_list_slash_commands(
 ) -> Result<Vec<super::slash_commands::SlashCommand>, String> {
     ensure_readable_root(&caller, &service, &hub, &workspace_root).await?;
     super::slash_commands::list_claude_commands(&workspace_root)
+}
+
+/// Saves a file attached to a message (a pasted screenshot, a dropped file) under the app's data
+/// dir, outside every workspace, and returns the absolute path the prompt names it by. It is
+/// `coder.exec` because it writes to disk and only matters as part of a send. `data_base64` is
+/// the file's bytes.
+#[portal_rpc_macro::rpc(cap = "coder.exec")]
+pub async fn coder_save_attachment(
+    db: State<'_, Arc<DatabaseManager>>,
+    name: String,
+    data_base64: String,
+) -> Result<String, String> {
+    let data_dir = db.data_dir().to_path_buf();
+    let shown = name.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        agents::attachments::save_base64(&data_dir, &name, &data_base64)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    match saved {
+        Ok(path) => {
+            crate::log_info!("Attachments", "saved '{shown}' as {}", path.display());
+            Ok(path.to_string_lossy().into_owned())
+        }
+        Err(e) => {
+            crate::log_warn!("Attachments", "could not save '{shown}': {e}");
+            Err(e)
+        }
+    }
 }
 
 /// Gate for commands that only read a folder: a project, a thread's root or a sub-agent worktree

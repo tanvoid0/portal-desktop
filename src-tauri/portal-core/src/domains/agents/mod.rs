@@ -6,6 +6,7 @@
 //! This domain knows nothing about `coder`.
 
 pub mod antigravity;
+pub mod attachments;
 pub mod backend;
 pub mod claude_code;
 pub mod codex;

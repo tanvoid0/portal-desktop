@@ -4,6 +4,7 @@
   import { createQuery } from '@tanstack/svelte-query';
 
   import { Button } from '$lib/components/ui/button';
+  import { Input } from '$lib/components/ui/input';
 
   import Plus from '~icons/fa6-solid/plus';
   import Bot from '~icons/fa6-solid/robot';
@@ -11,6 +12,9 @@
   import X from '~icons/fa6-solid/xmark';
   import ListOrdered from '~icons/fa6-solid/list-ol';
   import CommentDots from '~icons/fa6-solid/comment-dots';
+  import FileIcon from '~icons/fa6-solid/file';
+  import ImageIcon from '~icons/fa6-solid/image';
+  import Spinner from '~icons/fa6-solid/spinner';
 
   import { cn } from '$lib/utils.js';
 
@@ -27,6 +31,13 @@
   import { slashCommandsQuery } from '../queries/slashCommandsQuery.js';
   import { reviewComments } from '../state/reviewComments.svelte.js';
   import { shortcutBus } from '../state/shortcutBus.svelte.js';
+  import {
+    composeAttachmentMessage,
+    isImageName,
+    queuedPreview,
+    refuseAttachment,
+    type Attachment,
+  } from '../utils/attachment.js';
   import { composerHints, hintsLine } from '../utils/composerHints.js';
   import { applyMention, findMention } from '../utils/fileMention.js';
   import { composeReviewMessage } from '../utils/reviewComment.js';
@@ -41,6 +52,8 @@
   } from '../utils/slashCommand.js';
   import { moveIndex } from '../utils/threadPalette.js';
   import { getErrorMessage } from '$lib/utils/errorMessage';
+  import { formatFileSize } from '$lib/utils/fileSize';
+  import { toast } from '$lib/utils/toast';
   import type { ContextUsage, LlmUsage } from '$lib/domains/ai/types/index.js';
   import { coderService } from '../services/coderService.js';
   import type { PermissionModeOption } from '$lib/domains/agents/generated';
@@ -111,6 +124,10 @@
     /** What Claude Code itself lists for this thread (`compact`, a plugin's skills): offered after the files' ones. */
     cliCommands?: readonly string[];
 
+    /** Whether the provider takes files with a message (`ProviderCapabilities.attachments`): shows
+     *  the attach button and takes files pasted or dropped on the prompt. */
+    canAttach?: boolean;
+
     onRemoveQueued?: (index: number) => void;
 
     class?: string;
@@ -174,6 +191,8 @@
     claudeCommands = false,
     cliCommands = [],
 
+    canAttach = false,
+
     onRemoveQueued,
 
     class: className = '',
@@ -212,20 +231,93 @@
   // Comments written on a diff wait here as chips and go out with the next message.
   const reviews = $derived(reviewComments.for(workspaceRoot));
 
+  // Files waiting to go with the next message. Each is saved on this machine as soon as it is
+  // added, so a chip without a spinner is a file the agent can read.
+  let attached = $state<Attachment[]>([]);
+  let picker = $state<HTMLInputElement | null>(null);
+  let attachSeq = 0;
+  const savedPaths = $derived(attached.flatMap((a) => (a.path ? [a.path] : [])));
+  const saving = $derived(attached.some((a) => !a.path));
+
+  // A provider that cannot read them (the launcher moved to another) must not be sent their paths.
+  $effect(() => {
+    if (!canAttach) attached = [];
+  });
+
+  function attach(files: File[]) {
+    for (const file of files) {
+      const refusal = refuseAttachment(file);
+      if (refusal) {
+        toast.error(refusal);
+        continue;
+      }
+      const id = `attachment-${++attachSeq}`;
+      attached = [
+        ...attached,
+        { id, name: file.name || 'attachment', size: file.size, path: null },
+      ];
+      void saveAttachment(id, file);
+    }
+  }
+
+  async function saveAttachment(id: string, file: File) {
+    try {
+      const path = await coderService.saveAttachment(file);
+      attached = attached.map((a) => (a.id === id ? { ...a, path } : a));
+    } catch (e) {
+      // Not kept as a chip, so what is on screen is only what will be sent.
+      attached = attached.filter((a) => a.id !== id);
+      toast.error(
+        `Could not attach ${file.name || 'the file'}: ${getErrorMessage(e, 'the request failed')}`
+      );
+    }
+  }
+
+  function onPicked(event: Event & { currentTarget: HTMLInputElement }) {
+    const input = event.currentTarget;
+    attach(Array.from(input.files ?? []));
+    input.value = ''; // so the same file can be picked again
+  }
+
+  /** What a send put in the box in place of the attached files, until it is known to have gone. */
+  let folded = $state<{ text: string; typed: string; files: Attachment[] } | null>(null);
+
   /**
-   * Puts the review comments in front of what was typed, in the prompt itself, then lets the page
-   * send it, so a page whose send reads the prompt needs no idea they exist. If the page refuses
-   * to send, the whole message is still in the box.
+   * Puts the review comments in front of what was typed and the attached files after it, in the
+   * prompt itself, then lets the page send it, so a page whose send reads the prompt needs no idea
+   * they exist. If the page refuses to send, the whole message is still in the box (the attached
+   * files come back as chips, below).
    */
-  function withReviews(go: () => void): () => void {
+  function withExtras(go: () => void): () => void {
     return () => {
+      if (saving) {
+        toast.error('Still attaching files. Send again in a moment.');
+        return;
+      }
       if (reviews.length > 0) {
         value = composeReviewMessage(reviews, value);
         reviewComments.clear(workspaceRoot);
       }
+      if (savedPaths.length > 0) {
+        const typed = value;
+        value = composeAttachmentMessage(savedPaths, typed);
+        folded = { text: value, typed, files: attached };
+        attached = [];
+      }
       go();
     };
   }
+
+  // A page that refuses the send ("Select a project first") or whose send fails leaves that text in
+  // the box, where the files would be sent as plain text and attached again on top. They come back
+  // out of it as chips. While the page works (`disabled`) the box still holds it, and a send that
+  // went through has emptied it.
+  $effect(() => {
+    if (!folded || disabled || value !== folded.text) return;
+    value = folded.typed;
+    attached = folded.files;
+    folded = null;
+  });
 
   // `@` file mentions and `/` commands: the word at the caret, and what fits it. One menu at a
   // time (a mention starts with `@`, a command with `/`).
@@ -434,9 +526,10 @@
 
 <AIComposerShell
   bind:value
-  onSend={withReviews(onSend)}
-  onSteer={onSteer && withReviews(onSteer)}
-  hasContent={reviews.length > 0}
+  onSend={withExtras(onSend)}
+  onSteer={onSteer && withExtras(onSteer)}
+  hasContent={reviews.length > 0 || savedPaths.length > 0}
+  onFiles={canAttach ? attach : undefined}
   {onStop}
   placeholder={followUpPlaceholder}
   {disabled}
@@ -555,7 +648,7 @@
           <div
             class="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5 text-xs"
           >
-            <span class="min-w-0 flex-1 truncate text-foreground/80">{msg}</span>
+            <span class="min-w-0 flex-1 truncate text-foreground/80">{queuedPreview(msg)}</span>
 
             {#if onRemoveQueued}
               <Button
@@ -610,19 +703,70 @@
         {/each}
       </div>
     {/if}
+
+    {#if attached.length > 0}
+      <div class="mb-2 flex flex-wrap gap-1.5">
+        {#each attached as file (file.id)}
+          <div
+            class="flex max-w-full items-center gap-1.5 rounded-lg border border-border/60 bg-muted/30 py-1 pr-1 pl-2.5 text-xs"
+            title={file.name}
+          >
+            {#if !file.path}
+              <Spinner class="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />
+            {:else if isImageName(file.name)}
+              <ImageIcon class="h-3 w-3 shrink-0 text-muted-foreground" />
+            {:else}
+              <FileIcon class="h-3 w-3 shrink-0 text-muted-foreground" />
+            {/if}
+
+            <span class="max-w-[14rem] min-w-0 truncate text-foreground/80">{file.name}</span>
+
+            <span class="shrink-0 text-muted-foreground">
+              {file.path ? formatFileSize(file.size, 1) : 'saving…'}
+            </span>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              class="h-5 w-5 shrink-0"
+              title="Remove this file"
+              aria-label="Remove {file.name}"
+              onclick={() => (attached = attached.filter((a) => a.id !== file.id))}
+            >
+              <X class="h-3 w-3" />
+            </Button>
+          </div>
+        {/each}
+      </div>
+    {/if}
   {/snippet}
 
   {#snippet leading()}
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      class="mb-0.5 h-8 w-8 shrink-0 rounded-full text-muted-foreground hover:bg-muted/80"
-      title="Add context"
-      {disabled}
-    >
-      <Plus class="h-4 w-4" />
-    </Button>
+    {#if canAttach}
+      <!-- The button opens this; files are also taken pasted or dropped on the prompt. -->
+      <Input
+        type="file"
+        multiple
+        class="hidden"
+        tabindex={-1}
+        aria-hidden="true"
+        bind:ref={picker}
+        onchange={onPicked}
+      />
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        class="mb-0.5 h-8 w-8 shrink-0 rounded-full text-muted-foreground hover:bg-muted/80"
+        title="Attach files (or paste or drop them on the prompt)"
+        aria-label="Attach files"
+        {disabled}
+        onclick={() => picker?.click()}
+      >
+        <Plus class="h-4 w-4" />
+      </Button>
+    {/if}
   {/snippet}
 
   {#snippet trailing()}
