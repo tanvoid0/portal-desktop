@@ -65,6 +65,12 @@
       });
   }
 
+  // What a workspace pane opens on: the open session and the folder it runs in.
+  const paneTarget = $derived({
+    threadId: p.activeThreadId,
+    workspaceRoot: p.activeTerminalThread?.workspace_root ?? coderSession.workspaceRoot,
+  });
+
   // Hand the action row to the AI layout's tab bar row — it has the width.
   $effect(() => {
     aiTopbar.actions = topbarActions;
@@ -276,8 +282,8 @@
 
 {#snippet workspacePanel()}
   <CoderWorkspacePanel
-    threadId={p.activeThreadId}
-    workspaceRoot={p.activeTerminalThread?.workspace_root ?? coderSession.workspaceRoot}
+    threadId={paneTarget.threadId}
+    workspaceRoot={paneTarget.workspaceRoot}
     changes={coderSession.changes}
     onRefreshChanges={() => coderSession.refreshChanges(p.thread?.id)}
     onCommit={() => (p.showCommitDialog = true)}
@@ -286,12 +292,15 @@
 
 {#snippet workspaceSidebar()}
   <CoderWorkspaceSidebar
-    threadId={p.activeThreadId}
-    workspaceRoot={p.activeTerminalThread?.workspace_root ?? coderSession.workspaceRoot}
+    threadId={paneTarget.threadId}
+    workspaceRoot={paneTarget.workspaceRoot}
     workspaceName={p.workspaceName}
     gitStats={p.gitStats}
     pendingChangeCount={p.pendingChangeCount}
     agentChanges={caps.agent_changes}
+    contextUsage={caps.context_usage ? p.contextUsage : null}
+    llmUsage={caps.context_usage ? p.llmUsage : null}
+    onCommit={() => (p.showCommitDialog = true)}
   />
 {/snippet}
 
@@ -313,6 +322,7 @@
 <CoderShortcuts
   rows={unified.rows}
   selectedId={p.activeThreadId}
+  {paneTarget}
   onNewThread={p.newSession}
   onOpen={openRow}
 />

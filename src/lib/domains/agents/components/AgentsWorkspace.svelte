@@ -100,6 +100,8 @@
   const unified = new UnifiedThreads(() => focusedId);
   const focusedRow = $derived(unified.rows.find((r) => r.id === focusedId));
   const cwd = $derived(focusedRow?.workspace_root ?? '');
+  // What a workspace pane opens on: the focused session and its folder.
+  const paneTarget = $derived({ threadId: focusedId, workspaceRoot: cwd });
   // A deep link or notification carries only a session id. If it belongs to another provider
   // than this panel's, don't render it under this backend's launcher.
   $effect(() => {
@@ -235,6 +237,7 @@
     workspaceRoot={cwd}
     workspaceName={cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''}
     agentChanges={caps.agent_changes}
+    onCommit={() => (commitOpen = true)}
   />
 {/snippet}
 
@@ -252,6 +255,7 @@
 <CoderShortcuts
   rows={unified.rows}
   selectedId={focusedId}
+  {paneTarget}
   onNewThread={() => newRun()}
   onOpen={openRow}
 />

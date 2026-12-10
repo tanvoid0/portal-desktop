@@ -1,8 +1,6 @@
 <script lang="ts">
-  import X from '~icons/fa6-solid/xmark';
-  import MessageSquare from '~icons/fa6-solid/message';
-  import { Button } from '$lib/components/ui/button';
   import { useCoderWorkspace } from '../state/coderWorkspaceStore.svelte.js';
+  import CoderPaneTabs from './CoderPaneTabs.svelte';
   import CoderTerminalPanel from './CoderTerminalPanel.svelte';
   import CoderFileExplorer from './CoderFileExplorer.svelte';
   import CoderFilePreview from './CoderFilePreview.svelte';
@@ -27,46 +25,13 @@
     coderWorkspaceStore.openTabs.find((t) => t.id === coderWorkspaceStore.activeTabId)
   );
 
-  const title = $derived(activeTab?.label ?? 'Workspace');
-
-  function backToChat() {
-    coderWorkspaceStore.openChat();
-  }
+  const target = $derived({ threadId, workspaceRoot });
 </script>
 
 <div
   class="divider-edge-l flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
 >
-  <div
-    class="divider-edge-b divider-edge-full flex shrink-0 items-center justify-between gap-2 px-3 py-2"
-  >
-    <div class="flex min-w-0 items-center gap-2">
-      <h3 class="truncate text-sm font-medium">{title}</h3>
-    </div>
-    <div class="flex items-center gap-1">
-      <Button
-        size="sm"
-        variant="ghost"
-        class="h-7 gap-1 text-xs"
-        title="Back to chat"
-        onclick={backToChat}
-      >
-        <MessageSquare class="h-3.5 w-3.5" />
-        Chat
-      </Button>
-      {#if activeTab}
-        <Button
-          size="icon"
-          variant="ghost"
-          class="h-7 w-7"
-          title="Close tab"
-          onclick={() => coderWorkspaceStore.closeTab(activeTab.id)}
-        >
-          <X class="h-3.5 w-3.5" />
-        </Button>
-      {/if}
-    </div>
-  </div>
+  <CoderPaneTabs {target} />
 
   <div class="min-h-0 flex-1">
     {#if panel === 'terminal' && threadId && workspaceRoot}

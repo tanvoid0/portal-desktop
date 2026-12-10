@@ -86,12 +86,49 @@ describe('shortcutFor', () => {
   });
 });
 
+describe('pane shortcuts', () => {
+  it('opens the panes on Ctrl+Shift+D, B and F and on Ctrl+`', () => {
+    expect(shortcutFor(chord({ key: 'D', code: 'KeyD', shiftKey: true }), false)).toBe(
+      'paneChanges'
+    );
+    expect(shortcutFor(chord({ key: 'B', code: 'KeyB', shiftKey: true }), false)).toBe(
+      'paneBrowser'
+    );
+    expect(shortcutFor(chord({ key: 'F', code: 'KeyF', shiftKey: true }), false)).toBe('paneFiles');
+    expect(shortcutFor(chord({ key: '`', code: 'Backquote' }), false)).toBe('paneTerminal');
+  });
+
+  it('finds the backtick by its position on a layout that types something else there', () => {
+    expect(shortcutFor(chord({ key: 'ё', code: 'Backquote' }), false)).toBe('paneTerminal');
+    expect(shortcutFor(chord({ key: 'Dead', code: 'Backquote' }), false)).toBe('paneTerminal');
+  });
+
+  it('wants Shift for the letters and none for the backtick', () => {
+    expect(shortcutFor(chord({ key: 'd', code: 'KeyD' }), false)).toBeNull();
+    expect(shortcutFor(chord({ key: '~', code: 'Backquote', shiftKey: true }), false)).toBeNull();
+  });
+
+  it('takes Ctrl for the backtick on a Mac, where Cmd+` switches windows', () => {
+    const cmd = { ctrlKey: false, metaKey: true };
+    expect(shortcutFor(chord({ key: '`', code: 'Backquote' }), true)).toBe('paneTerminal');
+    expect(shortcutFor(chord({ key: '`', code: 'Backquote', ...cmd }), true)).toBeNull();
+    // The letters stay on Cmd there, like the other bindings.
+    expect(shortcutFor(chord({ key: 'D', code: 'KeyD', shiftKey: true, ...cmd }), true)).toBe(
+      'paneChanges'
+    );
+    expect(shortcutFor(chord({ key: 'D', code: 'KeyD', shiftKey: true }), true)).toBeNull();
+  });
+});
+
 describe('shortcutLabel', () => {
   it('spells the keys for the platform', () => {
     expect(shortcutLabel('palette', false)).toBe('Ctrl+K');
     expect(shortcutLabel('newThread', false)).toBe('Ctrl+Shift+O');
     expect(shortcutLabel('palette', true)).toBe('⌘K');
     expect(shortcutLabel('model', true)).toBe('⌘⇧M');
+    expect(shortcutLabel('paneChanges', false)).toBe('Ctrl+Shift+D');
+    expect(shortcutLabel('paneTerminal', false)).toBe('Ctrl+`');
+    expect(shortcutLabel('paneTerminal', true)).toBe('⌃`');
   });
 
   it('puts the label after a tooltip, or stands in for a missing one', () => {

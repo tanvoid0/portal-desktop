@@ -218,6 +218,21 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     an `--add-dir` that does not exist yet and never picks it up later. A thread whose first
     message is files alone is titled by their names (`session_title`), else "Attachments". A send
     the page refuses or that fails puts the files back as chips (`CoderComposer` `folded`).
+  - **Session sidebar and pane picker** (after Claude Code's right-hand panel and its pane picker,
+    with T3 Code's tab strip and "+" menu): the right sidebar (`CoderWorkspaceSidebar`, now `w-64`)
+    is an overview in blocks (`CoderSidebarSection`): Environment (folder, path, branch), Panes
+    (Changes, Browser, Files, Terminal, each with its key), Context (`CoderContextMeter`, for a host
+    that reports usage: Portal only for now), Changes (`+A −D`, Commit, the agent's pending list)
+    and Terminals. Git status comes from the host (Portal) or, when the host passes none, from a
+    query of its own (`queryKeys.coder.gitStats`, 10 s; a refusal such as "Not a known project" is
+    logged once and shown, not retried). The workspace panel got a tab strip (`CoderPaneTabs`) with
+    a "+" (`CoderPaneMenu`) that lists the same four panes. Keys: Ctrl+Shift+D / B / F and Ctrl+`
+(Ctrl on a Mac too; Cmd+` is the system's window switch); each toggles, so a second press gives
+    the room back to the chat (`openPane` with `toggle`). A pane that cannot open yet (no folder, no
+    session for a terminal) says why instead of doing nothing (`paneBlockedReason`). In a pane
+    narrower than 60rem the sidebar steps aside when a pane opens; its toggle brings it back.
+    Not built, no data behind them: Claude Code's Servers, Connectors, Instructions, Memory and
+    Remote Control blocks, and Background tasks beyond the terminals list.
   - Left: thinking blocks and usage display.
 - **Phase 6:** nothing built yet. There is no `agents/acp.rs`.
 

@@ -2,13 +2,24 @@ import type { CoderThread } from '../types.js';
 import { isWorking } from './threadRows.js';
 
 /** What a coder-page shortcut does. The page that mounts the handler says how each one is carried out. */
-export type ShortcutAction = 'palette' | 'newThread' | 'model' | 'permission' | 'working';
+export type ShortcutAction =
+  | 'palette'
+  | 'newThread'
+  | 'model'
+  | 'permission'
+  | 'working'
+  | 'paneChanges'
+  | 'paneBrowser'
+  | 'paneFiles'
+  | 'paneTerminal';
 
 interface Binding {
   action: ShortcutAction;
-  /** The letter, lower case. Every binding takes Ctrl (Cmd on a Mac). */
+  /** The letter, lower case (or the backtick). A binding takes Ctrl, or Cmd on a Mac. */
   key: string;
   shift: boolean;
+  /** Ctrl on a Mac too: Cmd+` is the system's "next window of this app". */
+  ctrl?: boolean;
 }
 
 // Ctrl+Shift+letter, not Alt+letter: on a Mac Option+letter types a character into the composer.
@@ -21,6 +32,11 @@ const BINDINGS: readonly Binding[] = [
   { action: 'newThread', key: 'o', shift: true },
   { action: 'model', key: 'm', shift: true },
   { action: 'permission', key: 'p', shift: true },
+  // The workspace panes, with the keys Claude Code's own pane picker shows.
+  { action: 'paneChanges', key: 'd', shift: true },
+  { action: 'paneBrowser', key: 'b', shift: true },
+  { action: 'paneFiles', key: 'f', shift: true },
+  { action: 'paneTerminal', key: '`', shift: false, ctrl: true },
 ];
 
 /** The part of a keyboard event that picks a binding, so a test can pass a plain object. */
@@ -42,6 +58,8 @@ export function isMacPlatform(): boolean {
 function letterOf(e: Pick<KeyChord, 'key' | 'code'>): string {
   const key = e.key.toLowerCase();
   if (/^[a-z]$/.test(key)) return key;
+  // The key left of 1 types ё on a Russian layout and is a dead key on some others.
+  if (e.code === 'Backquote') return '`';
   const fromCode = /^Key([A-Z])$/.exec(e.code);
   return fromCode ? fromCode[1].toLowerCase() : key;
 }
@@ -49,12 +67,15 @@ function letterOf(e: Pick<KeyChord, 'key' | 'code'>): string {
 /**
  * The action a key press asks for, or null when it is not one of ours. It takes Cmd on a Mac and
  * Ctrl elsewhere, and not the other: on a Mac Ctrl+K, Ctrl+A and Ctrl+P are text editing keys.
+ * A `ctrl` binding takes Ctrl on every platform.
  */
 export function shortcutFor(e: KeyChord, mac: boolean = isMacPlatform()): ShortcutAction | null {
-  if (mac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey) return null;
   if (e.altKey || e.repeat || e.isComposing) return null;
   const key = letterOf(e);
-  return BINDINGS.find((b) => b.key === key && b.shift === e.shiftKey)?.action ?? null;
+  const b = BINDINGS.find((x) => x.key === key && x.shift === e.shiftKey);
+  if (!b) return null;
+  const cmd = mac && !b.ctrl;
+  return (cmd ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) ? b.action : null;
 }
 
 /** The shortcut as the user types it: "Ctrl+Shift+O", or "⌘⇧O" on a Mac. */
@@ -62,7 +83,8 @@ export function shortcutLabel(action: ShortcutAction, mac: boolean = isMacPlatfo
   const b = BINDINGS.find((x) => x.action === action);
   if (!b) return '';
   const letter = b.key.toUpperCase();
-  return mac ? `⌘${b.shift ? '⇧' : ''}${letter}` : `Ctrl+${b.shift ? 'Shift+' : ''}${letter}`;
+  if (mac) return `${b.ctrl ? '⌃' : '⌘'}${b.shift ? '⇧' : ''}${letter}`;
+  return `Ctrl+${b.shift ? 'Shift+' : ''}${letter}`;
 }
 
 /** A control's tooltip with its shortcut after it: "Model (Ctrl+Shift+M)". */
