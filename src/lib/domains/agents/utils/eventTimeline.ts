@@ -118,6 +118,22 @@ export function foldTimelineEvents(rows: AgentEventRow[]): TimelineItem[] {
             e.total_cost_usd != null ? `Total cost: $${e.total_cost_usd.toFixed(4)}` : undefined,
         });
         break;
+      case 'turn_stats':
+        items.push({
+          id: row.id,
+          created_at: row.created_at,
+          label: 'Turn size',
+          detail: `Context ${e.context_tokens} tokens, thinking ${e.thinking_tokens}`,
+        });
+        break;
+      case 'rate_limits':
+        items.push({
+          id: row.id,
+          created_at: row.created_at,
+          label: 'Plan limits',
+          detail: e.windows.map((w) => `${w.name} ${Math.round(w.utilization * 100)}%`).join(', '),
+        });
+        break;
       case 'permission_mode_changed':
         items.push({
           id: row.id,

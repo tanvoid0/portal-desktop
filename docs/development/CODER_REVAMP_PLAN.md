@@ -222,7 +222,7 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     with T3 Code's tab strip and "+" menu): the right sidebar (`CoderWorkspaceSidebar`, now `w-64`)
     is an overview in blocks (`CoderSidebarSection`): Environment (folder, path, branch), Panes
     (Changes, Browser, Files, Terminal, each with its key), Context (`CoderContextMeter`, for a host
-    that reports usage: Portal only for now), Changes (`+A −D`, Commit, the agent's pending list)
+    that reports usage: Portal and Claude Code), Changes (`+A −D`, Commit, the agent's pending list)
     and Terminals. Git status comes from the host (Portal) or, when the host passes none, from a
     query of its own (`queryKeys.coder.gitStats`, 10 s; a refusal such as "Not a known project" is
     logged once and shown, not retried). The workspace panel got a tab strip (`CoderPaneTabs`) with
@@ -233,7 +233,19 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     narrower than 60rem the sidebar steps aside when a pane opens; its toggle brings it back.
     Not built, no data behind them: Claude Code's Servers, Connectors, Instructions, Memory and
     Remote Control blocks, and Background tasks beyond the terminals list.
-  - Left: thinking blocks and usage display.
+  - **Usage and plan limits for Claude Code** (measured on CLI 2.1.333): the `result` line gives
+    `AgentEvent::TurnStats` (thinking tokens of that turn from `usage.output_tokens_details`, the
+    context as the input of the last entry of `usage.iterations`, the window from the
+    `modelUsage` entry that cost most) and a `rate_limit_event` gives `AgentEvent::RateLimits`
+    (`unifiedWindows.five_hour` / `seven_day`: utilization 0 to 1, reset in epoch seconds). The
+    thread folds them into `ThreadUsage` (`thinking_tokens`, `context_tokens`, `context_window`,
+    `rate_limits`; a repeat adds no log entry) and Claude Code reports `context_usage`. So the
+    composer's ring and the sidebar's Context block light up from `contextUsageOf`
+    (`agents/utils/threadUsage.ts`), a plan-limit chip ("5h 8% · 7d 69%", the reset in its
+    tooltip, amber and red as it fills; a window that has reset is dropped) sits beside the cost in
+    the header, and an idle thread shows "Thought · N tokens" under its last answer. There is no
+    thinking block: headless stream-json sends the thinking text empty, so only the token count
+    is shown. Left: Codex and Cursor report none of this.
 - **Phase 6:** nothing built yet. There is no `agents/acp.rs`.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the

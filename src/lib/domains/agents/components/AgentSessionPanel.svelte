@@ -26,6 +26,13 @@
   import { agentRuns } from '../state/agentRuns.svelte.js';
   import { agentBackendsQuery, agentSessionQuery } from '../queries/agentsQueries.js';
   import { groupSessionsByProject } from '../utils/groupSessions.js';
+  import {
+    contextUsageOf,
+    formatThinkingLine,
+    limitsDetail,
+    limitsSummary,
+    limitsToneClass,
+  } from '../utils/threadUsage.js';
   import { createProjectsQuery } from '$lib/domains/projects/queries/projectQueries';
   import { createTaskQuery } from '$lib/domains/tasks/queries/taskQueries';
   import { toast } from '$lib/utils/toast';
@@ -119,6 +126,21 @@
   const detail = $derived(sessionDetailQuery.data ?? null);
   const title = $derived(detail?.session.title || detail?.session.backend_id || 'Session');
   const ended = $derived(!!sessionId && agentRuns.isEnded(sessionId));
+  // The ring beside the composer: how full the window was when the last turn ended.
+  const contextUsage = $derived(caps.context_usage && thread ? contextUsageOf(thread.usage) : null);
+  // Names the turn that just ended only, so it waits for the thread to be idle.
+  const thoughtLine = $derived(
+    thread?.status === 'idle' ? formatThinkingLine(thread.usage.thinking_tokens) : null
+  );
+  // Plan limits as last reported, read against the clock when they change (not on a timer).
+  const limits = $derived.by(() => {
+    const windows = thread?.usage.rate_limits ?? [];
+    const now = Math.floor(Date.now() / 1000);
+    const text = limitsSummary(windows, now);
+    return text
+      ? { text, title: limitsDetail(windows, now), tone: limitsToneClass(windows, now) }
+      : null;
+  });
   const firstPending = $derived(thread?.approvals[0] ?? null);
   const extraPending = $derived(thread?.approvals.slice(1) ?? []);
 
@@ -319,6 +341,15 @@
       workspaceName={detail?.session.cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''}
     >
       {#snippet chips()}
+        {#if limits}
+          <Badge
+            variant="outline"
+            class="shrink-0 text-xs font-normal tabular-nums {limits.tone}"
+            title={limits.title}
+          >
+            {limits.text}
+          </Badge>
+        {/if}
         {#if projectMatch}
           <Badge
             variant="outline"
@@ -366,6 +397,9 @@
               onDecision={(approve) => agentRuns.decide(sessionId ?? '', approval.call_id, approve)}
             />
           {/each}
+          {#if thoughtLine}
+            <p class="text-xs text-muted-foreground tabular-nums">{thoughtLine}</p>
+          {/if}
           {#if thread?.stopping}
             <p class="text-xs text-muted-foreground">Stopping…</p>
           {/if}
@@ -391,6 +425,7 @@
           claudeCommands={backendId === 'claude-code'}
           {canAttach}
           cliCommands={thread?.slashCommands}
+          {contextUsage}
           permissionModes={caps.permission_modes}
           permissionMode={thread?.permissionMode ?? defaultMode}
           onPermissionModeChange={(m) => switchTo((id) => agentRuns.setPermissionMode(id, m))}

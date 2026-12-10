@@ -4,6 +4,7 @@ export type { CommandAck } from './CommandAck';
 export type { DequeueReason } from './DequeueReason';
 export type { HostRequest } from './HostRequest';
 export type { QueuedMessage } from './QueuedMessage';
+export type { RateLimitWindow } from './RateLimitWindow';
 export type { ResolvedCall } from './ResolvedCall';
 export type { ThreadDeltaFrame } from './ThreadDeltaFrame';
 export type { ThreadEvent } from './ThreadEvent';

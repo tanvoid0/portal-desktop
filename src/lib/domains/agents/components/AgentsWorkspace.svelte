@@ -43,7 +43,9 @@
   } from '$lib/domains/coder/services/threadActions.js';
   import { aiTopbar } from '$lib/domains/ai/state/aiTopbarStore.svelte.js';
   import type { CoderThread } from '$lib/domains/coder/types.js';
+  import { threadStore } from '$lib/domains/threads/state/threadStore.svelte';
   import { agentRuns } from '../state/agentRuns.svelte.js';
+  import { contextUsageOf } from '../utils/threadUsage.js';
 
   interface Props {
     /** The backend this panel runs: scopes the launcher and the focused-session guard. */
@@ -61,6 +63,11 @@
   let prefillTaskId = $state<string | null>(null);
   let prefillModel = $state<string | undefined>(undefined);
   let focusedId = $state<string | null>(page.url.searchParams.get('session'));
+  // The sidebar's Context block, for a provider that reports it (the panel holds the thread's subscription).
+  const contextUsage = $derived.by(() => {
+    const thread = focusedId ? threadStore.view(focusedId) : null;
+    return caps.context_usage && thread ? contextUsageOf(thread.usage) : null;
+  });
 
   // This tab's own workspace, so Portal-tab coder runs can't touch it. Reset
   // synchronously with the focus change, before the new session renders.
@@ -237,6 +244,7 @@
     workspaceRoot={cwd}
     workspaceName={cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''}
     agentChanges={caps.agent_changes}
+    {contextUsage}
     onCommit={() => (commitOpen = true)}
   />
 {/snippet}

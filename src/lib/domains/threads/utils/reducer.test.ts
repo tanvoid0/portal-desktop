@@ -70,6 +70,48 @@ it('follows the effort a client picks, and its way back to the default', () => {
   expect(applyEvent(high!, { ...at, seq: 2, event: back })?.effort).toBeNull();
 });
 
+it('follows the turn stats and plan limits, the window kept when a turn does not name it', () => {
+  const at = { thread_id: 't', provider: 'claude-code', at: '', actor: 'system' };
+  const stats = (tokens: number, context_window: number | null) => ({
+    type: 'turn_stats_updated' as const,
+    thinking_tokens: tokens,
+    context_tokens: 46_000 + tokens,
+    context_window,
+  });
+  const first = applyEvent(emptyView(), { ...at, seq: 1, event: stats(85, 1_000_000) });
+  expect(first?.usage).toMatchObject({
+    thinking_tokens: 85,
+    context_tokens: 46_085,
+    context_window: 1_000_000,
+  });
+  const next = applyEvent(first!, { ...at, seq: 2, event: stats(0, null) });
+  expect(next?.usage).toMatchObject({
+    thinking_tokens: 0,
+    context_tokens: 46_000,
+    context_window: 1_000_000,
+  });
+  const windows = [
+    { name: 'five_hour', utilization: 0.11, resets_at: 1_796_937_600, status: 'ok' },
+  ];
+  const limited = applyEvent(next!, {
+    ...at,
+    seq: 3,
+    event: { type: 'rate_limits_updated', windows },
+  });
+  expect(limited?.usage.rate_limits).toEqual(windows);
+  // A cost update beside them leaves them alone.
+  const costed = applyEvent(limited!, {
+    ...at,
+    seq: 4,
+    event: { type: 'usage_updated', total_cost_usd: 0.5, model_usage: null },
+  });
+  expect(costed?.usage).toMatchObject({
+    total_cost_usd: 0.5,
+    context_tokens: 46_000,
+    rate_limits: windows,
+  });
+});
+
 describe.each([
   ['claude run', claudeRun as unknown as Fixture],
   ['portal turn', portalTurn as unknown as Fixture],

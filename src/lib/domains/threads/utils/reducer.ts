@@ -85,7 +85,14 @@ export function emptyView(): ThreadView {
     subAgents: [],
     subagentsRunning: 0,
     recentlyResolved: [],
-    usage: { total_cost_usd: null, model_usage: null },
+    usage: {
+      total_cost_usd: null,
+      model_usage: null,
+      thinking_tokens: 0,
+      context_tokens: 0,
+      context_window: null,
+      rate_limits: [],
+    },
     todos: null,
     error: null,
     stopping: false,
@@ -248,9 +255,22 @@ export function applyEvent(v: ThreadView, f: ThreadEventFrame): ThreadView | nul
       break;
     case 'usage_updated':
       n.usage = {
+        ...v.usage,
         total_cost_usd: e.total_cost_usd ?? v.usage.total_cost_usd,
         model_usage: e.model_usage ?? v.usage.model_usage,
       };
+      break;
+    case 'turn_stats_updated':
+      n.usage = {
+        ...v.usage,
+        thinking_tokens: e.thinking_tokens,
+        context_tokens: e.context_tokens,
+        // A turn that does not name the window keeps the one the thread already knows.
+        context_window: e.context_window ?? v.usage.context_window,
+      };
+      break;
+    case 'rate_limits_updated':
+      n.usage = { ...v.usage, rate_limits: e.windows };
       break;
     case 'todos_updated':
       n.todos = e.items;

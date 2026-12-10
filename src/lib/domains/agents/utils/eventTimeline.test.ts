@@ -36,6 +36,21 @@ describe('foldTimelineEvents', () => {
     });
   });
 
+  it('names the size of a turn and the plan limits the CLI reported', () => {
+    const items = foldTimelineEvents([
+      row('1', { type: 'turn_stats', thinking_tokens: 85, context_tokens: 46_000 }),
+      row('2', {
+        type: 'rate_limits',
+        windows: [{ name: 'five_hour', utilization: 0.11, resets_at: 1_796_937_600, status: 'ok' }],
+      }),
+    ]);
+    expect(items[0]).toMatchObject({
+      label: 'Turn size',
+      detail: 'Context 46000 tokens, thinking 85',
+    });
+    expect(items[1]).toMatchObject({ label: 'Plan limits', detail: 'five_hour 11%' });
+  });
+
   it('flags a failed tool result and a non-zero exit', () => {
     const items = foldTimelineEvents([
       row('1', { type: 'tool_result', tool_use_id: 't1', content: 'boom', is_error: true }),

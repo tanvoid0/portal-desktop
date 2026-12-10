@@ -369,6 +369,26 @@ fn provider(state: &ThreadState, ev: &AgentEvent, ctx: &Ctx) -> Vec<ThreadEvent>
                 out.push(ThreadEvent::UsageUpdated { total_cost_usd: *total_cost_usd, model_usage });
             }
         }
+        // Both repeat what the thread already holds often (a limit window barely moves between
+        // two turns), so only a change is worth a log entry.
+        A::TurnStats { thinking_tokens, context_tokens, context_window } => {
+            let u = &state.usage;
+            let same = u.thinking_tokens == *thinking_tokens
+                && u.context_tokens == *context_tokens
+                && (context_window.is_none() || *context_window == u.context_window);
+            if !same {
+                out.push(ThreadEvent::TurnStatsUpdated {
+                    thinking_tokens: *thinking_tokens,
+                    context_tokens: *context_tokens,
+                    context_window: *context_window,
+                });
+            }
+        }
+        A::RateLimits { windows } => {
+            if !windows.is_empty() && state.usage.rate_limits != *windows {
+                out.push(ThreadEvent::RateLimitsUpdated { windows: windows.clone() });
+            }
+        }
         A::TurnDone { final_text, is_error } => {
             if state.turn_open() {
                 // A user stop wins: Codex reports an interrupt as a clean `turn/completed`.

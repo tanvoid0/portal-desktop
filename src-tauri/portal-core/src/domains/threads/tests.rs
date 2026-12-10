@@ -8,6 +8,7 @@ use super::apply::apply;
 use super::*;
 use crate::database::DatabaseManager;
 use crate::domains::agents::entities::agent_session;
+use crate::domains::agents::events::RateLimitWindow;
 use crate::domains::agents::AgentEvent as A;
 use crate::events::EventSink;
 
@@ -55,6 +56,16 @@ fn td(text: &str) -> A {
     A::TextDelta { text: text.into(), parent_tool_use_id: None }
 }
 
+fn limits(five_hour: f64) -> Vec<RateLimitWindow> {
+    let window = |name: &str, utilization, resets_at| RateLimitWindow {
+        name: name.into(),
+        utilization,
+        resets_at: Some(resets_at),
+        status: "allowed".into(),
+    };
+    vec![window("five_hour", five_hour, 1_796_937_600), window("seven_day", 0.69, 1_797_188_400)]
+}
+
 fn script() -> Vec<A> {
     vec![
         A::Message { role: "user".into(), text: "go".into(), parent_tool_use_id: None },
@@ -75,10 +86,15 @@ fn script() -> Vec<A> {
         A::Todos { items: json!([{"a": 1}]) },
         A::Todos { items: Value::Null },                         // null: no event, replay-safe
         A::Usage { total_cost_usd: None, model_usage: Some(Value::Null) },
+        A::RateLimits { windows: limits(0.11) },
+        A::RateLimits { windows: limits(0.11) }, // same again: no event
+        A::RateLimits { windows: vec![] },       // nothing reported: no event
         A::SubagentStarted { tool_use_id: "s".into(), name: None },
         A::SubagentFinished { tool_use_id: "s".into() },
         A::Message { role: "assistant".into(), text: "done".into(), parent_tool_use_id: None },
         A::TurnDone { final_text: Some("done".into()), is_error: false },
+        A::TurnStats { thinking_tokens: 85, context_tokens: 46_000, context_window: Some(1_000_000) },
+        A::TurnStats { thinking_tokens: 85, context_tokens: 46_000, context_window: None }, // same again: no event
         A::Exited { code: Some(0) },
     ]
 }
@@ -108,6 +124,15 @@ async fn replay_matches_projection() {
     assert!(state.approvals.is_empty());
     assert_eq!(state.backend_session_id.as_deref(), Some("sess"));
     assert_eq!(state.usage.total_cost_usd, Some(0.5));
+    assert_eq!(
+        (state.usage.thinking_tokens, state.usage.context_tokens, state.usage.context_window),
+        (85, 46_000, Some(1_000_000)),
+        "the repeat that names no window keeps the one the thread knows"
+    );
+    assert_eq!(state.usage.rate_limits, limits(0.11));
+    let count = |f: fn(&ThreadEvent) -> bool| page.events.iter().filter(|e| f(&e.event)).count();
+    assert_eq!(count(|e| matches!(e, ThreadEvent::TurnStatsUpdated { .. })), 1, "a repeat adds nothing");
+    assert_eq!(count(|e| matches!(e, ThreadEvent::RateLimitsUpdated { .. })), 1, "a repeat or an empty list adds nothing");
     assert_eq!(state.slash_commands, ["compact", "review"]);
     let listed = page.events.iter().filter(|f| matches!(f.event, ThreadEvent::SlashCommandsSet { .. }));
     assert_eq!(listed.count(), 1, "the same list twice, and an empty one, add nothing to the log");

@@ -111,6 +111,15 @@ pub fn apply(s: &mut ThreadState, e: &ThreadEvent, actor: &str) {
                 s.usage.model_usage = model_usage.clone();
             }
         }
+        E::TurnStatsUpdated { thinking_tokens, context_tokens, context_window } => {
+            s.usage.thinking_tokens = *thinking_tokens;
+            s.usage.context_tokens = *context_tokens;
+            // A turn that does not name the window keeps the one the thread already knows.
+            if context_window.is_some() {
+                s.usage.context_window = *context_window;
+            }
+        }
+        E::RateLimitsUpdated { windows } => s.usage.rate_limits = windows.clone(),
         E::TodosUpdated { items } => s.todos = Some(items.clone()),
         E::SubagentsRunning { count } => s.subagents_running = *count,
         E::SessionLinked { backend_session_id } => s.backend_session_id = Some(backend_session_id.clone()),

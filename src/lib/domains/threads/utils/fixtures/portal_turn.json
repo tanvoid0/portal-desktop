@@ -347,7 +347,11 @@
       "approvals": [],
       "usage": {
         "total_cost_usd": null,
-        "model_usage": null
+        "model_usage": null,
+        "thinking_tokens": 0,
+        "context_tokens": 0,
+        "context_window": null,
+        "rate_limits": []
       },
       "todos": null,
       "subagents_running": 0,

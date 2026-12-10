@@ -38,7 +38,7 @@ use super::backend::{
     AgentBackend, BackendModel, EffortOption, PermissionModeOption, ProviderCapabilities, RunControl,
     StartParams,
 };
-use super::events::AgentEvent;
+use super::events::{AgentEvent, RateLimitWindow};
 use super::process;
 
 /// How long an unanswered permission prompt stays open before the hook
@@ -104,6 +104,8 @@ impl AgentBackend for ClaudeCodeBackend {
             // (an image reaches the model as an image), a file outside `cwd` included, but a
             // `Read` of one is refused unless its folder is `--add-dir`ed (see `start`).
             attachments: true,
+            // Each turn's `result` carries the size of the last model call and the window.
+            context_usage: true,
             efforts: [
                 ("low", "Low"),
                 ("medium", "Medium"),
@@ -705,6 +707,78 @@ fn slash_commands_event(event: &Value) -> Option<AgentEvent> {
     (!names.is_empty()).then_some(AgentEvent::SlashCommands { names })
 }
 
+/// Most plan-limit windows kept from one `rate_limit_event` (the CLI names two).
+const MAX_RATE_WINDOWS: usize = 8;
+
+/// The size of the turn a `result` line closes (measured on CLI 2.1.333). `usage` covers
+/// this turn alone, where `modelUsage` and the cost are totals over the session. The context
+/// is the input of the turn's last model call: the line's own token counts add up every call
+/// of a turn, so they overstate it.
+fn turn_stats_event(result: &Value) -> Option<AgentEvent> {
+    let usage = result.get("usage")?;
+    let count = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let last_call = usage
+        .get("iterations")
+        .and_then(Value::as_array)
+        .and_then(|calls| calls.last())
+        .unwrap_or(usage);
+    let context_tokens: u64 = [
+        "input_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+    ]
+    .iter()
+    .map(|key| count(last_call, key))
+    .sum();
+    let thinking_tokens = usage
+        .get("output_tokens_details")
+        .map_or(0, |d| count(d, "thinking_tokens"));
+    // The model that did the most work names the window, not a helper model beside it.
+    let cost = |m: &Value| m.get("costUSD").and_then(Value::as_f64).unwrap_or(0.0);
+    let context_window = result
+        .get("modelUsage")
+        .and_then(Value::as_object)
+        .and_then(|models| models.values().max_by(|a, b| cost(a).total_cmp(&cost(b))))
+        .and_then(|m| m.get("contextWindow"))
+        .and_then(Value::as_u64)
+        .filter(|w| *w > 0);
+    if context_tokens == 0 && thinking_tokens == 0 && context_window.is_none() {
+        return None;
+    }
+    Some(AgentEvent::TurnStats {
+        thinking_tokens,
+        context_tokens,
+        context_window,
+    })
+}
+
+/// The account's plan limits from a `rate_limit_event`, ordered by name so the same limits
+/// always read the same. `None` when the line names no window.
+fn rate_limits_event(event: &Value) -> Option<AgentEvent> {
+    let named = event
+        .get("rate_limit_info")?
+        .get("unifiedWindows")?
+        .as_object()?;
+    let mut windows: Vec<RateLimitWindow> = named
+        .iter()
+        .filter_map(|(name, w)| {
+            Some(RateLimitWindow {
+                name: name.clone(),
+                utilization: w.get("utilization")?.as_f64()?.max(0.0),
+                resets_at: w.get("resetsAt").and_then(Value::as_i64),
+                status: w
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            })
+        })
+        .collect();
+    windows.sort_by(|a, b| a.name.cmp(&b.name));
+    windows.truncate(MAX_RATE_WINDOWS);
+    (!windows.is_empty()).then_some(AgentEvent::RateLimits { windows })
+}
+
 /// Normalizes one stream-json line into zero or more [`AgentEvent`]s.
 /// `subagent_ids` tracks `Agent`-tool dispatches so their matching
 /// `tool_result` becomes `SubagentFinished` instead of a plain `ToolResult`.
@@ -875,7 +949,14 @@ fn parse_stream_json_line(event: &Value, subagent_ids: &mut HashSet<String>) -> 
                     model_usage,
                 });
             }
+            out.extend(turn_stats_event(event));
         }
+        Some("rate_limit_event") => match rate_limits_event(event) {
+            Some(e) => out.push(e),
+            None => out.push(AgentEvent::Raw {
+                line: event.to_string(),
+            }),
+        },
         _ => {
             out.push(AgentEvent::Raw {
                 line: event.to_string(),
@@ -896,6 +977,7 @@ mod tests {
         assert_eq!(modes, ["manual", "acceptEdits", "plan"], "the default comes first");
         assert!(!caps.offers_mode("bypassPermissions"));
         assert!(caps.model_switch && caps.queue && caps.end_run && caps.steer && caps.attachments);
+        assert!(caps.context_usage);
         assert!(!caps.agent_modes && !caps.agent_changes && !caps.edit_rerun);
         let efforts: Vec<_> = caps.efforts.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max"]);
@@ -1008,6 +1090,118 @@ mod tests {
         assert!(
             matches!(&events[1], AgentEvent::Usage { total_cost_usd: Some(c), .. } if (*c - 0.5).abs() < f64::EPSILON)
         );
+    }
+
+    /// The `result` line as the CLI 2.1.333 wrote it (Sonnet 5.5, one turn), trimmed.
+    fn measured_result() -> Value {
+        json!({
+            "type": "result", "subtype": "success", "is_error": false, "result": "ok",
+            "total_cost_usd": 0.186286,
+            "usage": {
+                "input_tokens": 2, "cache_creation_input_tokens": 45903, "cache_read_input_tokens": 0,
+                "output_tokens": 267, "output_tokens_details": {"thinking_tokens": 85},
+                "iterations": [{
+                    "input_tokens": 2, "output_tokens": 267, "cache_read_input_tokens": 0,
+                    "cache_creation_input_tokens": 45903, "type": "message"
+                }]
+            },
+            "modelUsage": {"claude-sonnet-5-5": {
+                "inputTokens": 2, "outputTokens": 267, "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 45903, "costUSD": 0.186286,
+                "contextWindow": 1000000, "thinkingTokens": 85
+            }}
+        })
+    }
+
+    fn stats_of(line: &Value) -> Option<(u64, u64, Option<u64>)> {
+        parse_stream_json_line(line, &mut HashSet::new())
+            .into_iter()
+            .find_map(|e| match e {
+                AgentEvent::TurnStats { thinking_tokens, context_tokens, context_window } => {
+                    Some((thinking_tokens, context_tokens, context_window))
+                }
+                _ => None,
+            })
+    }
+
+    #[test]
+    fn result_line_reports_the_size_of_its_turn_after_the_usage() {
+        let line = measured_result();
+        let events = parse_stream_json_line(&line, &mut HashSet::new());
+        assert!(matches!(
+            &events[..],
+            [AgentEvent::TurnDone { .. }, AgentEvent::Usage { .. }, AgentEvent::TurnStats { .. }]
+        ));
+        assert_eq!(stats_of(&line), Some((85, 45905, Some(1_000_000))));
+    }
+
+    #[test]
+    fn the_context_is_the_last_model_call_not_the_turns_total() {
+        let mut line = measured_result();
+        // A turn with a tool call is two calls: the totals add them, the context is the last.
+        line["usage"]["input_tokens"] = json!(4);
+        line["usage"]["cache_read_input_tokens"] = json!(46000 + 47000);
+        line["usage"]["iterations"] = json!([
+            {"input_tokens": 2, "cache_creation_input_tokens": 45903, "cache_read_input_tokens": 0},
+            {"input_tokens": 2, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 46000},
+        ]);
+        assert_eq!(stats_of(&line), Some((85, 46102, Some(1_000_000))));
+        // No `iterations`: the line's own counts are the one call.
+        line["usage"].as_object_mut().unwrap().remove("iterations");
+        assert_eq!(stats_of(&line), Some((85, 4 + 45903 + 93000, Some(1_000_000))));
+    }
+
+    #[test]
+    fn the_window_comes_from_the_model_that_cost_the_most() {
+        let mut line = measured_result();
+        line["modelUsage"]["claude-haiku-5-5"] = json!({"costUSD": 0.001, "contextWindow": 200000});
+        assert_eq!(stats_of(&line).unwrap().2, Some(1_000_000));
+        line["modelUsage"]["claude-haiku-5-5"]["costUSD"] = json!(5.0);
+        assert_eq!(stats_of(&line).unwrap().2, Some(200_000));
+    }
+
+    #[test]
+    fn a_result_with_no_usage_or_no_thinking_says_so_plainly() {
+        let mut line = measured_result();
+        line["usage"].as_object_mut().unwrap().remove("output_tokens_details");
+        assert_eq!(stats_of(&line).unwrap().0, 0, "no thinking is zero, not a missing turn");
+        let bare = json!({"type": "result", "result": "x", "total_cost_usd": 0.5});
+        assert_eq!(stats_of(&bare), None);
+        let empty = json!({"type": "result", "usage": {}, "modelUsage": {}});
+        assert_eq!(stats_of(&empty), None);
+    }
+
+    #[test]
+    fn a_rate_limit_event_lists_the_plan_windows_by_name() {
+        // As the CLI 2.1.333 wrote it.
+        let line = json!({
+            "type": "rate_limit_event",
+            "rate_limit_info": {
+                "status": "allowed", "resetsAt": 1796937600, "rateLimitType": "five_hour",
+                "overageStatus": "rejected", "isUsingOverage": false,
+                "unifiedWindows": {
+                    "seven_day": {"utilization": 0.69, "resetsAt": 1797188400, "status": "allowed"},
+                    "five_hour": {"utilization": 0.11, "resetsAt": 1796937600, "status": "allowed"},
+                    "broken": {"resetsAt": 1}
+                }
+            }
+        });
+        let events = parse_stream_json_line(&line, &mut HashSet::new());
+        let [AgentEvent::RateLimits { windows }] = &events[..] else {
+            panic!("expected one RateLimits, got {events:?}");
+        };
+        let names: Vec<_> = windows.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["five_hour", "seven_day"], "ordered, and one with no utilization is dropped");
+        assert_eq!(windows[0].resets_at, Some(1_796_937_600));
+        assert_eq!(windows[1].status, "allowed");
+        assert!((windows[1].utilization - 0.69).abs() < f64::EPSILON);
+
+        // No windows named: kept as a diagnostic line, as before.
+        let bare = json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}});
+        assert!(matches!(
+            &parse_stream_json_line(&bare, &mut HashSet::new())[..],
+            [AgentEvent::Raw { .. }]
+        ));
     }
 
     #[test]

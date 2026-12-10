@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::domains::agents::events::RateLimitWindow;
 use crate::domains::agents::AgentEvent;
 use crate::domains::coder::types::{ChatMessage, CoderSubAgent, PendingApproval};
 
@@ -112,6 +113,19 @@ pub enum ThreadEvent {
         total_cost_usd: Option<f64>,
         #[ts(type = "unknown")]
         model_usage: Option<Value>,
+    },
+    /// What the provider's latest finished turn says about the thread's size.
+    TurnStatsUpdated {
+        #[ts(type = "number")]
+        thinking_tokens: u64,
+        #[ts(type = "number")]
+        context_tokens: u64,
+        #[ts(type = "number | null")]
+        context_window: Option<u64>,
+    },
+    /// The account's plan limits, as the provider last reported them.
+    RateLimitsUpdated {
+        windows: Vec<RateLimitWindow>,
     },
     TodosUpdated {
         #[ts(type = "unknown")]
@@ -241,6 +255,20 @@ pub struct ThreadUsage {
     pub total_cost_usd: Option<f64>,
     #[ts(type = "unknown")]
     pub model_usage: Option<Value>,
+    /// Tokens the model spent thinking in the latest finished turn.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub thinking_tokens: u64,
+    /// What the conversation held at the end of the latest finished turn.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub context_tokens: u64,
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub context_window: Option<u64>,
+    /// The account's plan limits, as last reported; empty until the provider reports any.
+    #[serde(default)]
+    pub rate_limits: Vec<RateLimitWindow>,
 }
 
 /// The fold of a thread's events. `messages` live in `thread_messages` (and in the
