@@ -19,10 +19,11 @@
   import { createQuery } from '@tanstack/svelte-query';
   import { toast } from '$lib/utils/toast';
   import { capabilitiesQuery, NO_CAPABILITIES } from '../config/capabilities.js';
-  import type { PermissionMode } from '../types.js';
+  import type { CoderThread, PermissionMode } from '../types.js';
   import PlatformStatusBanner from '$lib/domains/ai/components/PlatformStatusBanner.svelte';
   import CoderShell from './CoderShell.svelte';
   import CoderSessionList from './CoderSessionList.svelte';
+  import CoderThreadPalette from './CoderThreadPalette.svelte';
   import CoderSessionHeader from './CoderSessionHeader.svelte';
   import CoderTopbarActions from './CoderTopbarActions.svelte';
   import CoderEmptyHero from './CoderEmptyHero.svelte';
@@ -44,6 +45,12 @@
   });
   // The one list every provider's threads share; this panel opens only Portal's own in place.
   const unified = new UnifiedThreads(() => p.activeThreadId);
+
+  function openRow(t: CoderThread) {
+    p.sessionsPanelOpen = false;
+    if (isPortalRow(t)) void p.selectThread(t.id);
+    else void goto(rowPath(t));
+  }
 
   // A model of Portal's own sets the next thread's engine; another provider's takes the draft along.
   function pickModel(c: ModelChoice) {
@@ -93,11 +100,7 @@
     showRules={p.showSettings}
     onToggleRules={() => (p.showSettings = !p.showSettings)}
     onProjectSelect={p.handleProjectSelect}
-    onThreadClick={(t) => {
-      p.sessionsPanelOpen = false;
-      if (isPortalRow(t)) void p.selectThread(t.id);
-      else void goto(rowPath(t));
-    }}
+    onThreadClick={openRow}
     onCreateNew={p.newSession}
     onDeleteThread={(t) => deleteThreadRow(t)}
     onDeleteThreads={(ts, label, kept) => deleteThreadHistory(ts, label, kept)}
@@ -304,4 +307,12 @@
   composer={p.isEmpty ? undefined : composer}
   workspacePanel={p.showWorkspace ? workspacePanel : undefined}
   {workspaceSidebar}
+/>
+
+<CoderThreadPalette
+  rows={unified.rows}
+  selectedId={p.activeThreadId}
+  loading={unified.loading}
+  error={unified.error}
+  onOpen={openRow}
 />

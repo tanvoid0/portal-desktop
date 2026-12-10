@@ -24,6 +24,7 @@
   import { toast } from '$lib/utils/toast';
   import { getErrorMessage } from '$lib/utils/errorMessage';
   import CoderSessionList from '$lib/domains/coder/components/CoderSessionList.svelte';
+  import CoderThreadPalette from '$lib/domains/coder/components/CoderThreadPalette.svelte';
   import PanelRightOpen from '~icons/fa6-solid/table-columns';
   import AgentSessionPanel from './AgentSessionPanel.svelte';
   import CoderWorkspacePanel from '$lib/domains/coder/components/CoderWorkspacePanel.svelte';
@@ -245,4 +246,12 @@
   {body}
   workspacePanel={cwd && coderWorkspaceStore.activePanel !== 'chat' ? workspacePanel : undefined}
   workspaceSidebar={cwd ? workspaceSidebar : undefined}
+/>
+
+<CoderThreadPalette
+  rows={unified.rows}
+  selectedId={focusedId}
+  loading={unified.loading}
+  error={unified.error}
+  onOpen={openRow}
 />
