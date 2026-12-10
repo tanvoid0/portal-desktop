@@ -8,6 +8,7 @@ use crate::rpc::Caller;
 
 use super::backend::StartParams;
 use super::cli_status::BackendStatus;
+use super::custom_models::{CustomModel, CustomModels};
 use super::service::{
     AgentAnalytics, AgentEventSeq, AgentFeedPage, AgentRunService, AgentSessionDetail, AgentSessionSummary,
     BackendInfo,
@@ -36,6 +37,26 @@ pub async fn agents_backend_status(
     service: State<'_, Arc<AgentRunService>>,
 ) -> Result<Vec<BackendStatus>, String> {
     Ok(service.backend_statuses().await)
+}
+
+/// The model ids the user added to each provider (settings › AI › Agent CLIs). An unreadable
+/// file is an error here, not an empty list, so the page can say so.
+#[portal_rpc_macro::rpc(cap = "agents")]
+pub async fn agents_custom_models(
+    service: State<'_, Arc<AgentRunService>>,
+) -> Result<CustomModels, String> {
+    service.custom_models()
+}
+
+/// Replace one provider's own model ids. `agents.exec`, not `agents`: the id becomes a
+/// `--model` argument of a process this app starts.
+#[portal_rpc_macro::rpc(cap = "agents.exec")]
+pub async fn agents_set_custom_models(
+    service: State<'_, Arc<AgentRunService>>,
+    backend_id: String,
+    models: Vec<CustomModel>,
+) -> Result<Vec<CustomModel>, String> {
+    service.set_custom_models(&backend_id, models)
 }
 
 #[portal_rpc_macro::rpc(cap = "agents.exec")]

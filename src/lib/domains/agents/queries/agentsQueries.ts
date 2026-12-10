@@ -19,6 +19,12 @@ export const agentBackendStatusQuery = () => ({
   staleTime: 30_000,
 });
 
+/** The model ids the user added to each provider (Settings › AI › Agent CLIs). */
+export const agentCustomModelsQuery = () => ({
+  queryKey: queryKeys.agents.customModels,
+  queryFn: () => agentsApi.customModels(),
+});
+
 /** Persisted sessions, most recent first — historical, so no polling. */
 export const agentSessionsQuery = () => ({
   queryKey: queryKeys.agents.sessions,

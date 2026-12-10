@@ -29,6 +29,7 @@ use super::attachments;
 use super::backend::{check_model, AgentBackend, BackendModel, ProviderCapabilities, RunControl, StartParams};
 use super::claude_code::ClaudeCodeBackend;
 use super::cli_status::BackendStatus;
+use super::custom_models::{CustomModel, CustomModelStore, CustomModels};
 use super::entities::{agent_event, agent_message, agent_session};
 use super::events::AgentEvent;
 use super::transcripts;
@@ -279,6 +280,8 @@ pub struct AgentRunService {
     starting: std::sync::Mutex<HashSet<String>>,
     /// Where Claude Code keeps transcripts; a field so tests can point it elsewhere.
     claude_projects: Option<PathBuf>,
+    /// The ids a user added to a provider (`agent-models.json`), offered beside the CLI's own.
+    custom_models: CustomModelStore,
 }
 
 /// Marks a session as starting until dropped (after its `runs` entry exists, or on error).
@@ -331,6 +334,19 @@ fn check_effort(caps: &ProviderCapabilities, effort: Option<&str>) -> Result<(),
     }
 }
 
+/// The CLI's own models, then the user's ids it does not already list (its own entry wins).
+fn with_custom(mut models: Vec<BackendModel>, custom: Option<&Vec<CustomModel>>) -> Vec<BackendModel> {
+    for m in custom.into_iter().flatten() {
+        if !models.iter().any(|own| own.id == m.id) {
+            models.push(BackendModel {
+                id: m.id.clone(),
+                label: m.label.clone(),
+            });
+        }
+    }
+    models
+}
+
 impl AgentRunService {
     pub fn new(db: Arc<DatabaseManager>) -> Self {
         Self {
@@ -342,6 +358,7 @@ impl AgentRunService {
             thread_hub: std::sync::OnceLock::new(),
             starting: std::sync::Mutex::new(HashSet::new()),
             claude_projects: transcripts::claude_projects_dir(),
+            custom_models: CustomModelStore::in_config_dir(),
         }
     }
 
@@ -372,17 +389,36 @@ impl AgentRunService {
         }
     }
 
+    /// Every provider's own models, then the ids the user added to it.
     pub async fn list_backends(&self) -> Vec<BackendInfo> {
+        // A damaged file must not take the launcher down; the settings page reports it.
+        let custom = self.custom_models.all().unwrap_or_else(|e| {
+            crate::log_warn!("Agents", "your own model ids are not offered: {e}");
+            CustomModels::new()
+        });
         let mut out = Vec::with_capacity(self.backends.len());
         for b in &self.backends {
             out.push(BackendInfo {
                 id: b.id().to_string(),
                 display_name: b.display_name().to_string(),
                 available: b.detect().await,
-                models: b.list_models().await,
+                models: with_custom(b.list_models().await, custom.get(b.id())),
             });
         }
         out
+    }
+
+    /// The ids the user added, per provider id.
+    pub fn custom_models(&self) -> Result<CustomModels, String> {
+        self.custom_models.all()
+    }
+
+    /// Replace one provider's own ids; they show in the pickers from the next list on.
+    pub fn set_custom_models(&self, backend_id: &str, models: Vec<CustomModel>) -> Result<Vec<CustomModel>, String> {
+        if self.find_backend(backend_id).is_none() {
+            return Err(format!("unknown provider '{backend_id}'"));
+        }
+        self.custom_models.set(backend_id, models)
     }
 
     /// Every backend's passive status (installed, version, signed in), probed side by side
@@ -1659,6 +1695,42 @@ mod tests {
         async fn kill(&self) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    fn custom(id: &str, label: &str) -> CustomModel {
+        CustomModel {
+            id: id.into(),
+            label: label.into(),
+        }
+    }
+
+    #[test]
+    fn a_users_ids_follow_the_cli_list_and_never_shadow_its_entries() {
+        let own = |id: &str, label: &str| BackendModel {
+            id: id.into(),
+            label: label.into(),
+        };
+        let mine = vec![custom("opus", "Mine"), custom("claude-x[1m]", "X 1M")];
+        let merged = with_custom(vec![own("opus", "Opus"), own("haiku", "Haiku")], Some(&mine));
+        let seen: Vec<_> = merged.iter().map(|m| (m.id.as_str(), m.label.as_str())).collect();
+        assert_eq!(seen, [("opus", "Opus"), ("haiku", "Haiku"), ("claude-x[1m]", "X 1M")]);
+        assert_eq!(with_custom(vec![own("haiku", "Haiku")], None).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn custom_ids_are_saved_for_a_known_provider_only() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = DatabaseManager::new(dir.path().to_path_buf()).await.expect("db init");
+        let mut svc = AgentRunService::new(Arc::new(db));
+        svc.custom_models = CustomModelStore::at(dir.path().join("agent-models.json"));
+
+        let saved = svc.set_custom_models("claude-code", vec![custom("claude-x[1m]", "")]).unwrap();
+        assert_eq!(saved, vec![custom("claude-x[1m]", "claude-x[1m]")]);
+        assert_eq!(svc.custom_models().unwrap()["claude-code"], saved);
+
+        assert!(svc.set_custom_models("no-such-cli", vec![custom("x", "")]).unwrap_err().contains("unknown provider"));
+        assert!(svc.set_custom_models("claude-code", vec![custom("x&calc", "")]).is_err());
+        assert_eq!(svc.custom_models().unwrap()["claude-code"], saved);
     }
 
     async fn test_service() -> (Arc<AgentRunService>, tempfile::TempDir) {

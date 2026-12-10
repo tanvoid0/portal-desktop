@@ -259,9 +259,23 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     **Run against the real CLIs** (`live_status_of_the_installed_clis`, `--ignored`): Claude Code
     2.1.333 signed in with claude.ai, `agy` 1.5.28, Cursor not found. Seen in the browser pane (error
     state against a daemon without the command, then with those three answers, no overflow at 420
-    px); not yet seen on a daemon that carries the command.
-  - Left in Phase 6: `agents/acp.rs`, custom model ids in provider settings, switching provider or
-    model mid-thread, fan-out.
+    px); and on the dev daemon that carries the command (2026-12-11).
+  - **Custom model ids** (2026-12-11; `agents/custom_models.rs`, RPC `agents_custom_models` (cap
+    `agents`) and `agents_set_custom_models` (cap `agents.exec`, the id becomes a `--model`
+    argument), `AgentModelIds.svelte` in each CLI's card on the same page): the user adds an id
+    and an optional name per provider; they live in `agent-models.json` in the config folder (dev
+    and release keep their own), at most 30 per provider, each checked by `check_model` as a launch
+    is. `list_backends` appends them after the CLI's own models (its own entry wins on a repeat),
+    so the launcher and an open thread's picker offer them with no frontend change. Portal does not
+    ask the CLI whether an id exists (that costs a model call): the CLI reports an unknown one when a
+    thread starts. A file that cannot be read or parsed shows as an error on the page (the form is
+    hidden, so a save cannot overwrite it), is logged as a warning, and leaves the launcher on the
+    CLI's own models. Run on the dev daemon: an id added on the page showed in the picker and its
+    chip, a real Claude Code turn ran on a custom `claude-haiku-5-5`, Remove took it out of the
+    list, an unsafe id and an unknown provider were refused server-side. Left: Antigravity's and
+    Cursor's ids were not run against a live thread (only Claude Code's), and an id is not removed
+    from a thread already started on it.
+  - Left in Phase 6: `agents/acp.rs`, switching provider or model mid-thread, fan-out.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the
 hub before a second client can use it. Phases 3 and 4 are independent (adapters vs git module)

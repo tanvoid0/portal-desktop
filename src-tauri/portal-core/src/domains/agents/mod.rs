@@ -12,6 +12,7 @@ pub mod claude_code;
 pub mod cli_status;
 pub mod codex;
 pub mod cursor;
+pub mod custom_models;
 pub mod entities;
 pub mod events;
 pub mod process;

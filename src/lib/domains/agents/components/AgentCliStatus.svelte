@@ -13,6 +13,7 @@
   import { isHiddenBackend } from '$lib/config/agents-tabs';
   import RefreshCw from '~icons/fa6-solid/rotate';
   import { agentBackendStatusQuery } from '../queries/agentsQueries.js';
+  import AgentModelIds from './AgentModelIds.svelte';
   import { CLI_STATE_LABEL, cliState, signInLabel, type CliState } from '../utils/cliStatus.js';
 
   const query = createQuery(() => ({ ...agentBackendStatusQuery(), refetchOnWindowFocus: true }));
@@ -82,6 +83,8 @@
             {#if cli.hint}
               <p class="text-xs text-muted-foreground">{cli.hint}</p>
             {/if}
+
+            <AgentModelIds backendId={cli.id} />
           </CardContent>
         </Card>
       {/each}

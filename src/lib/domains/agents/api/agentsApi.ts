@@ -10,6 +10,7 @@ import type {
   AgentSessionSummary,
   BackendInfo,
   BackendStatus,
+  CustomModel,
 } from '../generated';
 
 /** A fresh id per call: the hub dedups on it, so a user's retry after an error is a new call. */
@@ -25,6 +26,16 @@ export const agentsApi = {
   /** Installed, version and signed in for each agent CLI. Runs `--version` and the like, no model call. */
   backendStatus(): Promise<BackendStatus[]> {
     return invokeClient.post<BackendStatus[]>('agents_backend_status');
+  },
+
+  /** The model ids the user added to each provider, by provider id. Rejects if the file is damaged. */
+  customModels(): Promise<Record<string, CustomModel[]>> {
+    return invokeClient.post<Record<string, CustomModel[]>>('agents_custom_models');
+  },
+
+  /** Replace one provider's own model ids; answers what was saved (names filled in). */
+  setCustomModels(backendId: string, models: CustomModel[]): Promise<CustomModel[]> {
+    return invokeClient.post<CustomModel[]>('agents_set_custom_models', { backendId, models });
   },
 
   startRun(
