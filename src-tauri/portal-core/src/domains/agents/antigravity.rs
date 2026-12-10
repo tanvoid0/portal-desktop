@@ -41,7 +41,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -83,9 +83,41 @@ impl AgentBackend for AntigravityBackend {
     }
 
     async fn list_models(&self) -> Vec<BackendModel> {
-        // ponytail: `agy models` prints slugs, but its layout is not documented. Empty means the
-        // launcher offers the CLI's default and any slug typed in. Parse it once a sample exists.
-        Vec::new()
+        // `agy models` asks Google over the network and took 8 s on 2026-12-10, while the launcher
+        // waits for every backend's list in turn. So this answers at once with what it knows and,
+        // when that is old, asks again in the background: the first launcher open after a start
+        // has no list (the CLI's default and a typed slug), the next one has it.
+        let (known, fresh) = {
+            let cache = MODELS.lock().unwrap_or_else(|e| e.into_inner());
+            match cache.as_ref() {
+                Some((at, models)) => {
+                    let keep = if models.is_empty() { MODELS_RETRY } else { MODELS_TTL };
+                    (models.clone(), at.elapsed() < keep)
+                }
+                None => (Vec::new(), false),
+            }
+        };
+        let claimed = !fresh
+            && REFRESHING
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok();
+        if claimed {
+            match find_bin() {
+                Some(bin) => {
+                    tokio::spawn(async move {
+                        let fetched = fetch_models(&bin).await;
+                        let mut cache = MODELS.lock().unwrap_or_else(|e| e.into_inner());
+                        // A failed ask keeps the list from the last good one.
+                        let old = cache.take().map(|(_, models)| models).unwrap_or_default();
+                        let models = if fetched.is_empty() { old } else { fetched };
+                        *cache = Some((Instant::now(), models));
+                        REFRESHING.store(false, Ordering::SeqCst);
+                    });
+                }
+                None => REFRESHING.store(false, Ordering::SeqCst),
+            }
+        }
+        known
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
@@ -162,6 +194,66 @@ impl AgentBackend for AntigravityBackend {
         }
         Ok(Box::new(run))
     }
+}
+
+/// How long a list of models is kept, and how long an empty answer (not signed in, offline) is.
+const MODELS_TTL: Duration = Duration::from_secs(600);
+const MODELS_RETRY: Duration = Duration::from_secs(120);
+/// `agy models` waits for a sign-in when there is none; give up on it after this long.
+const MODELS_TIMEOUT: Duration = Duration::from_secs(30);
+
+static MODELS: Mutex<Option<(Instant, Vec<BackendModel>)>> = Mutex::new(None);
+/// One `agy models` at a time, however often the launcher asks.
+static REFRESHING: AtomicBool = AtomicBool::new(false);
+
+/// Runs `agy models`. Any failure is logged and answers an empty list: the launcher then offers
+/// the CLI's default model and a typed slug, which is all it had before the list existed.
+async fn fetch_models(bin: &std::path::Path) -> Vec<BackendModel> {
+    let mut cmd = tokio::process::Command::new(bin);
+    cmd.no_window().arg("models").stdin(Stdio::null()).kill_on_drop(true);
+    match tokio::time::timeout(MODELS_TIMEOUT, cmd.output()).await {
+        Ok(Ok(out)) if out.status.success() => {
+            let models = parse_models(&String::from_utf8_lossy(&out.stdout));
+            if models.is_empty() {
+                crate::log_warn!("Agents", "`agy models` printed no model lines");
+            }
+            models
+        }
+        Ok(Ok(out)) => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            crate::log_warn!("Agents", "`agy models` failed ({}): {}", out.status, err.trim());
+            Vec::new()
+        }
+        Ok(Err(e)) => {
+            crate::log_warn!("Agents", "could not run `agy models`: {e}");
+            Vec::new()
+        }
+        Err(_) => {
+            crate::log_warn!(
+                "Agents",
+                "`agy models` gave no answer in {}s (signed out?)",
+                MODELS_TIMEOUT.as_secs()
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// `agy models` prints one model per line: the slug a run takes, a tab, the name to show (checked
+/// on agy 1.5.28). A line without a tab, or with spaces in its slug, is not a model.
+fn parse_models(stdout: &str) -> Vec<BackendModel> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let (id, label) = line.split_once('\t')?;
+            let (id, label) = (id.trim(), label.trim());
+            if id.is_empty() || id.contains(char::is_whitespace) {
+                return None;
+            }
+            let label = if label.is_empty() { id } else { label };
+            Some(BackendModel { id: id.into(), label: label.into() })
+        })
+        .collect()
 }
 
 /// `agy` on PATH, else where the installer puts it (it may not have updated PATH yet).
@@ -595,6 +687,25 @@ fn turn_done(p: &Value) -> AgentEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn models_are_the_slug_and_name_on_each_line() {
+        // What `agy models` 1.5.28 printed (stdout), and lines that are not models.
+        let out = "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\r\n\
+                   gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n\
+                   Available models:\n\
+                   two words\tnot a slug\n\
+                   bare-slug\t\n\
+                   \n";
+        let got: Vec<_> = parse_models(out).into_iter().map(|m| (m.id, m.label)).collect();
+        let want = [
+            ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
+            ("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"),
+            ("bare-slug", "bare-slug"),
+        ];
+        assert_eq!(got, want.map(|(i, l)| (i.to_string(), l.to_string())));
+        assert!(parse_models("").is_empty());
+    }
 
     #[test]
     fn capabilities_are_the_modes_the_flag_has() {

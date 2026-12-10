@@ -171,7 +171,20 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     running is folded into that turn (one `result`, the final reply followed it), not run as a
     second turn, so the hub's turn state stays right. Codex has `turn/steer` and Cursor and
     Antigravity refuse mid-turn input; none of them is wired.
-  - Left: attachments, diff-line review comments, thinking blocks and usage display.
+  - Diff-line review comments (`DiffView.svelte`, `utils/diffLines.ts`, `utils/reviewComment.ts`,
+    `state/reviewComments.svelte.ts`): the Git changes panel draws each file's diff as rows with
+    old and new line numbers; clicking a row selects it, Shift+click extends the selection (never
+    across a hunk header), and a box under the selection takes the comment (Ctrl+Enter adds, Esc
+    cancels). A comment waits as a chip above the composer, keyed by the workspace folder both the
+    panel and the composer know, and goes out with the next message: `CoderComposer` puts the
+    comments (path, lines, the selected diff lines in a fence, the text) in front of the typed
+    text, in the prompt itself, so every page's own send needs no change. `AIComposerShell`
+    `hasContent` lets a message of comments alone be sent. Not for Portal's per-hunk
+    Accept/Reject panel (`ChangesPanel`).
+  - `agy models` (agy 1.5.28) prints `slug<TAB>name` per line; `list_models` parses it. It takes
+    about 8 s, so it answers from a cache and refreshes in the background (the first launcher open
+    after a start has no list, the next has it); a failure is logged and keeps the last list.
+  - Left: attachments, thinking blocks and usage display.
 - **Phase 6:** nothing built yet. There is no `agents/acp.rs`.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the
