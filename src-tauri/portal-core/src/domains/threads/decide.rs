@@ -25,11 +25,16 @@ pub fn decide(state: &ThreadState, cmd: &ThreadCommand, ctx: &Ctx) -> Result<Vec
         _ if !state.created() => Err(Reject::NotCreated),
         C::Provider(ev) => Ok(provider(state, ev, ctx)),
         C::Portal(p) => Ok(portal(state, p)),
-        C::Send { text } if text.trim().is_empty() => Err(Reject::Invalid),
-        C::Send { text } if state.turn_open() => {
+        C::Send { text } | C::Steer { text } if text.trim().is_empty() => Err(Reject::Invalid),
+        // The turn is ending: a message written to its process now might open a turn the log
+        // does not know of, so it waits its turn like any other.
+        C::Steer { text } if state.turn_open() && !state.stopping => {
+            Ok(vec![E::MessageAppended { message: msg("user", text.clone(), ctx) }])
+        }
+        C::Send { text } | C::Steer { text } if state.turn_open() => {
             Ok(vec![E::Enqueued { queue_id: ctx.queue_id.clone(), text: text.clone() }])
         }
-        C::Send { text } => Ok(vec![
+        C::Send { text } | C::Steer { text } => Ok(vec![
             E::MessageAppended { message: msg("user", text.clone(), ctx) },
             E::TurnStarted { trigger: TurnTrigger::Send },
         ]),
@@ -203,8 +208,12 @@ pub fn react(state: &ThreadState, cmd: &ThreadCommand, frames: &[ThreadEventFram
     });
     let has = |f: fn(&ThreadEvent) -> bool| frames.iter().any(|fr| f(&fr.event));
     match cmd {
-        // In all four the thread now ends on the user message the turn answers.
-        C::Send { .. } | C::EditMessage { .. } | C::Retry | C::DrainQueue => started
+        // A steer into an open turn appends the message and starts nothing.
+        C::Steer { text } if started.is_none() && has(|e| matches!(e, E::MessageAppended { .. })) => {
+            vec![Effect::Steer { text: text.clone() }]
+        }
+        // In all five the thread now ends on the user message the turn answers.
+        C::Send { .. } | C::Steer { .. } | C::EditMessage { .. } | C::Retry | C::DrainQueue => started
             .map(|trigger| Effect::StartTurn {
                 trigger,
                 text: state.messages.last().and_then(|m| m.content.clone()).unwrap_or_default(),

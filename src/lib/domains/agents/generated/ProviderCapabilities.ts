@@ -18,4 +18,8 @@ model_switch: boolean,
 /**
  * Lowest first, switchable mid-thread, beside the provider's own default; empty = no choice.
  */
-efforts: Array<EffortOption>, queue: boolean, context_usage: boolean, cost: boolean, agent_changes: boolean, edit_rerun: boolean, retry: boolean, sub_agents: boolean, timeline: boolean, end_run: boolean, remember_rule: boolean, };
+efforts: Array<EffortOption>, queue: boolean, 
+/**
+ * A message sent while a turn runs joins that turn instead of waiting behind it.
+ */
+steer: boolean, context_usage: boolean, cost: boolean, agent_changes: boolean, edit_rerun: boolean, retry: boolean, sub_agents: boolean, timeline: boolean, end_run: boolean, remember_rule: boolean, };

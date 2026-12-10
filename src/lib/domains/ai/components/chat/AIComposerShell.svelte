@@ -3,6 +3,7 @@
   import { Button } from '$lib/components/ui/button';
   import { Textarea } from '$lib/components/ui/textarea';
   import ArrowUp from '~icons/fa6-solid/arrow-up';
+  import Bolt from '~icons/fa6-solid/bolt';
   import ListOrdered from '~icons/fa6-solid/list-ol';
   import Square from '~icons/fa6-solid/square';
   import { cn } from '$lib/utils.js';
@@ -10,6 +11,9 @@
   interface Props {
     value: string;
     onSend: () => void;
+    /** Send into the turn that is running now instead of queueing behind it. Only passed where
+     *  the provider takes it; offered while `running` with text, as a button and Ctrl/Cmd+Shift+Enter. */
+    onSteer?: () => void;
     onStop?: () => void;
     placeholder?: string;
     disabled?: boolean;
@@ -45,6 +49,7 @@
   let {
     value = $bindable(''),
     onSend,
+    onSteer,
     onStop,
     placeholder = 'Type your message...',
     disabled = false,
@@ -79,6 +84,8 @@
           : 'Send (Enter)')
   );
 
+  const canSteer = $derived(running && !!onSteer && !!value.trim() && !disabled);
+
   function reportCaret() {
     onCaretChange?.(textareaEl?.selectionStart ?? null);
   }
@@ -93,6 +100,13 @@
     }
 
     if (event.key !== 'Enter') return;
+
+    // The other follow-up while a turn runs: into it now, not behind it.
+    if (canSteer && event.shiftKey && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      onSteer?.();
+      return;
+    }
 
     if (submitOn === 'modifier-enter') {
       if (event.ctrlKey || event.metaKey) {
@@ -185,6 +199,19 @@
               <Square class="h-3.5 w-3.5 fill-current" />
             </Button>
           {:else}
+            {#if canSteer}
+              <Button
+                type="button"
+                onclick={onSteer}
+                size="icon"
+                variant="outline"
+                class="h-8 w-8 rounded-full"
+                title="Steer: send into the running turn now (Ctrl/Cmd+Shift+Enter)"
+                aria-label="Steer the running turn"
+              >
+                <Bolt class="h-3.5 w-3.5" />
+              </Button>
+            {/if}
             <Button
               type="button"
               onclick={onSend}

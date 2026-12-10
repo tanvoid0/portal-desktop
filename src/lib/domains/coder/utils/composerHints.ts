@@ -2,6 +2,8 @@ import { shortcutLabel } from './coderShortcuts.js';
 
 /** What the composer can do right now; each hint shows only where its key does something. */
 export interface ComposerHintContext {
+  /** A turn is running and its provider takes a message into it, so Ctrl+Shift+Enter steers. */
+  steer: boolean;
   /** The agent-mode chip is there, so Shift+Tab cycles it. */
   cycleMode: boolean;
   /** There is a folder to search, so `@` mentions a file. */
@@ -23,6 +25,7 @@ export interface ComposerHint {
 /** The hints for the composer footer, in the order they read: sending, typing aids, then the pickers. */
 export function composerHints(ctx: ComposerHintContext, mac?: boolean): ComposerHint[] {
   const hints: ComposerHint[] = [{ keys: 'Ctrl+Enter', does: 'send' }];
+  if (ctx.steer) hints.push({ keys: 'Ctrl+Shift+Enter', does: 'steer' });
   if (ctx.cycleMode) hints.push({ keys: 'Shift+Tab', does: 'cycle mode' });
   if (ctx.mention) hints.push({ keys: '@', does: 'mention a file' });
   if (ctx.commands) hints.push({ keys: '/', does: 'commands' });

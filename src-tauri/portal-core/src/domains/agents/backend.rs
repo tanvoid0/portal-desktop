@@ -65,6 +65,8 @@ pub struct ProviderCapabilities {
     /// Lowest first, switchable mid-thread, beside the provider's own default; empty = no choice.
     pub efforts: Vec<EffortOption>,
     pub queue: bool,
+    /// A message sent while a turn runs joins that turn instead of waiting behind it.
+    pub steer: bool,
     pub context_usage: bool,
     pub cost: bool,
     pub agent_changes: bool,

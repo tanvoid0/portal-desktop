@@ -262,6 +262,60 @@ async fn drained_message_keeps_its_sender() {
     );
 }
 
+fn steer(text: &str) -> ThreadCommand {
+    ThreadCommand::Steer { text: text.into() }
+}
+
+/// A steer into a running turn is in the log at once, behind nothing, and the process is
+/// told to take it; no turn starts and nothing queues.
+#[tokio::test]
+async fn steer_while_running_joins_the_turn() {
+    let (hub, _db, _sink, _dir) = setup().await;
+    let rec = record(&hub);
+    feed(&hub, vec![td("busy")]);
+    assert_eq!(cmd(&hub, ID, steer("now"), "local", None).await.status, AckStatus::Accepted);
+    let snap = hub.snapshot(ID).await.unwrap().unwrap();
+    assert!(snap.state.queue.is_empty());
+    assert_eq!(snap.state.status, ThreadStatus::Running);
+    assert_eq!(snap.state.turns, 1, "no second turn");
+    let last = snap.messages.last().unwrap();
+    assert_eq!((last.role.as_str(), last.content.as_deref()), ("user", Some("now")));
+    assert_eq!(effects(&rec).await, [Effect::Steer { text: "now".into() }]);
+}
+
+/// With nothing running there is nothing to join: it starts a turn like any send.
+#[tokio::test]
+async fn steer_with_no_turn_is_a_send() {
+    let (hub, _db, _sink, _dir) = setup().await;
+    let rec = record(&hub);
+    assert_eq!(cmd(&hub, ID, steer("hi"), "local", None).await.status, AckStatus::Accepted);
+    let snap = hub.snapshot(ID).await.unwrap().unwrap();
+    assert_eq!(snap.state.status, ThreadStatus::Running);
+    assert_eq!(snap.messages.last().unwrap().content.as_deref(), Some("hi"));
+    assert_eq!(effects(&rec).await, [Effect::StartTurn { trigger: TurnTrigger::Send, text: "hi".into(), actor: "local".into() }]);
+}
+
+/// A turn that is being stopped takes no more input: the message waits behind it.
+#[tokio::test]
+async fn steer_while_stopping_queues() {
+    let (hub, _db, _sink, _dir) = setup().await;
+    let rec = record(&hub);
+    feed(&hub, vec![td("busy")]);
+    assert_eq!(cmd(&hub, ID, ThreadCommand::Stop, "local", None).await.status, AckStatus::Accepted);
+    assert_eq!(cmd(&hub, ID, steer("later"), "local", None).await.status, AckStatus::Accepted);
+    let snap = hub.snapshot(ID).await.unwrap().unwrap();
+    assert_eq!(snap.state.queue.len(), 1);
+    assert_eq!(snap.state.queue[0].text, "later");
+    assert_eq!(effects(&rec).await, [Effect::Cancel], "nothing is written to the stopping process");
+}
+
+#[tokio::test]
+async fn steer_with_no_text_is_rejected() {
+    let (hub, _db, _sink, _dir) = setup().await;
+    feed(&hub, vec![td("busy")]);
+    assert_eq!(cmd(&hub, ID, steer("  "), "local", None).await.status, AckStatus::Rejected);
+}
+
 #[tokio::test]
 async fn reconcile_tail_only() {
     let (hub, _db, _sink, _dir) = setup().await;

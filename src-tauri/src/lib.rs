@@ -1124,6 +1124,7 @@ pub fn run() {
             domains::agents::agents_start_run,
             domains::agents::agents_resume_session,
             domains::agents::agents_send_user,
+            domains::agents::agents_steer_user,
             domains::agents::agents_remove_queued,
             domains::agents::agents_decide_permission,
             domains::agents::agents_interrupt,

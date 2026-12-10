@@ -97,6 +97,9 @@ impl AgentBackend for ClaudeCodeBackend {
                 PermissionModeOption::new("plan", "Plan", "Read and plan, change nothing", false),
             ],
             model_switch: true,
+            // Measured on the CLI (2.1.333): a user line written to stdin mid-turn is folded
+            // into the running turn (one `result`), not run as a second turn.
+            steer: true,
             efforts: [
                 ("low", "Low"),
                 ("medium", "Medium"),
@@ -885,7 +888,7 @@ mod tests {
         let modes: Vec<_> = caps.permission_modes.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(modes, ["manual", "acceptEdits", "plan"], "the default comes first");
         assert!(!caps.offers_mode("bypassPermissions"));
-        assert!(caps.model_switch && caps.queue && caps.end_run);
+        assert!(caps.model_switch && caps.queue && caps.end_run && caps.steer);
         assert!(!caps.agent_modes && !caps.agent_changes && !caps.edit_rerun);
         let efforts: Vec<_> = caps.efforts.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max"]);

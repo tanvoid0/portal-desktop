@@ -208,7 +208,8 @@
     }
   }
 
-  async function send() {
+  /** `steer`: into the turn that is running now, not behind it (the other key of a running thread). */
+  async function send(steer = false) {
     const id = sessionId;
     const text = draft.trim();
     if (!id || !text) return;
@@ -217,6 +218,8 @@
       if (ended) {
         const newId = await agentRuns.resume(id, text);
         onStarted(newId);
+      } else if (steer) {
+        await agentRuns.steerUser(id, text);
       } else {
         await agentRuns.sendUser(id, text);
       }
@@ -362,7 +365,8 @@
     <div class="shrink-0 bg-gradient-to-t from-background via-background to-transparent pt-2">
       <CoderComposer
         bind:value={draft}
-        onSend={send}
+        onSend={() => send()}
+        onSteer={caps.steer && !ended ? () => send(true) : undefined}
         onStop={() => sessionId && void agentRuns.interrupt(sessionId)}
         placeholder={ended ? 'Send a message to resume…' : 'Send a follow-up…'}
         {running}

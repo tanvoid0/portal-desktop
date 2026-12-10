@@ -244,6 +244,10 @@ class AgentRunsState {
     return agentsApi.sendUser(sessionId, text);
   }
 
+  steerUser(sessionId: string, text: string): Promise<void> {
+    return agentsApi.steerUser(sessionId, text);
+  }
+
   removeQueued(sessionId: string, queueId: string): Promise<void> {
     return agentsApi.removeQueued(sessionId, queueId);
   }

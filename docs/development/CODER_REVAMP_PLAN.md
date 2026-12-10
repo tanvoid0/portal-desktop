@@ -157,7 +157,21 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     lists a key only where it does something on that page (Shift+Tab with the mode chip, `@` with a
     folder, `/` with something to list, the model and permission shortcuts through
     `shortcutBus.canPerform`); the full line is the tooltip, for a window too narrow to show it.
-  - Left: Steer, attachments, diff-line review comments, thinking blocks and usage display.
+  - Steer (`ThreadCommand::Steer`, `Effect::Steer`, `AgentRunService::steer_user`, RPC
+    `agents_steer_user`): with a turn running, the message goes into the log at once (no queue
+    entry, no new turn) and `Effect::Steer` writes it to the CLI's stdin. It is behind a new
+    `ProviderCapabilities.steer`, on for Claude Code only, and `steer_user` refuses a provider
+    without it before anything is logged; with no turn open it is a plain send, and while a stop is
+    pending it queues (the turn is ending, and a line written to a dying process could open a turn
+    the log does not know of). A write the process does not take closes the turn with the error
+    (the same path as a failed `StartTurn`). The composer's second key is Ctrl/Cmd+Shift+Enter, and
+    a bolt button beside Queue, shown while a turn runs and the thread's provider has `steer`
+    (`AIComposerShell` `onSteer`, passed by `AgentSessionPanel`); Ctrl+Enter still queues.
+    **Measured on Claude Code 2.1.333:** a `user` line written to stdin while a Bash tool call is
+    running is folded into that turn (one `result`, the final reply followed it), not run as a
+    second turn, so the hub's turn state stays right. Codex has `turn/steer` and Cursor and
+    Antigravity refuse mid-turn input; none of them is wired.
+  - Left: attachments, diff-line review comments, thinking blocks and usage display.
 - **Phase 6:** nothing built yet. There is no `agents/acp.rs`.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the
@@ -396,6 +410,7 @@ producers of the same events is what slows changes down.
 - Codex `turn/start` per-turn overrides: verify.
 - Checkpoint cost on large repos (`git add -A` into a temp index walks the tree): measure on the
   biggest project; skip large untracked files past a size cap if needed.
-- Steer on Claude: a user line sent mid-turn may just queue inside the CLI; check.
+- ~~Steer on Claude: a user line sent mid-turn may just queue inside the CLI; check.~~ Checked
+  (2026-12-10, CLI 2.1.333): it joins the running turn. See Phase 5.
 - Neither app was looked at visually for this plan. It comes from our code and T3 Code's docs and
   source, not from screenshots.

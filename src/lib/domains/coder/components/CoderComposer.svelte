@@ -99,6 +99,9 @@
     /** Whether a message sent mid-run queues behind it (else it goes straight to the run). */
     queue?: boolean;
 
+    /** Send into the turn that runs now, where the provider takes it (the queue's other key). */
+    onSteer?: () => void;
+
     /** Whether a `/` also lists Claude's custom commands and skills (a Claude Code thread, which expands them). */
     claudeCommands?: boolean;
 
@@ -162,6 +165,8 @@
     queuedMessages = [],
 
     queue = true,
+
+    onSteer,
 
     claudeCommands = false,
     cliCommands = [],
@@ -246,6 +251,7 @@
   const hintsText = $derived(
     hintsLine(
       composerHints({
+        steer: running && !!onSteer,
         cycleMode: !!agentMode && !!onAgentModeChange,
         mention: !!workspaceRoot.trim(),
         commands: hasCommands,
@@ -408,6 +414,7 @@
 <AIComposerShell
   bind:value
   {onSend}
+  {onSteer}
   {onStop}
   placeholder={followUpPlaceholder}
   {disabled}

@@ -3127,6 +3127,9 @@ impl ThreadEffects for CoderService {
                 }
                 self.start_turn(thread_id, trigger, text, &actor).await
             }
+            // The Portal engine's turn takes nothing mid-run, and `steer_user` refuses a thread
+            // that is not a CLI run before the command reaches the hub.
+            Effect::Steer { .. } => Err("a Portal thread cannot take a message while it works".into()),
             Effect::ResolveApproval { call_id, allow, remember, edited_pattern, edited_command } => {
                 self.approve_run(thread_id, call_id, allow, remember, edited_pattern, edited_command, true).await
             }

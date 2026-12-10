@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { composerHints, hintsLine, type ComposerHintContext } from './composerHints';
 
 const none: ComposerHintContext = {
+  steer: false,
   cycleMode: false,
   mention: false,
   commands: false,
@@ -16,6 +17,7 @@ describe('composerHints', () => {
 
   it('lists every hint, in reading order, when the page can do all of them', () => {
     const all: ComposerHintContext = {
+      steer: true,
       cycleMode: true,
       mention: true,
       commands: true,
@@ -23,9 +25,16 @@ describe('composerHints', () => {
       permission: true,
     };
     expect(hintsLine(composerHints(all, false))).toBe(
-      'Ctrl+Enter send · Shift+Tab cycle mode · @ mention a file · / commands · ' +
-        'Ctrl+Shift+M model · Ctrl+Shift+P permissions'
+      'Ctrl+Enter send · Ctrl+Shift+Enter steer · Shift+Tab cycle mode · @ mention a file · ' +
+        '/ commands · Ctrl+Shift+M model · Ctrl+Shift+P permissions'
     );
+  });
+
+  it('offers steer only while a turn runs on a provider that takes it', () => {
+    expect(hintsLine(composerHints({ ...none, steer: true }, false))).toBe(
+      'Ctrl+Enter send · Ctrl+Shift+Enter steer'
+    );
+    expect(hintsLine(composerHints(none, false))).not.toContain('steer');
   });
 
   it('adds only the pickers the page has', () => {

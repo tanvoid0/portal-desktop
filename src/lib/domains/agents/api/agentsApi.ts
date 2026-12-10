@@ -62,6 +62,14 @@ export const agentsApi = {
     return invokeClient.post<void>('agents_send_user', { runId, text, commandId: commandId() });
   },
 
+  /**
+   * A message into the turn that is running, instead of queueing behind it. Only for a provider
+   * whose capabilities say `steer`; any other refuses.
+   */
+  steerUser(runId: string, text: string): Promise<void> {
+    return invokeClient.post<void>('agents_steer_user', { runId, text, commandId: commandId() });
+  },
+
   /** Drops a message from the hub's queue; an unknown id is an error. */
   removeQueued(runId: string, queueId: string): Promise<void> {
     return invokeClient.post<void>('agents_remove_queued', {

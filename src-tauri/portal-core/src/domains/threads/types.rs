@@ -327,6 +327,11 @@ pub enum ThreadCommand {
     Create(ThreadMeta),
     // Client intents.
     Send { text: String },
+    /// Like `Send`, but a message sent while a turn runs joins that turn now instead of
+    /// queueing behind it. Only for a provider whose `ProviderCapabilities.steer` is set
+    /// (the caller checks); with no turn open it is a plain `Send`, and while a stop is
+    /// pending it queues, as the turn is about to end.
+    Steer { text: String },
     RemoveQueued { queue_id: String },
     EditMessage { index: usize, text: String },
     Retry,
@@ -364,6 +369,8 @@ pub enum ThreadCommand {
 pub enum Effect {
     /// `actor` is whoever sent the message (for a drained one, its original sender).
     StartTurn { trigger: TurnTrigger, text: String, actor: String },
+    /// Hand `text` to the turn that is running; it is already in the log.
+    Steer { text: String },
     Cancel,
     ResolveApproval {
         call_id: String,

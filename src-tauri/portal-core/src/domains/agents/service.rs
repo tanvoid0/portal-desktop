@@ -790,6 +790,21 @@ impl AgentRunService {
         Ok(run_id.to_string())
     }
 
+    /// A message into the turn that is running now, for a provider whose capabilities say it
+    /// takes one (`steer`); the others refuse, and the caller queues instead. With no turn
+    /// running it is a plain `send_user`. Returns the run id.
+    pub async fn steer_user(self: &Arc<Self>, run_id: &str, text: String, actor: &str, command_id: Option<String>) -> Result<String, String> {
+        if !self.is_live(run_id).await {
+            return self.send_user(run_id, text, actor, command_id).await;
+        }
+        let (_, caps) = self.session_row(run_id).await?;
+        if !caps.steer {
+            return Err("this provider cannot take a message while it works; queue it instead".into());
+        }
+        self.command(run_id, ThreadCommand::Steer { text }, actor, command_id).await?;
+        Ok(run_id.to_string())
+    }
+
     /// Drop a queued (not yet started) message.
     pub async fn remove_queued(&self, run_id: &str, queue_id: String, actor: &str, command_id: Option<String>) -> Result<(), String> {
         self.command(run_id, ThreadCommand::RemoveQueued { queue_id }, actor, command_id).await
@@ -1528,10 +1543,15 @@ fn accepted(ack: CommandAck) -> Result<(), String> {
 #[async_trait::async_trait]
 impl ThreadEffects for Arc<AgentRunService> {
     async fn run(&self, thread_id: &str, effect: Effect) {
-        let starts_turn = matches!(effect, Effect::StartTurn { .. });
+        // Both put a message in the log that only the process can answer.
+        let delivers = matches!(effect, Effect::StartTurn { .. } | Effect::Steer { .. });
         let result = match effect {
             // The turn is already in the log; deliver it, resuming a finished run.
             Effect::StartTurn { text, .. } if self.is_live(thread_id).await => self.send_live(thread_id, text).await,
+            // The message joins the turn the process is running; a process that is gone has no
+            // turn to join, and resuming it here would start a second one the log did not open.
+            Effect::Steer { text } if self.is_live(thread_id).await => self.send_live(thread_id, text).await,
+            Effect::Steer { .. } => Err("the run ended before it took the message".into()),
             // A Stop landing while this is still starting the process finds no run and is
             // lost; a second Stop works once the entry is inserted.
             Effect::StartTurn { text, .. } => self.resume_session(thread_id, text, None).await.map(|_| ()),
@@ -1550,8 +1570,9 @@ impl ThreadEffects for Arc<AgentRunService> {
         };
         if let Err(e) = result {
             eprintln!("agents: effect for {thread_id} failed: {e}");
-            // Else the turn the log opened would wait on a process that never started.
-            if let (Some(hub), true) = (self.thread_hub.get(), starts_turn) {
+            // Else the turn the log opened would wait on a process that never started (or
+            // never took the message, which a steer's sender could not otherwise tell).
+            if let (Some(hub), true) = (self.thread_hub.get(), delivers) {
                 hub.submit(thread_id, ThreadCommand::Provider(AgentEvent::TurnDone { final_text: Some(e), is_error: true }));
             }
         }
@@ -2146,6 +2167,59 @@ mod tests {
         let texts: Vec<_> = snap.messages.iter().map(|m| m.content.clone().unwrap_or_default()).collect();
         assert_eq!(texts, ["a"], "the removed message never started");
         let _ = calls;
+    }
+
+    /// During a turn a steer reaches the process at once and is in the log once, with
+    /// nothing queued; with no turn open it is a plain send.
+    #[tokio::test]
+    async fn steer_reaches_a_running_turn_once() {
+        let (svc, hub, calls, _dir) = hub_service().await;
+        svc.steer_user("run-1", "a".into(), "local", None).await.unwrap();
+        feed(&hub, vec![AgentEvent::Message { role: "assistant".into(), text: "on it".into(), parent_tool_use_id: None }]);
+        svc.steer_user("run-1", "b".into(), "local", None).await.unwrap();
+        until(|| calls.lock().unwrap().sent == ["a", "b"]).await;
+        let snap = hub.snapshot("run-1").await.unwrap().unwrap();
+        assert!(snap.state.queue.is_empty(), "joined the turn, did not wait behind it");
+        assert_eq!(snap.state.turns, 1);
+        let texts: Vec<_> = snap.messages.iter().map(|m| m.content.clone().unwrap_or_default()).collect();
+        assert_eq!(texts, ["a", "on it", "b"], "in the order it was said, once");
+    }
+
+    /// A provider that cannot take input mid-turn refuses before anything is logged or written.
+    #[tokio::test]
+    async fn steer_is_refused_where_the_provider_cannot_take_it() {
+        let (svc, hub, calls, _dir) = hub_service().await;
+        svc.db
+            .get_connection()
+            .execute_unprepared("UPDATE agent_sessions SET backend_id = 'cursor' WHERE id = 'run-1'")
+            .await
+            .unwrap();
+        svc.send_user("run-1", "a".into(), "local", None).await.unwrap();
+        let err = svc.steer_user("run-1", "b".into(), "local", None).await.unwrap_err();
+        assert!(err.contains("cannot take a message"), "got: {err}");
+        let snap = hub.snapshot("run-1").await.unwrap().unwrap();
+        assert!(snap.state.queue.is_empty());
+        assert_eq!(snap.messages.len(), 1, "only the first message is in the log");
+        assert_eq!(calls.lock().unwrap().sent, ["a"]);
+    }
+
+    /// A steer the process does not take ends the turn in the log, so it shows on screen.
+    #[tokio::test]
+    async fn a_steer_the_process_refuses_closes_the_turn() {
+        use crate::domains::threads::ThreadStatus;
+        let (svc, hub, calls, _dir) = hub_service().await;
+        svc.send_user("run-1", "a".into(), "local", None).await.unwrap();
+        calls.lock().unwrap().fail_send = true;
+        svc.steer_user("run-1", "b".into(), "local", None).await.unwrap();
+        for _ in 0..200 {
+            if hub.snapshot("run-1").await.unwrap().unwrap().state.status == ThreadStatus::Error {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let snap = hub.snapshot("run-1").await.unwrap().unwrap();
+        assert_eq!(snap.state.status, ThreadStatus::Error);
+        assert_eq!(calls.lock().unwrap().sent, ["a"]);
     }
 
     /// A mode or model the backend refused, or never offers, must not reach the log.

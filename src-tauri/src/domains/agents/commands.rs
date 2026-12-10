@@ -129,6 +129,20 @@ pub async fn agents_send_user(
     Ok(())
 }
 
+/// A message into the turn that is running (a provider whose capabilities have `steer`),
+/// instead of queueing behind it.
+#[portal_rpc_macro::rpc(cap = "agents.exec")]
+pub async fn agents_steer_user(
+    caller: Caller,
+    service: State<'_, Arc<AgentRunService>>,
+    run_id: String,
+    text: String,
+    command_id: Option<String>,
+) -> Result<(), String> {
+    service.inner().steer_user(&run_id, text, &caller.actor(), command_id).await?;
+    Ok(())
+}
+
 #[portal_rpc_macro::rpc(cap = "agents.exec")]
 pub async fn agents_remove_queued(
     caller: Caller,
