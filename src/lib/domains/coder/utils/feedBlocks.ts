@@ -1,6 +1,7 @@
 import type { ChatMessage, ToolCall } from '../types.js';
 import { getToolResultStatus } from './toolCallDisplay.js';
 import { normalizeTool } from './toolKinds.js';
+import type { ProviderSwitch } from '$lib/domains/threads/utils/reducer';
 
 /** One phrase in a grouped activity summary, e.g. "Running" + " a command". */
 export type ActivitySummaryPart = {
@@ -45,6 +46,15 @@ export type FeedBlock =
       messageIndex: number;
       call: ToolCall;
       result: string | null;
+    }
+  /** The thread moved to another provider here; not a message, so it comes from `switches`. */
+  | {
+      kind: 'switch';
+      /** Position in the thread's `switches`: the key, as two can share a message index. */
+      index: number;
+      from: string;
+      to: string;
+      model: string | null;
     };
 
 type ToolBucket = {
@@ -270,15 +280,27 @@ function groupConsecutiveTools(blocks: FeedBlock[]): FeedBlock[] {
   return result;
 }
 
-/** Flatten a transcript into Cursor-style chronological blocks. */
+/**
+ * Flatten a transcript into Cursor-style chronological blocks. `switches` (oldest first) land
+ * before the message that was next when they happened, or at the end for one past the last.
+ */
 export function buildFeedBlocks(
   messages: ChatMessage[],
-  resultsById: Map<string, string>
+  resultsById: Map<string, string>,
+  switches: readonly ProviderSwitch[] = []
 ): FeedBlock[] {
   const blocks: FeedBlock[] = [];
   let lastUserTimestamp: number | null = null;
+  let nextSwitch = 0;
+  const markSwitches = (before: number) => {
+    for (; nextSwitch < switches.length && switches[nextSwitch].at <= before; nextSwitch++) {
+      const { from, to, model } = switches[nextSwitch];
+      blocks.push({ kind: 'switch', index: nextSwitch, from, to, model });
+    }
+  };
 
   for (let i = 0; i < messages.length; i++) {
+    markSwitches(i);
     const message = messages[i];
     if (message.role === 'system' || message.role === 'tool') continue;
 
@@ -334,6 +356,7 @@ export function buildFeedBlocks(
       }
     }
   }
+  markSwitches(Infinity);
 
   return groupConsecutiveTools(blocks);
 }
@@ -365,6 +388,9 @@ export function filterFeedBlocks(blocks: FeedBlock[], verbosity: FeedVerbosity):
     switch (block.kind) {
       case 'user':
       case 'assistant':
+        return true;
+      // Where the conversation changed hands: shown at every level, like an error.
+      case 'switch':
         return true;
       // The narration between tool calls: Zen keeps the messages and drops it.
       case 'thought':

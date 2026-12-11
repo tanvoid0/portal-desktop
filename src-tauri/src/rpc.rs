@@ -629,6 +629,7 @@ b",
         assert_eq!(capability("agents_custom_models"), Some("agents"));
         assert_eq!(capability("agents_set_custom_models"), Some("agents.exec"));
         assert_eq!(capability("agents_start_run"), Some("agents.exec"));
+        assert_eq!(capability("agents_switch_provider"), Some("agents.exec"));
         assert_eq!(capability("agents_list_sessions"), Some("agents.history"));
         assert_eq!(capability("get_pipelines"), Some("pipelines"));
         assert_eq!(capability("execute_pipeline"), Some("terminal.exec"));

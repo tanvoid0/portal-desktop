@@ -265,6 +265,13 @@ class AgentRunsState {
     this.invalidateSessions();
   }
 
+  async switchProvider(sessionId: string, backendId: string, model: string | null): Promise<void> {
+    await agentsApi.switchProvider(sessionId, backendId, model);
+    this.invalidateSessions();
+    // The sidebar rows name the provider too, and the panel follows the row's.
+    void queryClient.invalidateQueries({ queryKey: queryKeys.threads.list });
+  }
+
   setEffort(sessionId: string, effort: string | null): Promise<void> {
     return agentsApi.setEffort(sessionId, effort);
   }

@@ -27,6 +27,13 @@
   import { agentBackendsQuery, agentSessionQuery } from '../queries/agentsQueries.js';
   import { groupSessionsByProject } from '../utils/groupSessions.js';
   import {
+    canSwitchProvider,
+    offersSwitch,
+    providerLabel,
+    switchConfirmMessage,
+    switchTargets,
+  } from '../utils/switchProvider.js';
+  import {
     contextUsageOf,
     formatThinkingLine,
     limitsDetail,
@@ -36,6 +43,9 @@
   import { createProjectsQuery } from '$lib/domains/projects/queries/projectQueries';
   import { createTaskQuery } from '$lib/domains/tasks/queries/taskQueries';
   import { toast } from '$lib/utils/toast';
+  import { confirmAction } from '$lib/utils/confirm';
+  import { logger } from '$lib/domains/shared/services/logger';
+  import { sessionPath } from '$lib/config/agents-tabs';
   import { getErrorMessage } from '$lib/utils/errorMessage';
   import { canSaveAttachments } from '$lib/domains/coder/utils/attachment.js';
   import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
@@ -123,6 +133,10 @@
   const thread = $derived(sessionId ? threadStore.view(sessionId) : null);
   // A pending approval pauses the turn: `running` stays false so its buttons are live (QA-110).
   const running = $derived(thread?.status === 'running');
+  // The open thread can move to another installed backend, between turns only.
+  const switchProviders = $derived(switchTargets(backendsQuery.data ?? [], backendId));
+  const offersProviders = $derived(offersSwitch(switchProviders, backendId));
+  const canSwitch = $derived(canSwitchProvider(thread));
   const detail = $derived(sessionDetailQuery.data ?? null);
   const title = $derived(detail?.session.title || detail?.session.backend_id || 'Session');
   const ended = $derived(!!sessionId && agentRuns.isEnded(sessionId));
@@ -227,6 +241,35 @@
     } finally {
       switching = false;
     }
+  }
+
+  // This backend's model changes in place; another backend takes the thread over, after a confirm.
+  async function pickForThread(c: ModelChoice) {
+    if (c.provider === backendId) return switchTo((id) => agentRuns.setModel(id, c.model));
+    const id = sessionId;
+    if (!id) return;
+    const name = providerLabel(backendsQuery.data ?? [], c.provider);
+    const ok = await confirmAction(switchConfirmMessage(name), `Continue on ${name}?`, {
+      confirmLabel: `Continue on ${name}`,
+      destructive: false,
+    });
+    if (!ok) return;
+    switching = true;
+    try {
+      await agentRuns.switchProvider(id, c.provider, c.model);
+    } catch (e) {
+      logger.warn('Switching the thread to another provider failed', {
+        error: e,
+        threadId: id,
+        to: c.provider,
+      });
+      toast.error(`Could not continue on ${name}`, getErrorMessage(e, 'The request failed'));
+      return;
+    } finally {
+      switching = false;
+    }
+    // The page is keyed by provider: this link remounts it on the new backend's.
+    await goto(sessionPath(c.provider, id), { replaceState: true });
   }
 
   async function removeQueued(index: number) {
@@ -382,6 +425,7 @@
         <PageContainer variant="chat" class="space-y-3 py-4">
           <CoderFeed
             messages={thread?.messages ?? []}
+            switches={thread?.switches ?? []}
             streamingText={thread?.streamingText ?? ''}
             {running}
             error={thread?.error}
@@ -432,12 +476,14 @@
           class="pt-0"
         >
           {#snippet model()}
-            {#if caps.model_switch && thread}
+            {#if (caps.model_switch || offersProviders) && thread}
               <ProviderModelPicker
                 value={{ provider: backendId, llmProvider: null, model: thread.meta.model }}
-                providers={[]}
+                providers={switchProviders}
+                showModel={caps.model_switch}
                 disabled={switching}
-                onPick={(c) => switchTo((id) => agentRuns.setModel(id, c.model))}
+                providersDisabled={!canSwitch}
+                onPick={pickForThread}
               />
             {/if}
             {#if thread}

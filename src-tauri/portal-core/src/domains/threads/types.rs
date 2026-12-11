@@ -147,6 +147,16 @@ pub enum ThreadEvent {
         model: Option<String>,
         llm_provider: Option<String>,
     },
+    /// The thread moved to another agent backend. The messages stay; the new backend has no
+    /// session yet and no memory of them, so its first turn carries a transcript.
+    ProviderSwitched {
+        /// The backend id the thread was on.
+        from: String,
+        /// The backend id it is on now.
+        to: String,
+        /// The model picked on `to`; `None` = its default.
+        model: Option<String>,
+    },
     /// An id from the provider's `ProviderCapabilities::permission_modes`.
     PermissionModeSet {
         mode: String,
@@ -296,6 +306,10 @@ pub struct ThreadState {
     pub recently_resolved: Vec<ResolvedCall>,
     pub error: Option<String>,
     pub backend_session_id: Option<String>,
+    /// Set by `ProviderSwitched` to the backend id the conversation was held on, until the new
+    /// backend reports its session (`SessionLinked`): whatever starts it next has to carry the
+    /// earlier messages as a transcript, as the backend has none of them.
+    pub handoff_from: Option<String>,
     /// `None` until the provider reports one or a client picks one: its default.
     pub permission_mode: Option<String>,
     /// `None` = the provider's default.
@@ -323,6 +337,10 @@ impl ThreadState {
     /// A turn is open while running or parked on an approval.
     pub fn turn_open(&self) -> bool {
         matches!(self.status, ThreadStatus::Running | ThreadStatus::Waiting)
+    }
+    /// No turn is open and nothing waits on an answer: the thread can change backend.
+    pub fn at_rest(&self) -> bool {
+        !self.turn_open() && self.approvals.is_empty() && self.host_requests.is_empty()
     }
 }
 
@@ -373,6 +391,8 @@ pub enum ThreadCommand {
     },
     ResolveHost { call_id: String, result: Value },
     SetModel { model: Option<String>, llm_provider: Option<String> },
+    /// Move an idle thread to another agent backend (`provider` is its id); same thread id.
+    SwitchProvider { provider: String, model: Option<String> },
     SetPermissionMode { mode: String },
     SetEffort { effort: Option<String> },
     // Producer inputs.

@@ -112,6 +112,100 @@ it('follows the turn stats and plan limits, the window kept when a turn does not
   });
 });
 
+describe('provider_switched', () => {
+  const at = { thread_id: 't', provider: 'claude-code', at: '', actor: 'local' };
+  const frame = (seq: number, event: ThreadEventFrame['event']): ThreadEventFrame => ({
+    ...at,
+    seq,
+    event,
+  });
+  const message = (role: string, content: string) => ({ role, content });
+
+  /** A claude-code thread with a conversation, a session, a mode, an effort, commands and a context fill. */
+  const talked = () =>
+    fold([
+      frame(1, {
+        type: 'created',
+        provider: 'claude-code',
+        model: 'sonnet',
+        llm_provider: null,
+        workspace_root: 'D:/p',
+        project_id: null,
+        kind: 'agent',
+        title: 'T',
+      }),
+      frame(2, { type: 'message_appended', message: message('user', 'hi') }),
+      frame(3, { type: 'message_appended', message: message('assistant', 'hello') }),
+      frame(4, { type: 'session_linked', backend_session_id: 'sess' }),
+      frame(5, { type: 'permission_mode_set', mode: 'plan' }),
+      frame(6, { type: 'effort_set', effort: 'high' }),
+      frame(7, { type: 'slash_commands_set', names: ['compact'] }),
+      frame(8, {
+        type: 'turn_stats_updated',
+        thinking_tokens: 5,
+        context_tokens: 46_000,
+        context_window: 200_000,
+      }),
+      frame(9, {
+        type: 'rate_limits_updated',
+        windows: [{ name: 'five_hour', utilization: 0.11, resets_at: 1_796_937_600, status: 'ok' }],
+      }),
+    ]);
+  const switched = (seq: number, from: string, to: string, model: string | null) =>
+    frame(seq, { type: 'provider_switched', from, to, model });
+
+  it('moves the thread to the new provider and drops what belonged to the old session', () => {
+    const before = talked();
+    const after = applyEvent(before, switched(10, 'claude-code', 'antigravity', 'gemini-x'))!;
+    expect(after.meta).toEqual({ ...before.meta, provider: 'antigravity', model: 'gemini-x' });
+    expect(after.backendSessionId).toBeNull();
+    expect(after.permissionMode).toBeNull();
+    expect(after.effort).toBeNull();
+    expect(after.slashCommands).toEqual([]);
+    // The conversation, the status and the usage (context ring, plan limits) are the thread's.
+    expect(after.messages).toBe(before.messages);
+    expect(after.status).toBe('idle');
+    expect(after.usage).toEqual(before.usage);
+    expect(after.usage.rate_limits).toHaveLength(1);
+    expect(after.seq).toBe(10);
+  });
+
+  it('takes the provider own default model when none is named', () => {
+    const after = applyEvent(talked(), switched(10, 'claude-code', 'cursor', null))!;
+    expect(after.meta.model).toBeNull();
+  });
+
+  it('records where in the conversation it happened, oldest first', () => {
+    const first = applyEvent(talked(), switched(10, 'claude-code', 'antigravity', null))!;
+    expect(first.switches).toEqual([
+      { at: 2, from: 'claude-code', to: 'antigravity', model: null },
+    ]);
+    const more = applyEvent(
+      first,
+      frame(11, { type: 'message_appended', message: message('user', 'next') })
+    )!;
+    const second = applyEvent(more, switched(12, 'antigravity', 'cursor', 'auto'))!;
+    expect(second.switches.map((s) => [s.at, s.to])).toEqual([
+      [2, 'antigravity'],
+      [3, 'cursor'],
+    ]);
+  });
+
+  it('leaves the earlier view untouched', () => {
+    const before = talked();
+    applyEvent(before, switched(10, 'claude-code', 'antigravity', null));
+    expect(before.meta.provider).toBe('claude-code');
+    expect(before.switches).toEqual([]);
+  });
+
+  it('a snapshot carries no switches, so a resnapshot is given the ones the view held', () => {
+    const { snapshot } = claudeRun as unknown as Fixture;
+    expect(fromSnapshot(snapshot).switches).toEqual([]);
+    const held = [{ at: 1, from: 'claude-code', to: 'antigravity', model: null }];
+    expect(fromSnapshot(snapshot, held).switches).toBe(held);
+  });
+});
+
 describe.each([
   ['claude run', claudeRun as unknown as Fixture],
   ['portal turn', portalTurn as unknown as Fixture],

@@ -15,6 +15,7 @@ pub mod cursor;
 pub mod custom_models;
 pub mod entities;
 pub mod events;
+pub mod handoff;
 pub mod process;
 pub mod service;
 pub mod transcripts;

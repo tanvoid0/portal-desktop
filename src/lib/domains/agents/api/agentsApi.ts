@@ -119,6 +119,19 @@ export const agentsApi = {
     return invokeClient.post<void>('agents_set_model', { runId, model, commandId: commandId() });
   },
 
+  /**
+   * Moves an idle thread to another backend, same id, messages kept; `null` model = that
+   * backend's default. Rejects while a turn runs or waits on an answer, and for `portal`.
+   */
+  switchProvider(runId: string, backendId: string, model: string | null): Promise<void> {
+    return invokeClient.post<void>('agents_switch_provider', {
+      runId,
+      backendId,
+      model,
+      commandId: commandId(),
+    });
+  },
+
   /** `null` = the provider's default effort. Rejects when the model has no such level. */
   setEffort(runId: string, effort: string | null): Promise<void> {
     return invokeClient.post<void>('agents_set_effort', { runId, effort, commandId: commandId() });

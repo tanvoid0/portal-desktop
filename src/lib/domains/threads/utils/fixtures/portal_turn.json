@@ -385,6 +385,7 @@
       ],
       "error": "boom",
       "backend_session_id": null,
+      "handoff_from": null,
       "permission_mode": null,
       "effort": "high",
       "slash_commands": [],

@@ -22,6 +22,14 @@ const RECENTLY_RESOLVED = 32;
 /** Mirrors `CHECKPOINTS` in types.rs. */
 const CHECKPOINTS = 20;
 
+/** One mid-thread move to another provider; `at` is how many messages the thread held then. */
+export interface ProviderSwitch {
+  at: number;
+  from: string;
+  to: string;
+  model: string | null;
+}
+
 export interface ThreadView {
   meta: ThreadMeta;
   messages: ChatMessage[];
@@ -50,6 +58,11 @@ export interface ThreadView {
   turns: number;
   /** Oldest first. A turn that could not be checkpointed is missing. */
   checkpoints: TurnCheckpoint[];
+  /**
+   * Where the thread moved to another provider, oldest first. Folded from the live events:
+   * a snapshot carries no history, so `threadStore` carries it across a resnapshot.
+   */
+  switches: ProviderSwitch[];
   /** Live-only, from heartbeat frames. */
   waitingSeconds: number;
   canRetry: boolean;
@@ -102,13 +115,15 @@ export function emptyView(): ThreadView {
     slashCommands: [],
     turns: 0,
     checkpoints: [],
+    switches: [],
     waitingSeconds: 0,
     canRetry: false,
     seq: 0,
   };
 }
 
-export function fromSnapshot(s: ThreadSnapshot): ThreadView {
+/** `switches`: a snapshot holds no switch history, so a resnapshot passes what the live view had. */
+export function fromSnapshot(s: ThreadSnapshot, switches: ProviderSwitch[] = []): ThreadView {
   const st = s.state;
   return withRetry({
     meta: st.meta,
@@ -132,6 +147,7 @@ export function fromSnapshot(s: ThreadSnapshot): ThreadView {
     slashCommands: st.slash_commands,
     turns: st.turns,
     checkpoints: st.checkpoints,
+    switches,
     waitingSeconds: s.waited_seconds,
     canRetry: false,
     seq: s.seq,
@@ -229,6 +245,19 @@ export function applyEvent(v: ThreadView, f: ThreadEventFrame): ThreadView | nul
       break;
     case 'model_set':
       n.meta = { ...v.meta, model: e.model, llm_provider: e.llm_provider };
+      break;
+    case 'provider_switched':
+      // The messages stay; what belonged to the old backend's session goes (apply.rs). Usage
+      // (context ring, plan limits) is left alone, as the Rust fold does.
+      n.meta = { ...v.meta, provider: e.to, model: e.model };
+      n.backendSessionId = null;
+      n.permissionMode = null;
+      n.effort = null;
+      n.slashCommands = [];
+      n.switches = [
+        ...v.switches,
+        { at: v.messages.length, from: e.from, to: e.to, model: e.model },
+      ];
       break;
     case 'permission_mode_set':
       n.permissionMode = e.mode;

@@ -4,6 +4,7 @@ import {
   buildFeedBlocks,
   filterFeedBlocks,
   isFeedVerbosity,
+  type FeedBlock,
 } from './feedBlocks.js';
 import type { ChatMessage, ToolCall } from '../types.js';
 
@@ -78,6 +79,77 @@ describe('buildActivitySummary', () => {
   });
 });
 
+describe('buildFeedBlocks switches', () => {
+  const say = (role: string, content: string): ChatMessage => ({ role, content });
+  const move = (at: number, from: string, to: string, model: string | null = null) => ({
+    at,
+    from,
+    to,
+    model,
+  });
+  const talk = [
+    say('user', 'one'),
+    say('assistant', 'a'),
+    say('user', 'two'),
+    say('assistant', 'b'),
+  ];
+  /** The block kinds with the switch's target, to read the order off. */
+  const order = (blocks: FeedBlock[]) =>
+    blocks.map((b) => (b.kind === 'switch' ? `switch>${b.to}` : b.kind));
+
+  it('puts the marker before the message that came next', () => {
+    expect(
+      order(buildFeedBlocks(talk, new Map(), [move(2, 'claude-code', 'antigravity')]))
+    ).toEqual(['user', 'assistant', 'switch>antigravity', 'user', 'assistant']);
+  });
+
+  it('puts a switch at the very start or the very end where the thread was empty or full', () => {
+    const blocks = buildFeedBlocks(talk, new Map(), [
+      move(0, 'a', 'b'),
+      move(4, 'b', 'c'),
+      move(9, 'c', 'd'),
+    ]);
+    expect(order(blocks)).toEqual([
+      'switch>b',
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+      'switch>c',
+      'switch>d',
+    ]);
+  });
+
+  it('keeps switches made one after the other in order, each with its own key', () => {
+    const blocks = buildFeedBlocks(talk, new Map(), [move(2, 'a', 'b'), move(2, 'b', 'c', 'm')]);
+    const marks = blocks.filter((b) => b.kind === 'switch');
+    expect(marks).toEqual([
+      { kind: 'switch', index: 0, from: 'a', to: 'b', model: null },
+      { kind: 'switch', index: 1, from: 'b', to: 'c', model: 'm' },
+    ]);
+    expect(order(blocks).slice(2, 4)).toEqual(['switch>b', 'switch>c']);
+  });
+
+  it('shows no marker for a thread that never switched', () => {
+    expect(buildFeedBlocks(talk, new Map()).some((b) => b.kind === 'switch')).toBe(false);
+  });
+
+  it('counts the skipped system and tool messages in the position', () => {
+    const withTool = [
+      say('user', 'one'),
+      say('assistant', 'a'),
+      say('tool', 'result'),
+      say('user', 'two'),
+    ];
+    expect(order(buildFeedBlocks(withTool, new Map(), [move(3, 'a', 'b')]))).toEqual([
+      'user',
+      'assistant',
+      'switch>b',
+      'user',
+    ]);
+  });
+});
+
 describe('filterFeedBlocks', () => {
   const tc = (id: string, name: string): ToolCall => ({
     id,
@@ -145,6 +217,21 @@ describe('filterFeedBlocks', () => {
     const kept = filterFeedBlocks(blocks, 'zen');
     const toolNames = kept.flatMap((b) => (b.kind === 'tool' ? [b.call.function.name] : []));
     expect(toolNames).toEqual(['run_command', 'ask_user']);
+  });
+
+  it('keeps a provider switch at every level', () => {
+    const switched = buildFeedBlocks(
+      [say('user', 'fix it'), say('assistant', 'Done.')],
+      new Map(),
+      [{ at: 2, from: 'claude-code', to: 'antigravity', model: null }]
+    );
+    for (const level of ['all', 'hide-successful', 'zen'] as const) {
+      expect(filterFeedBlocks(switched, level).map((b) => b.kind)).toEqual([
+        'user',
+        'assistant',
+        'switch',
+      ]);
+    }
   });
 
   it('knows its own levels', () => {

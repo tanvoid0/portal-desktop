@@ -275,7 +275,28 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     list, an unsafe id and an unknown provider were refused server-side. Left: Antigravity's and
     Cursor's ids were not run against a live thread (only Claude Code's), and an id is not removed
     from a thread already started on it.
-  - Left in Phase 6: `agents/acp.rs`, switching provider or model mid-thread, fan-out.
+  - **Mid-thread provider switch** (2026-12-11; `agents/handoff.rs`, `ThreadCommand::SwitchProvider`,
+    `ThreadEvent::ProviderSwitched { from, to, model }`, `ThreadState::handoff_from`,
+    `AgentRunService::switch_provider`, RPC `agents_switch_provider` (cap `agents.exec`)): an idle
+    thread (no turn running, nothing waiting on the user, an Error thread too) moves to another
+    installed agent backend with the same thread id and messages. The new CLI has no memory of the
+    conversation, so its first turn starts with a text transcript in front of the user's message:
+    the first user message and the newest ones within 40,000 characters, tool calls as one short
+    line, tool results cut to 200 characters, no reasoning, an omitted-count line between. It
+    reaches the CLI only; the chat and the log keep the message as typed. `handoff_from` is set
+    by the switch and cleared when the new backend reports a session of its own, so a first turn
+    that fails or is stopped sends the transcript again with the next message, on a fresh start
+    (`resume_session`) and on a run that stayed live (Antigravity, Cursor) alike. The switch ends
+    the old process, writes the row (old backend session id tombstoned so the transcript import
+    cannot resurrect it) and then the log, undoing the row if the log refuses. In the open thread
+    the provider buttons beside the model chip offer the other installed backends, a confirm names
+    what carries over, the feed shows a "Continued on <provider>" divider (never hidden by the
+    verbosity filter) and the page moves to the new provider's. Usage (context ring, plan limits)
+    is not reset. Run on the dev daemon with real CLIs: a Claude Code Haiku thread told a secret
+    word, switched to Antigravity, and Antigravity answered it from the transcript; the follow-up
+    showed as typed. Left: a model change on a provider with no `model_switch` (Cursor), switching
+    back and forth under load, and the budget counts characters, not tokens.
+  - Left in Phase 6: `agents/acp.rs`, fan-out.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the
 hub before a second client can use it. Phases 3 and 4 are independent (adapters vs git module)

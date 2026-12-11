@@ -41,6 +41,7 @@
     rowPath,
     startOnProvider,
   } from '$lib/domains/coder/services/threadActions.js';
+  import { sessionPath } from '$lib/config/agents-tabs';
   import { aiTopbar } from '$lib/domains/ai/state/aiTopbarStore.svelte.js';
   import type { CoderThread } from '$lib/domains/coder/types.js';
   import { threadStore } from '$lib/domains/threads/state/threadStore.svelte';
@@ -109,10 +110,15 @@
   const cwd = $derived(focusedRow?.workspace_root ?? '');
   // What a workspace pane opens on: the focused session and its folder.
   const paneTarget = $derived({ threadId: focusedId, workspaceRoot: cwd });
-  // A deep link or notification carries only a session id. If it belongs to another provider
-  // than this panel's, don't render it under this backend's launcher.
+  // A deep link or notification carries only a session id, and a thread can move to another
+  // provider while open. If it belongs to another provider than this panel's, go to that one's
+  // page, not this backend's launcher. The live view knows a switch before the polled list does.
   $effect(() => {
-    if (focusedRow && providerOf(focusedRow) !== backendId) syncUrl(null);
+    if (!focusedRow) return;
+    const provider =
+      (focusedId && threadStore.view(focusedId)?.meta.provider) || providerOf(focusedRow);
+    if (provider !== backendId)
+      void goto(sessionPath(provider, focusedRow.id), { replaceState: true });
   });
 
   $effect(() => {

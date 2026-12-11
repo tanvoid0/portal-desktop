@@ -22,7 +22,7 @@ use ts_rs::TS;
 
 use crate::database::DatabaseManager;
 use crate::domains::coder::types::ChatMessage;
-use crate::domains::threads::{AckStatus, CommandAck, Effect, Envelope, ThreadCommand, ThreadEffects, ThreadHub};
+use crate::domains::threads::{AckStatus, CommandAck, Effect, Envelope, ThreadCommand, ThreadEffects, ThreadHub, ThreadSnapshot};
 use crate::events::{EventSink, EventSinkExt};
 
 use super::attachments;
@@ -32,6 +32,7 @@ use super::cli_status::BackendStatus;
 use super::custom_models::{CustomModel, CustomModelStore, CustomModels};
 use super::entities::{agent_event, agent_message, agent_session};
 use super::events::AgentEvent;
+use super::handoff;
 use super::transcripts;
 
 /// Late-attach history depth per run — a live view, not the transcript (that
@@ -526,18 +527,19 @@ impl AgentRunService {
         }
     }
 
-    /// The persisted row of a session that can be resumed, and its backend session id.
-    async fn resumable(&self, session_id: &str) -> Result<(agent_session::Model, String), String> {
+    /// The persisted row of a session that can be resumed, and its backend session id. A thread
+    /// just switched to another backend (`handoff`) has none yet: it starts afresh instead.
+    async fn resumable(&self, session_id: &str, handoff: bool) -> Result<(agent_session::Model, Option<String>), String> {
         let row = agent_session::Entity::find_by_id(session_id.to_string())
             .one(self.db.get_connection())
             .await
             .map_err(|e| format!("agents: load session for resume failed: {e}"))?
             .ok_or("session not found")?;
 
-        let backend_session_id = row
-            .backend_session_id
-            .clone()
-            .ok_or("this session never reached the backend — nothing to resume")?;
+        let backend_session_id = row.backend_session_id.clone();
+        if backend_session_id.is_none() && !handoff {
+            return Err("this session never reached the backend — nothing to resume".into());
+        }
         // The live `runs` map is the source of truth, not just the persisted
         // `status` — covers the DB lagging reality during the race right
         // after a run starts or exits (see `spawn_pump`'s own entry removal).
@@ -566,7 +568,14 @@ impl AgentRunService {
         let conn = self.db.get_connection();
         // Two clients resuming at once would start two CLIs on one session.
         let _starting = StartGuard::new(&self.starting, session_id)?;
-        let (row, backend_session_id) = self.resumable(session_id).await?;
+        // What the thread says it holds: the mode and effort it was last in, and, for one just
+        // switched to this backend, the messages the backend does not know of yet.
+        let thread = match self.thread_hub.get() {
+            Some(hub) => hub.snapshot(session_id).await.ok().flatten(),
+            None => None,
+        };
+        let handoff_from = thread.as_ref().and_then(|t| t.state.handoff_from.clone());
+        let (row, backend_session_id) = self.resumable(session_id, handoff_from.is_some()).await?;
 
         let backend = self
             .find_backend(&row.backend_id)
@@ -589,26 +598,32 @@ impl AgentRunService {
                 if let Err(e) = hub.resync_session(session_id).await {
                     eprintln!("agents: thread resync before resume failed: {e}");
                 }
-                self.resumable(session_id).await?
+                self.resumable(session_id, handoff_from.is_some()).await?
             }
             _ => (row, backend_session_id),
         };
 
         // The mode and effort the thread was last in, where the backend still offers them.
-        let last = match self.thread_hub.get() {
-            Some(hub) => hub.snapshot(session_id).await.ok().flatten().map(|s| s.state),
-            None => None,
-        }
-        .unwrap_or_default();
+        let (mode, effort) = thread
+            .as_ref()
+            .map(|t| (t.state.permission_mode.clone(), t.state.effort.clone()))
+            .unwrap_or_default();
         let caps = backend.capabilities();
-        let permission_mode = last.permission_mode.filter(|m| caps.offers_mode(m)).unwrap_or_default();
-        let effort = last.effort.filter(|e| caps.offers_effort(e));
+        let permission_mode = mode.filter(|m| caps.offers_mode(m)).unwrap_or_default();
+        let effort = effort.filter(|e| caps.offers_effort(e));
+
+        // With no session of its own to resume, the backend starts from what the thread says.
+        // A turn the log opened (`by` is `None`) already holds its message.
+        let prompt = match (&backend_session_id, &thread) {
+            (None, Some(t)) => self.cli_prompt(t, &text, by.is_none()),
+            _ => text.clone(),
+        };
 
         let params = StartParams {
             cwd: row.cwd.clone(),
             model: row.model.clone(),
-            prompt: text.clone(),
-            resume_session_id: Some(backend_session_id),
+            prompt,
+            resume_session_id: backend_session_id,
             task_id: row.task_id.clone(),
             permission_mode,
             effort,
@@ -839,6 +854,15 @@ impl AgentRunService {
         });
     }
 
+    /// A resume or a provider switch is replacing the session's process right now (it holds
+    /// the `StartGuard`): a message to the live one would be lost with it.
+    fn ensure_settled(&self, run_id: &str) -> Result<(), String> {
+        if self.starting.lock().unwrap_or_else(|e| e.into_inner()).contains(run_id) {
+            return Err("session is being started or switched; try again in a moment".into());
+        }
+        Ok(())
+    }
+
     /// A user turn from a client. A live run takes a hub `Send`: queued behind an open turn,
     /// else the `StartTurn` effect writes it to the process (the log already has it). A
     /// finished run is resumed, so start errors reach the caller; that turn is recorded in
@@ -847,6 +871,7 @@ impl AgentRunService {
         if !self.is_live(run_id).await {
             return self.resume_session(run_id, text, Some((actor, command_id))).await;
         }
+        self.ensure_settled(run_id)?;
         self.command(run_id, ThreadCommand::Send { text }, actor, command_id).await?;
         Ok(run_id.to_string())
     }
@@ -858,6 +883,7 @@ impl AgentRunService {
         if !self.is_live(run_id).await {
             return self.send_user(run_id, text, actor, command_id).await;
         }
+        self.ensure_settled(run_id)?;
         let (_, caps) = self.session_row(run_id).await?;
         if !caps.steer {
             return Err("this provider cannot take a message while it works; queue it instead".into());
@@ -897,14 +923,48 @@ impl AgentRunService {
     // each call below just forwards a quick stdin write/HTTP-decision, so
     // holding it for the await is cheap. Split per-run if a slow backend ever
     // makes that untrue.
-    /// The turn is already in the log (the `StartTurn` effect); this only delivers it.
-    async fn send_live(&self, run_id: &str, text: String) -> Result<(), String> {
+    /// What a CLI is handed for the user's `text`. A thread just switched to this backend
+    /// (`handoff_from`) whose CLI has not reported a session of its own holds none of the
+    /// conversation, so the transcript goes ahead of the message; any other CLI has it already.
+    /// The thread keeps `text` as typed. `in_log`: the message is already in the thread (a
+    /// `StartTurn` effect), so the transcript ends before it.
+    fn cli_prompt(&self, thread: &ThreadSnapshot, text: &str, in_log: bool) -> String {
+        let Some(from) = thread.state.handoff_from.as_deref() else {
+            return text.to_string();
+        };
+        let label = self.find_backend(from).map_or_else(|| from.to_string(), |b| b.display_name().to_string());
+        let sent = in_log && thread.messages.last().is_some_and(|m| m.role == "user" && m.content.as_deref() == Some(text));
+        let earlier = &thread.messages[..thread.messages.len() - usize::from(sent)];
+        match handoff::build_handoff(earlier, &label, handoff::HANDOFF_BUDGET_CHARS) {
+            h if h.is_empty() => text.to_string(),
+            h => format!("{h}\n\n{text}"),
+        }
+    }
+
+    /// The prompt for a turn the log opened and a live CLI is to take. A switched thread's
+    /// first turn can end (an error, a stop) before its CLI reports a session, and the
+    /// process stays up: the next message must carry the transcript again, or the CLI starts
+    /// a conversation of its own with only that message.
+    async fn live_prompt(&self, run_id: &str, text: &str) -> String {
+        let thread = match self.thread_hub.get() {
+            Some(hub) => hub.snapshot(run_id).await.ok().flatten(),
+            None => None,
+        };
+        match thread {
+            Some(t) if t.state.backend_session_id.is_none() => self.cli_prompt(&t, text, true),
+            _ => text.to_string(),
+        }
+    }
+
+    /// The turn is already in the log (the `StartTurn` effect); this only delivers it. The CLI
+    /// is given `prompt`, the thread keeps `text`.
+    async fn send_live(&self, run_id: &str, text: String, prompt: String) -> Result<(), String> {
         let seq = {
             let mut runs = self.runs.lock().await;
             let entry = runs.get_mut(run_id).ok_or("run not found")?;
             let seq = entry.next_seq;
             entry.next_seq += 1;
-            entry.control.send_user(text.clone()).await?;
+            entry.control.send_user(prompt).await?;
             seq
         };
         self.persist_message(run_id, seq, "user", &text, None).await;
@@ -970,6 +1030,115 @@ impl AgentRunService {
             .await
             .map_err(|e| format!("agents: persist model failed: {e}"))?;
         self.command(run_id, ThreadCommand::SetModel { model, llm_provider: None }, actor, command_id).await
+    }
+
+    /// Moves an idle thread to another agent backend: same thread, same messages. The new
+    /// backend has no session and no memory of the conversation, so whatever starts it next
+    /// (`resume_session`) carries a transcript (`handoff`). `None` model = its default.
+    /// Order: a live process of the old backend ends and its end is written first, so the
+    /// pump's last events reach the log ahead of the switch and no resume meets the old run's
+    /// end; then the row (old session id tombstoned); then the log, which undoes the row if it
+    /// refuses. The `StartGuard` held throughout keeps resumes and sends off the session.
+    pub async fn switch_provider(
+        &self,
+        run_id: &str,
+        backend_id: &str,
+        model: Option<String>,
+        actor: &str,
+        command_id: Option<String>,
+    ) -> Result<(), String> {
+        let model = model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+        let backend = self.find_backend(backend_id).ok_or_else(|| format!("unknown backend '{backend_id}'"))?;
+        check_model(model.as_deref().unwrap_or_default())?;
+        let hub = self.thread_hub.get().ok_or("threads: hub not attached")?;
+        // No resume starts on this session, nor a second switch, in the meantime.
+        let _starting = StartGuard::new(&self.starting, run_id)?;
+        let (row, _) = self.session_row(run_id).await?;
+        if row.backend_id == backend_id {
+            return Err(format!("this thread already runs on {}", backend.display_name()));
+        }
+        let thread = hub.snapshot(run_id).await?.ok_or("thread not found")?;
+        if !thread.state.at_rest() {
+            return Err("a turn is running or waiting on an answer; stop it first".into());
+        }
+        if let Some(control) = self.live_control(run_id).await {
+            control.kill().await.map_err(|e| format!("could not end the running session: {e}"))?;
+        }
+        self.await_end(run_id).await?;
+
+        // The row first: if that fails nothing is logged and a retry works; if the log then
+        // refuses (decide has the last word), the row goes back.
+        let prior = self.move_row(run_id, backend_id, model.clone()).await?;
+        let cmd = ThreadCommand::SwitchProvider { provider: backend_id.to_string(), model };
+        if let Err(e) = self.command(run_id, cmd, actor, command_id).await {
+            if let Err(undo) = self.restore_row(run_id, prior).await {
+                eprintln!("agents: {run_id}: the row stays on {backend_id} after the log refused the switch: {undo}");
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// The session's row on `backend_id`, with no session of its own and its old session id
+    /// tombstoned (else the transcript sweep imports its jsonl as a thread of its own). A
+    /// resume starts on the row's backend and model. Returns the row as it was.
+    async fn move_row(&self, run_id: &str, backend_id: &str, model: Option<String>) -> Result<agent_session::Model, String> {
+        let fail = |e: sea_orm::DbErr| format!("agents: persist provider switch failed: {e}");
+        let txn = self.db.get_connection().begin().await.map_err(fail)?;
+        // Read here: the old run's end may have moved the session id on since the first look.
+        let prior = agent_session::Entity::find_by_id(run_id.to_string()).one(&txn).await.map_err(fail)?.ok_or("session not found")?;
+        if let Some(old) = &prior.backend_session_id {
+            tombstone(&txn, old).await?;
+        }
+        let mut am: agent_session::ActiveModel = prior.clone().into();
+        am.backend_id = Set(backend_id.to_string());
+        am.model = Set(model);
+        am.backend_session_id = Set(None);
+        am.update(&txn).await.map_err(fail)?;
+        txn.commit().await.map_err(fail)?;
+        Ok(prior)
+    }
+
+    /// `move_row` undone. The old session id is the row's own again, so it is no tombstone.
+    async fn restore_row(&self, run_id: &str, prior: agent_session::Model) -> Result<(), String> {
+        let fail = |e: sea_orm::DbErr| format!("agents: undo provider switch failed: {e}");
+        let txn = self.db.get_connection().begin().await.map_err(fail)?;
+        if let Some(old) = &prior.backend_session_id {
+            txn.execute(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "DELETE FROM agent_session_tombstones WHERE session_id = ?",
+                [old.as_str().into()],
+            ))
+            .await
+            .map_err(fail)?;
+        }
+        let am = agent_session::ActiveModel {
+            id: Set(run_id.to_string()),
+            backend_id: Set(prior.backend_id),
+            model: Set(prior.model),
+            backend_session_id: Set(prior.backend_session_id),
+            ..Default::default()
+        };
+        am.update(&txn).await.map_err(fail)?;
+        txn.commit().await.map_err(fail)
+    }
+
+    /// Waits for a run that was just killed to be over: its pump has seen the process exit
+    /// and written the session's end. At once when nothing runs.
+    async fn await_end(&self, run_id: &str) -> Result<(), String> {
+        for _ in 0..100 {
+            if !self.is_live(run_id).await {
+                let row = agent_session::Entity::find_by_id(run_id.to_string())
+                    .one(self.db.get_connection())
+                    .await
+                    .map_err(|e| format!("agents: load session failed: {e}"))?;
+                if row.is_none_or(|r| r.status != "running") {
+                    return Ok(());
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err("the old session did not end in time; try again".into())
     }
 
     pub async fn cancel(&self, run_id: &str) -> Result<(), String> {
@@ -1602,10 +1771,13 @@ impl ThreadEffects for Arc<AgentRunService> {
         let delivers = matches!(effect, Effect::StartTurn { .. } | Effect::Steer { .. });
         let result = match effect {
             // The turn is already in the log; deliver it, resuming a finished run.
-            Effect::StartTurn { text, .. } if self.is_live(thread_id).await => self.send_live(thread_id, text).await,
+            Effect::StartTurn { text, .. } if self.is_live(thread_id).await => {
+                let prompt = self.live_prompt(thread_id, &text).await;
+                self.send_live(thread_id, text, prompt).await
+            }
             // The message joins the turn the process is running; a process that is gone has no
             // turn to join, and resuming it here would start a second one the log did not open.
-            Effect::Steer { text } if self.is_live(thread_id).await => self.send_live(thread_id, text).await,
+            Effect::Steer { text } if self.is_live(thread_id).await => self.send_live(thread_id, text.clone(), text).await,
             Effect::Steer { .. } => Err("the run ended before it took the message".into()),
             // A Stop landing while this is still starting the process finds no run and is
             // lost; a second Stop works once the entry is inserted.
@@ -2312,6 +2484,7 @@ mod tests {
         use crate::domains::threads::ThreadStatus;
         let (svc, hub, calls, _dir) = hub_service().await;
         svc.send_user("run-1", "a".into(), "local", None).await.unwrap();
+        until(|| calls.lock().unwrap().sent == ["a"]).await; // the effect runs in its own task
         calls.lock().unwrap().fail_send = true;
         svc.steer_user("run-1", "b".into(), "local", None).await.unwrap();
         for _ in 0..200 {
@@ -2352,6 +2525,410 @@ mod tests {
         assert_eq!(state().await.meta.model.as_deref(), Some("opus"));
         let (row, _) = svc.session_row("run-1").await.unwrap();
         assert_eq!(row.model.as_deref(), Some("opus"));
+    }
+
+    // ---- switching a thread to another backend ----
+
+    /// A CLI that notes how it was started and answers every message with a reply naming
+    /// itself, except the message "hold", which leaves the turn open. Ends when killed.
+    struct SwitchBackend {
+        id: &'static str,
+        seen: Arc<Seen>,
+    }
+    /// What the CLIs were given, and how they are to behave.
+    #[derive(Default)]
+    struct Seen {
+        /// Every start, with the prompt it got.
+        started: std::sync::Mutex<Vec<StartParams>>,
+        /// Every message handed to a process that was already up.
+        sent: std::sync::Mutex<Vec<String>>,
+        /// How many turns still end in an error before the CLI says which session it is.
+        failing: std::sync::atomic::AtomicUsize,
+    }
+    struct SwitchControl {
+        id: &'static str,
+        tx: mpsc::UnboundedSender<AgentEvent>,
+        seen: Arc<Seen>,
+        /// The CLI has reported its session.
+        linked: std::sync::atomic::AtomicBool,
+    }
+    impl SwitchControl {
+        fn answer(&self, text: &str) {
+            use std::sync::atomic::Ordering::SeqCst;
+            if text == "hold" {
+                return;
+            }
+            if self.seen.failing.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok() {
+                let _ = self.tx.send(AgentEvent::TurnDone { final_text: Some("boom".into()), is_error: true });
+                return;
+            }
+            if !self.linked.swap(true, SeqCst) {
+                let _ = self.tx.send(AgentEvent::SessionStarted { session_id: format!("{}-sess", self.id) });
+            }
+            let reply = format!("reply from {}", self.id);
+            let _ = self.tx.send(AgentEvent::Message { role: "assistant".into(), text: reply, parent_tool_use_id: None });
+            let _ = self.tx.send(AgentEvent::TurnDone { final_text: None, is_error: false });
+        }
+    }
+    #[async_trait::async_trait]
+    impl AgentBackend for SwitchBackend {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn display_name(&self) -> &'static str {
+            if self.id == "claude-code" { "Claude Code" } else { "Antigravity" }
+        }
+        async fn detect(&self) -> bool {
+            true
+        }
+        async fn list_models(&self) -> Vec<BackendModel> {
+            vec![]
+        }
+        /// The real backend's modes and efforts: a switch resets them to the new one's.
+        fn capabilities(&self) -> ProviderCapabilities {
+            capabilities_for(self.id).unwrap()
+        }
+        async fn start(&self, p: StartParams, tx: mpsc::UnboundedSender<AgentEvent>) -> Result<Box<dyn RunControl>, String> {
+            self.seen.started.lock().unwrap().push(p.clone());
+            // A turn that is to fail ends before any session is named.
+            let failing = self.seen.failing.load(std::sync::atomic::Ordering::SeqCst) > 0;
+            if !failing {
+                let _ = tx.send(AgentEvent::SessionStarted { session_id: format!("{}-sess", self.id) });
+            }
+            let control = SwitchControl { id: self.id, tx, seen: self.seen.clone(), linked: (!failing).into() };
+            control.answer(&p.prompt);
+            Ok(Box::new(control))
+        }
+    }
+    #[async_trait::async_trait]
+    impl RunControl for SwitchControl {
+        async fn send_user(&self, text: String) -> Result<(), String> {
+            self.seen.sent.lock().unwrap().push(text.clone());
+            self.answer(&text);
+            Ok(())
+        }
+        async fn decide_permission(&self, _: String, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+        async fn interrupt(&self) -> Result<(), String> {
+            Ok(())
+        }
+        async fn kill(&self) -> Result<(), String> {
+            let _ = self.tx.send(AgentEvent::Exited { code: None });
+            Ok(())
+        }
+    }
+
+    /// A Claude Code thread on a service whose CLIs are `SwitchBackend`s.
+    struct Switching {
+        svc: Arc<AgentRunService>,
+        hub: Arc<ThreadHub>,
+        seen: Arc<Seen>,
+        run: String,
+        _dirs: [tempfile::TempDir; 2],
+    }
+
+    impl Switching {
+        /// Started with `prompt`, its process up.
+        async fn start(prompt: &str) -> Self {
+            // The workspace is not a git repo, so no turn checkpoints into the real one.
+            let (data, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let db = Arc::new(DatabaseManager::new(data.path().to_path_buf()).await.unwrap());
+            let seen = Arc::new(Seen::default());
+            let mut svc = AgentRunService::new(db.clone());
+            svc.backends = ["claude-code", "antigravity"]
+                .map(|id| Arc::new(SwitchBackend { id, seen: seen.clone() }) as Arc<dyn AgentBackend>)
+                .to_vec();
+            let svc = Arc::new(svc);
+            let hub = ThreadHub::new(db, Arc::new(NullSink));
+            svc.attach_thread_hub(hub.clone());
+            hub.register_cli_effects(Arc::new(svc.clone()));
+            let params = StartParams {
+                cwd: work.path().to_string_lossy().into_owned(),
+                model: Some("opus".into()),
+                prompt: prompt.into(),
+                permission_mode: "plan".into(),
+                effort: Some("high".into()),
+                ..Default::default()
+            };
+            let run = svc.start_run("claude-code", params, "local", None).await.unwrap();
+            // The CLI reports its mode, as the real one does.
+            hub.submit(&run, ThreadCommand::Provider(AgentEvent::PermissionModeChanged { mode: "plan".into() }));
+            Self { svc, hub, seen, run, _dirs: [data, work] }
+        }
+
+        /// Two answered exchanges ("build it", "more"), then idle with the process up.
+        async fn conversation() -> Self {
+            let s = Self::start("build it").await;
+            s.idle_with(2).await;
+            s.svc.send_user(&s.run, "more".into(), "local", None).await.unwrap();
+            s.idle_with(4).await;
+            s
+        }
+
+        /// Waits until the thread is idle with `n` messages.
+        async fn idle_with(&self, n: usize) -> ThreadSnapshot {
+            self.settled(crate::domains::threads::ThreadStatus::Idle, n).await
+        }
+
+        /// Waits until the thread has `status` and `n` messages.
+        async fn settled(&self, status: crate::domains::threads::ThreadStatus, n: usize) -> ThreadSnapshot {
+            for _ in 0..300 {
+                if let Some(s) = self.hub.snapshot(&self.run).await.unwrap() {
+                    if s.state.status == status && s.messages.len() == n {
+                        return s;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the thread never settled at {n} messages");
+        }
+
+        async fn row(&self) -> agent_session::Model {
+            agent_session::Entity::find_by_id(self.run.clone()).one(self.svc.db.get_connection()).await.unwrap().unwrap()
+        }
+
+        async fn tombstones(&self) -> Vec<String> {
+            let sql = "SELECT session_id FROM agent_session_tombstones ORDER BY 1";
+            let rows = self.svc.db.get_connection().query_all(Statement::from_string(DbBackend::Sqlite, sql)).await.unwrap();
+            rows.iter().map(|r| r.try_get_by_index(0).unwrap()).collect()
+        }
+
+        fn starts(&self) -> Vec<StartParams> {
+            self.seen.started.lock().unwrap().clone()
+        }
+
+        /// What the processes already up were handed, in order.
+        fn sent(&self) -> Vec<String> {
+            self.seen.sent.lock().unwrap().clone()
+        }
+
+        /// The process ends and its end is written.
+        async fn end_run(&self) {
+            self.svc.cancel(&self.run).await.unwrap();
+            self.svc.await_end(&self.run).await.unwrap();
+        }
+
+        async fn switch(&self, to: &str, model: Option<&str>) -> Result<(), String> {
+            self.svc.switch_provider(&self.run, to, model.map(Into::into), "local", None).await
+        }
+    }
+
+    fn said(messages: &[ChatMessage]) -> Vec<String> {
+        messages.iter().map(|m| m.content.clone().unwrap_or_default()).collect()
+    }
+
+    /// The whole move: the live process of the old backend ends, the row and the log change
+    /// backend, the old session id is tombstoned, nothing is started; the user's next message
+    /// then starts the new backend in the same thread, with the conversation in front of it.
+    #[tokio::test]
+    async fn a_switched_thread_starts_the_new_backend_in_place_with_the_conversation() {
+        use crate::domains::threads::{ThreadEvent, ThreadStatus};
+        let s = Switching::conversation().await;
+        let before = s.hub.snapshot(&s.run).await.unwrap().unwrap();
+        assert_eq!(s.svc.list_running().await, vec![s.run.as_str()]);
+        assert_eq!(s.row().await.backend_session_id.as_deref(), Some("claude-code-sess"));
+        assert_eq!((before.state.permission_mode.as_deref(), before.state.effort.as_deref()), (Some("plan"), Some("high")));
+
+        s.switch("antigravity", Some("gemini-x")).await.unwrap();
+        let row = s.row().await;
+        assert_eq!(
+            (row.backend_id.as_str(), row.model.as_deref(), row.backend_session_id.as_deref(), row.status.as_str()),
+            ("antigravity", Some("gemini-x"), None, "exited")
+        );
+        assert_eq!(s.tombstones().await, ["claude-code-sess"], "else the transcript sweep imports it as a thread of its own");
+        assert!(s.svc.list_running().await.is_empty(), "the old process is gone");
+        let switched = s.hub.snapshot(&s.run).await.unwrap().unwrap();
+        assert_eq!((switched.state.meta.provider.as_str(), switched.state.status), ("antigravity", ThreadStatus::Idle));
+        assert_eq!(switched.state.handoff_from.as_deref(), Some("claude-code"));
+        assert_eq!((switched.state.permission_mode.as_deref(), switched.state.effort.as_deref()), (None, None));
+        assert_eq!(switched.messages, before.messages);
+        assert_eq!(s.starts().len(), 1, "switching starts nothing");
+        let logged: Vec<_> = s.hub.events_since(&s.run, before.seq).await.unwrap().events.into_iter().map(|f| f.event).collect();
+        assert!(
+            matches!(
+                &logged[..],
+                [ThreadEvent::ProcessExited { .. }, ThreadEvent::ProviderSwitched { from, to, model }]
+                    if (from.as_str(), to.as_str(), model.as_deref()) == ("claude-code", "antigravity", Some("gemini-x"))
+            ),
+            "the old process's exit is logged before the switch: {logged:?}"
+        );
+
+        let id = s.svc.send_user(&s.run, "carry on".into(), "local", None).await.unwrap();
+        assert_eq!(id, s.run, "same thread");
+        let after = s.idle_with(6).await;
+        let second = s.starts()[1].clone();
+        assert_eq!((second.resume_session_id.as_deref(), second.model.as_deref()), (None, Some("gemini-x")));
+        assert_eq!((second.permission_mode.as_str(), second.effort.as_deref()), ("", None), "the new backend's defaults");
+        let p = &second.prompt;
+        assert!(p.starts_with("This thread was held earlier with another assistant (Claude Code)"), "{p}");
+        let transcript = ["User: build it", "Assistant: reply from claude-code", "User: more"];
+        assert!(transcript.iter().all(|l| p.contains(l)), "{p}");
+        assert!(p.ends_with("\n\ncarry on") && !p.contains("User: carry on"), "{p}");
+        assert!(p.find("User: build it") < p.find("User: more") && p.find("User: more") < p.find("carry on"));
+        // The thread shows what was typed, never the CLI's prompt.
+        let texts = said(&after.messages);
+        assert_eq!(texts, ["build it", "reply from claude-code", "more", "reply from claude-code", "carry on", "reply from antigravity"]);
+        let users: Vec<_> = agent_message::Entity::find()
+            .filter(agent_message::Column::SessionId.eq(s.run.as_str()))
+            .filter(agent_message::Column::Role.eq("user"))
+            .order_by_asc(agent_message::Column::Seq)
+            .all(s.svc.db.get_connection())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.text)
+            .collect();
+        assert_eq!(users, ["build it", "more", "carry on"]);
+        // Linked: the transcript is done with, and the row has the new session to resume.
+        assert!(after.state.handoff_from.is_none());
+        assert_eq!(after.state.backend_session_id.as_deref(), Some("antigravity-sess"));
+        assert_eq!(s.row().await.backend_session_id.as_deref(), Some("antigravity-sess"));
+        assert_eq!(s.hub.list().await.unwrap().len(), 1, "one thread throughout");
+
+        // From here on it resumes like any thread: its own session, no transcript.
+        s.end_run().await;
+        s.svc.send_user(&s.run, "again".into(), "local", None).await.unwrap();
+        s.idle_with(8).await;
+        let third = s.starts()[2].clone();
+        assert_eq!((third.resume_session_id.as_deref(), third.prompt.as_str()), (Some("antigravity-sess"), "again"));
+    }
+
+    /// A turn the log opened (Retry, Edit, a drained queue) reaches the new backend through the
+    /// `StartTurn` effect, after the log has started it: the transcript stops before that message.
+    #[tokio::test]
+    async fn a_retry_after_a_switch_starts_the_new_backend_without_repeating_the_message() {
+        let s = Switching::conversation().await;
+        s.end_run().await; // nothing live to end: the switch has only the row and the log to move
+        s.switch("antigravity", None).await.unwrap();
+        assert!(s.starts().len() == 1);
+
+        s.svc.command(&s.run, ThreadCommand::Retry, "local", None).await.unwrap();
+        let after = s.idle_with(4).await;
+        assert_eq!(said(&after.messages), ["build it", "reply from claude-code", "more", "reply from antigravity"]);
+        let p = s.starts()[1].prompt.clone();
+        assert!(p.contains("User: build it") && p.contains("Assistant: reply from claude-code"), "{p}");
+        assert!(!p.contains("User: more"), "the retried message is the prompt, not part of the transcript: {p}");
+        assert!(p.ends_with("\n\nmore"), "{p}");
+        assert_eq!(s.starts()[1].resume_session_id, None);
+        assert!(after.state.handoff_from.is_none());
+    }
+
+    /// The first turn on the new backend can end (here an error) before its CLI names a
+    /// session, with the process still up: the next message reaches that live process and must
+    /// carry the transcript, once, and not again when the session is linked.
+    #[tokio::test]
+    async fn the_handoff_reaches_a_live_process_until_its_session_is_linked() {
+        use crate::domains::threads::ThreadStatus;
+        let s = Switching::conversation().await;
+        s.seen.failing.store(1, std::sync::atomic::Ordering::SeqCst);
+        s.switch("antigravity", None).await.unwrap();
+        let earlier = s.sent().len();
+
+        s.svc.send_user(&s.run, "carry on".into(), "local", None).await.unwrap();
+        let failed = s.settled(ThreadStatus::Error, 5).await;
+        let first = s.starts()[1].prompt.clone();
+        assert!(first.contains("User: build it") && first.ends_with("\n\ncarry on"), "{first}");
+        assert_eq!(failed.state.handoff_from.as_deref(), Some("claude-code"), "no session, so the handoff is still due");
+        assert_eq!(s.row().await.backend_session_id, None);
+        assert_eq!(s.svc.list_running().await, vec![s.run.as_str()], "the process is up");
+
+        s.svc.send_user(&s.run, "second try".into(), "local", None).await.unwrap();
+        let linked = s.idle_with(7).await;
+        let sent = s.sent()[earlier..].to_vec();
+        assert_eq!(sent.len(), 1, "one message reached the live process");
+        let p = &sent[0];
+        assert!(p.starts_with("This thread was held earlier with another assistant (Claude Code)"), "{p}");
+        assert!(p.contains("User: build it") && p.contains("User: carry on"), "{p}");
+        assert!(p.ends_with("\n\nsecond try") && !p.contains("User: second try"), "{p}");
+        assert_eq!(said(&linked.messages).split_off(5), ["second try", "reply from antigravity"], "the thread shows what was typed");
+        assert!(linked.state.handoff_from.is_none());
+        assert_eq!(linked.state.backend_session_id.as_deref(), Some("antigravity-sess"));
+
+        s.svc.send_user(&s.run, "third".into(), "local", None).await.unwrap();
+        s.idle_with(9).await;
+        assert_eq!(s.sent()[earlier + 1..].to_vec(), ["third"], "linked: the message alone");
+    }
+
+    /// The log has the last word: when it refuses, the row is put back as it was, the old
+    /// session id no tombstone.
+    #[tokio::test]
+    async fn a_switch_the_log_refuses_puts_the_row_back() {
+        let s = Switching::conversation().await;
+        // The log already says antigravity and the row does not, so the log refuses a repeat.
+        let moved = ThreadCommand::SwitchProvider { provider: "antigravity".into(), model: None };
+        s.svc.command(&s.run, moved, "local", None).await.unwrap();
+
+        let err = s.switch("antigravity", Some("gemini-x")).await.unwrap_err();
+        assert!(err.contains("invalid"), "{err}");
+        let row = s.row().await;
+        assert_eq!(
+            (row.backend_id.as_str(), row.model.as_deref(), row.backend_session_id.as_deref()),
+            ("claude-code", Some("opus"), Some("claude-code-sess"))
+        );
+        assert!(s.tombstones().await.is_empty());
+    }
+
+    /// A message cannot reach the process a switch is about to end.
+    #[tokio::test]
+    async fn a_message_to_a_session_being_switched_is_refused_not_lost() {
+        let s = Switching::conversation().await;
+        s.svc.starting.lock().unwrap().insert(s.run.clone());
+        for err in [
+            s.svc.send_user(&s.run, "x".into(), "local", None).await.unwrap_err(),
+            s.svc.steer_user(&s.run, "x".into(), "local", None).await.unwrap_err(),
+        ] {
+            assert!(err.contains("being started or switched"), "{err}");
+        }
+        s.svc.starting.lock().unwrap().remove(&s.run);
+        assert_eq!(said(&s.hub.snapshot(&s.run).await.unwrap().unwrap().messages).len(), 4, "nothing was logged");
+        s.svc.send_user(&s.run, "now".into(), "local", None).await.unwrap();
+        s.idle_with(6).await;
+    }
+
+    /// A thread that is mid-turn is left exactly as it was: its process keeps running.
+    #[tokio::test]
+    async fn a_switch_is_refused_mid_turn_and_changes_nothing() {
+        let s = Switching::start("hold").await;
+        for _ in 0..300 {
+            if s.hub.snapshot(&s.run).await.unwrap().is_some_and(|t| t.state.backend_session_id.is_some()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let err = s.switch("antigravity", None).await.unwrap_err();
+        assert!(err.contains("stop it first"), "{err}");
+        let row = s.row().await;
+        assert_eq!((row.backend_id.as_str(), row.backend_session_id.as_deref()), ("claude-code", Some("claude-code-sess")));
+        assert!(s.tombstones().await.is_empty());
+        assert_eq!(s.svc.list_running().await, vec![s.run.as_str()], "the process was not touched");
+        let snap = s.hub.snapshot(&s.run).await.unwrap().unwrap();
+        assert_eq!(snap.state.meta.provider, "claude-code");
+        assert!(snap.state.handoff_from.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_switch_to_nowhere_or_to_where_it_already_is_changes_nothing() {
+        let s = Switching::conversation().await;
+        let refused = [
+            (s.switch("portal", None).await, "unknown backend"),
+            (s.switch("nope", None).await, "unknown backend"),
+            (s.switch("claude-code", None).await, "already runs on Claude Code"),
+            (s.switch("antigravity", Some("x&calc")).await, "not a model id"),
+            (s.svc.switch_provider("no-such-run", "antigravity", None, "local", None).await, "session not found"),
+        ];
+        for (result, why) in refused {
+            let err = result.unwrap_err();
+            assert!(err.contains(why), "wanted '{why}', got '{err}'");
+        }
+        // Another start or switch on the thread is in flight.
+        s.svc.starting.lock().unwrap().insert(s.run.clone());
+        assert!(s.switch("antigravity", None).await.unwrap_err().contains("already starting"));
+        s.svc.starting.lock().unwrap().remove(&s.run);
+
+        assert_eq!(s.row().await.backend_id, "claude-code");
+        assert!(s.tombstones().await.is_empty());
+        assert_eq!(s.svc.list_running().await, vec![s.run.as_str()]);
     }
 
     #[test]

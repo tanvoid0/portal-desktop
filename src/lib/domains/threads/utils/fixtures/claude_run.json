@@ -389,6 +389,7 @@
       ],
       "error": null,
       "backend_session_id": "sess",
+      "handoff_from": null,
       "permission_mode": null,
       "effort": null,
       "slash_commands": [

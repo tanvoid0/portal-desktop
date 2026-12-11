@@ -8,6 +8,8 @@
   import CoderActivitySummary from './CoderActivitySummary.svelte';
   import ToolCallCard from './ToolCallCard.svelte';
   import CoderSubAgentInline from './CoderSubAgentInline.svelte';
+  import CoderSwitchMarker from './CoderSwitchMarker.svelte';
+  import type { ProviderSwitch } from '$lib/domains/threads/utils/reducer';
   import ApprovalBanner from './ApprovalBanner.svelte';
   import AskUserCard from './AskUserCard.svelte';
   import type { PendingApproval } from '../types.js';
@@ -26,6 +28,8 @@
 
   interface Props {
     messages: ChatMessage[];
+    /** Where the thread moved to another provider, as the thread's view records them. */
+    switches?: ProviderSwitch[];
     streamingText?: string;
     /** Seconds waited on the current LLM step with no output yet (0 = not waiting). */
     waitingSeconds?: number;
@@ -54,6 +58,7 @@
 
   let {
     messages,
+    switches = [],
     streamingText = '',
     waitingSeconds = 0,
     running = false,
@@ -110,7 +115,7 @@
   });
 
   const blocks = $derived(
-    filterFeedBlocks(buildFeedBlocks(messages, resultsById), feedVerbosity.value)
+    filterFeedBlocks(buildFeedBlocks(messages, resultsById, switches), feedVerbosity.value)
   );
   const displayStreamingText = $derived(stripLeakedToolSyntax(streamingText));
 
@@ -119,6 +124,7 @@
     if (block.kind === 'activity') {
       return `activity-${block.tools.map((t) => t.call.id).join('-')}`;
     }
+    if (block.kind === 'switch') return `switch-${block.index}`;
     return `${block.kind}-${block.messageIndex}`;
   }
 </script>
@@ -157,6 +163,8 @@
           />
         {/each}
       </CoderActivitySummary>
+    {:else if block.kind === 'switch'}
+      <CoderSwitchMarker to={block.to} model={block.model} />
     {:else if block.kind === 'tool' && block.call.function.name === 'ask_user'}
       <AskUserCard call={block.call} result={block.result} {threadId} active={running} />
     {:else if block.kind === 'tool'}

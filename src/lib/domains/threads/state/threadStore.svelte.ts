@@ -146,7 +146,8 @@ class ThreadStore {
       try {
         const snap = await threadApi.snapshot(id);
         missing = !snap;
-        if (snap) this.set(id, s, fromSnapshot(snap)); // buffered frames <= snap.seq drop in `applyEvent`
+        // Buffered frames <= snap.seq drop in `applyEvent`. The snapshot has no switch history: keep ours.
+        if (snap) this.set(id, s, fromSnapshot(snap, this.views[id]?.switches));
       } catch (e) {
         console.error('threads: snapshot failed', id, e);
       } finally {

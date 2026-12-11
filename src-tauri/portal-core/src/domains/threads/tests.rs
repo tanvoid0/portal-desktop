@@ -699,6 +699,172 @@ async fn a_failed_commit_reloads_and_recovers() {
     assert_eq!(healed.messages.last().unwrap().content.as_deref(), Some("kept"));
 }
 
+// ---- switching a thread to another backend ----
+
+fn switch(provider: &str, model: Option<&str>) -> ThreadCommand {
+    ThreadCommand::SwitchProvider { provider: provider.into(), model: model.map(Into::into) }
+}
+
+/// The state a thread's log folds to, as a client replaying it from seq 0 sees it.
+async fn replayed(hub: &Arc<ThreadHub>, id: &str) -> ThreadState {
+    let mut state = ThreadState::default();
+    for f in hub.events_since(id, 0).await.unwrap().events {
+        apply(&mut state, &f.event, &f.actor);
+        state.last_seq = f.seq;
+    }
+    state
+}
+
+/// A finished Claude Code turn, with the mode and effort the user had picked.
+async fn a_claude_conversation(hub: &Arc<ThreadHub>) {
+    feed(
+        hub,
+        vec![
+            A::Message { role: "user".into(), text: "go".into(), parent_tool_use_id: None },
+            A::SessionStarted { session_id: "sess".into() },
+            A::SlashCommands { names: vec!["compact".into()] },
+            A::Message { role: "assistant".into(), text: "done".into(), parent_tool_use_id: None },
+            A::TurnDone { final_text: Some("done".into()), is_error: false },
+        ],
+    );
+    cmd(hub, ID, ThreadCommand::SetPermissionMode { mode: "plan".into() }, "local", None).await;
+    cmd(hub, ID, ThreadCommand::SetEffort { effort: Some("high".into()) }, "local", None).await;
+}
+
+#[tokio::test]
+async fn an_idle_thread_moves_to_another_backend_and_keeps_its_messages() {
+    let (hub, db, sink, _dir) = setup().await;
+    let rec = record(&hub);
+    a_claude_conversation(&hub).await;
+    let before = hub.snapshot(ID).await.unwrap().unwrap();
+    assert_eq!(before.state.backend_session_id.as_deref(), Some("sess"));
+    assert!(before.state.handoff_from.is_none());
+
+    let ack = cmd(&hub, ID, switch("antigravity", Some("gemini-x")), "local", Some("sw1")).await;
+    assert_eq!(ack.status, AckStatus::Accepted);
+    let snap = hub.snapshot(ID).await.unwrap().unwrap();
+    let state = &snap.state;
+    assert_eq!((state.meta.provider.as_str(), state.meta.model.as_deref()), ("antigravity", Some("gemini-x")));
+    assert_eq!((snap.thread.provider.as_str(), snap.thread.model.as_deref()), ("antigravity", Some("gemini-x")));
+    assert_eq!(state.backend_session_id, None, "the old backend's session is not the new one's");
+    assert_eq!((state.permission_mode.clone(), state.effort.clone()), (None, None), "back to the new backend's defaults");
+    assert!(state.slash_commands.is_empty());
+    assert_eq!(state.handoff_from.as_deref(), Some("claude-code"));
+    assert_eq!((state.status, state.turns), (ThreadStatus::Idle, 1));
+    assert_eq!(snap.messages, before.messages, "the conversation stays");
+    assert_ne!(capabilities_for(&state.meta.provider), capabilities_for("claude-code"), "what it offers follows the new backend");
+    assert_eq!(capabilities_for(&state.meta.provider), crate::domains::agents::capabilities_for("antigravity"));
+
+    // One event, framed with the new provider, and no effect: nothing starts until the user sends.
+    let page = hub.events_since(ID, before.seq).await.unwrap();
+    assert_eq!(page.events.len(), 1);
+    assert_eq!(page.events[0].provider, "antigravity");
+    assert_eq!(
+        serde_json::to_value(&page.events[0].event).unwrap(),
+        json!({ "type": "provider_switched", "from": "claude-code", "to": "antigravity", "model": "gemini-x" })
+    );
+    assert!(effects(&rec).await.is_empty());
+
+    // The same command again is a no-op; the log replays to the same state.
+    let again = cmd(&hub, ID, switch("antigravity", Some("gemini-x")), "local", Some("sw1")).await;
+    assert_eq!((again.status, again.seq), (AckStatus::Duplicate, ack.seq));
+    let mut live = snap.state.clone();
+    live.messages = snap.messages.clone();
+    assert_eq!(replayed(&hub, ID).await, live);
+
+    // The new backend reporting its session is the end of the handoff.
+    feed(&hub, vec![A::SessionStarted { session_id: "agy-1".into() }]);
+    let linked = hub.snapshot(ID).await.unwrap().unwrap();
+    assert_eq!(linked.state.backend_session_id.as_deref(), Some("agy-1"));
+    assert!(linked.state.handoff_from.is_none());
+    let mut live = linked.state.clone();
+    live.messages = linked.messages.clone();
+    assert_eq!(replayed(&hub, ID).await, live);
+
+    // A fresh hub on the same database reads the same thread, handoff included.
+    let hydrated = ThreadHub::new(db, sink).snapshot(ID).await.unwrap().unwrap();
+    assert_eq!(hydrated.state, linked.state);
+}
+
+#[tokio::test]
+async fn the_handoff_survives_a_restart_until_the_new_backend_links() {
+    let (hub, db, sink, _dir) = setup().await;
+    a_claude_conversation(&hub).await;
+    cmd(&hub, ID, switch("codex", None), "local", None).await;
+    let reborn = ThreadHub::new(db, sink);
+    let state = reborn.snapshot(ID).await.unwrap().unwrap().state;
+    assert_eq!(state.handoff_from.as_deref(), Some("claude-code"));
+    assert_eq!((state.meta.provider.as_str(), state.meta.model.as_deref()), ("codex", None));
+}
+
+/// A turn that started on the new backend and failed before it linked has not carried the
+/// conversation over: the next switch still names where it came from.
+#[tokio::test]
+async fn switching_again_before_the_new_backend_links_keeps_the_origin() {
+    let (hub, _db, _sink, _dir) = setup().await;
+    a_claude_conversation(&hub).await;
+    cmd(&hub, ID, switch("antigravity", None), "local", None).await;
+    feed(&hub, vec![A::Message { role: "user".into(), text: "try".into(), parent_tool_use_id: None }]);
+    feed(&hub, vec![A::TurnDone { final_text: Some("not installed".into()), is_error: true }]);
+    let failed = hub.snapshot(ID).await.unwrap().unwrap();
+    assert_eq!(failed.state.status, ThreadStatus::Error);
+    assert_eq!(failed.state.handoff_from.as_deref(), Some("claude-code"), "a failed start does not end the handoff");
+
+    assert_eq!(cmd(&hub, ID, switch("cursor", None), "local", None).await.status, AckStatus::Accepted, "an errored thread can move on");
+    let state = hub.snapshot(ID).await.unwrap().unwrap().state;
+    assert_eq!((state.meta.provider.as_str(), state.handoff_from.as_deref()), ("cursor", Some("claude-code")));
+}
+
+#[tokio::test]
+async fn a_thread_that_is_not_at_rest_stays_where_it_is() {
+    let (hub, _db, _sink, _dir) = setup().await;
+    a_claude_conversation(&hub).await;
+    let refused =|ack: CommandAck, code: &str| {
+        assert_eq!((ack.status, ack.code.as_deref()), (AckStatus::Rejected, Some(code)));
+    };
+
+    // Same backend, `portal`, and one that is not a backend at all.
+    for to in ["claude-code", "portal", "nope", ""] {
+        refused(cmd(&hub, ID, switch(to, None), "local", None).await, "invalid");
+    }
+    // A turn running, and a permission waiting on the user.
+    feed(&hub, vec![td("working")]);
+    refused(cmd(&hub, ID, switch("codex", None), "local", None).await, "busy");
+    feed(&hub, vec![perm("r1")]);
+    assert_eq!(hub.snapshot(ID).await.unwrap().unwrap().state.status, ThreadStatus::Waiting);
+    refused(cmd(&hub, ID, switch("codex", None), "local", None).await, "busy");
+    // Answered, the turn still runs.
+    cmd(&hub, ID, approve("r1", true), "local", None).await;
+    refused(cmd(&hub, ID, switch("codex", None), "local", None).await, "busy");
+    // A question for the user while no turn is open still ties the thread to its process.
+    feed(&hub, vec![A::TurnDone { final_text: None, is_error: false }]);
+    let host = ThreadCommand::Portal(PortalInput::HostRequest { call_id: "h1".into(), kind: "ask_user".into(), payload: json!({}) });
+    cmd(&hub, ID, host, "system", None).await;
+    refused(cmd(&hub, ID, switch("codex", None), "local", None).await, "busy");
+    cmd(&hub, ID, ThreadCommand::ResolveHost { call_id: "h1".into(), result: json!("ok") }, "local", None).await;
+
+    let snap = hub.snapshot(ID).await.unwrap().unwrap();
+    assert_eq!(snap.state.meta.provider, "claude-code");
+    assert!(snap.state.handoff_from.is_none());
+    assert!(!kinds(&hub, ID).await.contains(&"provider_switched".to_string()), "a refusal writes nothing");
+
+    // Idle again: now it goes.
+    assert_eq!(cmd(&hub, ID, switch("codex", None), "local", None).await.status, AckStatus::Accepted);
+}
+
+#[tokio::test]
+async fn only_a_thread_on_an_agent_backend_can_be_switched() {
+    let (hub, _db, _sink, _dir) = setup().await;
+    record(&hub);
+    create_portal(&hub, "p-sw").await;
+    let ack = cmd(&hub, "p-sw", switch("claude-code", None), "local", None).await;
+    assert_eq!((ack.status, ack.code.as_deref()), (AckStatus::Rejected, Some("invalid")));
+    assert_eq!(kinds(&hub, "p-sw").await, ["created"]);
+    // No thread: nothing to move.
+    let ack = cmd(&hub, "ghost", switch("claude-code", None), "local", None).await;
+    assert_eq!(ack.code.as_deref(), Some("not_created"));
+}
+
 // ---- turn checkpoints ----
 
 /// An agent: its turn writes the prompt into a file.

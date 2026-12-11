@@ -23,6 +23,12 @@ stopping: boolean,
  */
 recently_resolved: Array<ResolvedCall>, error: string | null, backend_session_id: string | null, 
 /**
+ * Set by `ProviderSwitched` to the backend id the conversation was held on, until the new
+ * backend reports its session (`SessionLinked`): whatever starts it next has to carry the
+ * earlier messages as a transcript, as the backend has none of them.
+ */
+handoff_from: string | null, 
+/**
  * `None` until the provider reports one or a client picks one: its default.
  */
 permission_mode: string | null, 

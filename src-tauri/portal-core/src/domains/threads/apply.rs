@@ -78,6 +78,18 @@ pub fn apply(s: &mut ThreadState, e: &ThreadEvent, actor: &str) {
             s.meta.model = model.clone();
             s.meta.llm_provider = llm_provider.clone();
         }
+        // The messages stay; everything that belonged to the old backend's session goes.
+        E::ProviderSwitched { from, to, model } => {
+            s.meta.provider = to.clone();
+            s.meta.model = model.clone();
+            s.backend_session_id = None;
+            s.permission_mode = None;
+            s.effort = None;
+            s.slash_commands.clear();
+            // Switched again before the new backend took the transcript: it was never told of
+            // anything, so the conversation still comes from the one before.
+            s.handoff_from.get_or_insert_with(|| from.clone());
+        }
         E::PermissionModeSet { mode } => s.permission_mode = Some(mode.clone()),
         E::SlashCommandsSet { names } => s.slash_commands = names.clone(),
         E::EffortSet { effort } => s.effort = effort.clone(),
@@ -122,7 +134,11 @@ pub fn apply(s: &mut ThreadState, e: &ThreadEvent, actor: &str) {
         E::RateLimitsUpdated { windows } => s.usage.rate_limits = windows.clone(),
         E::TodosUpdated { items } => s.todos = Some(items.clone()),
         E::SubagentsRunning { count } => s.subagents_running = *count,
-        E::SessionLinked { backend_session_id } => s.backend_session_id = Some(backend_session_id.clone()),
+        // The new backend now holds the conversation (the transcript went in with its first turn).
+        E::SessionLinked { backend_session_id } => {
+            s.backend_session_id = Some(backend_session_id.clone());
+            s.handoff_from = None;
+        }
         // Nothing can answer a dead process; a resume must not revive old approvals.
         E::ProcessExited { .. } => s.approvals.clear(),
     }

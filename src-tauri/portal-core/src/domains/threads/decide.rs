@@ -94,6 +94,22 @@ pub fn decide(state: &ThreadState, cmd: &ThreadCommand, ctx: &Ctx) -> Result<Vec
             let same = *model == state.meta.model && *llm_provider == state.meta.llm_provider;
             Ok(if same { vec![] } else { vec![E::ModelSet { model: model.clone(), llm_provider: llm_provider.clone() }] })
         }
+        // Both ends must be agent backends (never `portal`); a turn or an unanswered call
+        // still ties the thread to the process that holds it.
+        C::SwitchProvider { provider, model } => {
+            let agent = |id: &str| crate::domains::agents::capabilities_for(id).is_some();
+            if !state.at_rest() {
+                Err(Reject::Busy)
+            } else if *provider == state.meta.provider || !agent(provider) || !agent(&state.meta.provider) {
+                Err(Reject::Invalid)
+            } else {
+                Ok(vec![E::ProviderSwitched {
+                    from: state.meta.provider.clone(),
+                    to: provider.clone(),
+                    model: model.clone(),
+                }])
+            }
+        }
         C::SetPermissionMode { mode } => Ok(mode_set(state, mode)),
         C::SetEffort { effort } if *effort == state.effort => Ok(vec![]),
         C::SetEffort { effort } => Ok(vec![E::EffortSet { effort: effort.clone() }]),

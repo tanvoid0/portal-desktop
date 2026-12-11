@@ -127,6 +127,21 @@ pub async fn agents_set_model(
     service.set_model(&run_id, model, &caller.actor(), command_id).await
 }
 
+/// Moves an idle thread to another agent backend (`backend_id`), same thread id and messages;
+/// `model: null` = that backend's default. Its first turn carries the earlier conversation as
+/// a transcript. Refused while a turn runs or waits on an answer, and for `portal`.
+#[portal_rpc_macro::rpc(cap = "agents.exec")]
+pub async fn agents_switch_provider(
+    caller: Caller,
+    service: State<'_, Arc<AgentRunService>>,
+    run_id: String,
+    backend_id: String,
+    model: Option<String>,
+    command_id: Option<String>,
+) -> Result<(), String> {
+    service.switch_provider(&run_id, &backend_id, model, &caller.actor(), command_id).await
+}
+
 /// Resumes a prior session in place (same row, same id, same backend
 /// conversation) rather than starting a new one.
 #[portal_rpc_macro::rpc(cap = "agents.exec")]
