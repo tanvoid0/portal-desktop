@@ -24,7 +24,7 @@ Board: epic #1907.
 | 3     | #1909 | honest per-provider capabilities, mid-thread switching   | M    | built, see Status |
 | 4     | #1910 | diffs for every provider via git checkpoints             | M-L  | built, see Status |
 | 5     | #1911 | shared composer and feed polish                          | L    | part built        |
-| 6     | #1912 | ACP adapter, provider handoff, multi-model fan-out       | L    | part built        |
+| 6     | #1912 | ACP adapter, provider handoff, multi-model fan-out       | L    | built, see Status |
 | 7     | #1913 | Portal engine as an `AgentBackend`                       | XL   | decide after 1-6  |
 
 State as of 2026-12-09, read from the tree and git history (tests and the app were not run):
@@ -246,8 +246,7 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     the header, and an idle thread shows "Thought · N tokens" under its last answer. There is no
     thinking block: headless stream-json sends the thinking text empty, so only the token count
     is shown. Left: Codex and Cursor report none of this.
-- **Phase 6, part built:** there is no `agents/acp.rs`; only `claude` and `agy` are installed
-  here, so an ACP adapter could not be run against a real agent and was left.
+- **Phase 6, built:** every item is in; the entries below are in the order they were built.
   - **Agent CLIs status** (2026-12-11; `agents/cli_status.rs`, `AgentBackend::status`, RPC
     `agents_backend_status` (cap `agents`), `AgentCliStatus.svelte` at `/settings/ai/agents`, under
     Settings › AI › Agent CLIs): per CLI, whether it is installed, where, which version, and
@@ -328,7 +327,29 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     second start can wait on the 10-run limit if it races another (the check before it can be
     beaten); a model id cannot be typed in free text in the dialog (the provider's list, custom ids
     included); the launcher button is hidden on the mobile shell.
-  - Left in Phase 6: `agents/acp.rs`.
+  - **ACP adapter** (2026-12-11; `agents/acp.rs`, `agents/acp_agents.rs`): one adapter runs every agent
+    the user registers by command in Settings › AI › Agent CLIs › "Other agents (ACP)"
+    (`AgentAcpAgents.svelte`; list in `acp-agents.json`, ids `acp-<name>`, read fresh on each use).
+    It was written against a real `agy acp` 1.5.28 (`agy` answers ACP, which is what was missing
+    before): `initialize`, `session/new`, `session/prompt`, `session/cancel`, `session/request_permission`
+    (an agent's request id can be a string), `session/resume` or `session/load` (replay dropped),
+    `session/set_mode`, `session/set_model` and `session/set_config_option`. It declares no `fs` and no
+    `terminal` capability, so the agent uses its own tools. A tool is shown from the protocol's
+    `kind`, `title`, `rawInput` and `locations`, never from one agent's tool names. Permission modes,
+    models and efforts (`thought_level`) are what the agent said in its last `session/new`, kept in
+    memory by agent id, so they appear after its first run or after "Check" (which starts the agent in
+    a temp folder, no model call) and a restart of Portal forgets them. Tested from the replayed real
+    traffic in `agents/fixtures/` (26 unit tests) and by an `--ignored` live test
+    (`cargo test --lib -- --ignored live_acp`): a turn through the adapter on `agy acp`, then the same
+    session taken back in a fresh process, which remembered its answer and replayed nothing. The
+    commands are `agents_acp_agents`, `agents_set_acp_agents`, `agents_check_acp_agent`, all
+    `agents.exec` (a list of programs this app runs, and a command may carry a token), and a
+    command or argument holding `& | < > ^ % " \`` or a control character is refused. Left: no
+agent other than `agy`has been run (Gemini CLI, OpenCode and Goose are not installed here);
+the settings card, the launcher picking an ACP agent, and an approval answered in the feed were
+not driven in the app; the cost is not shown (ACP reports tokens); images and attachments are
+not sent;`fs`and`terminal` client methods are not offered.
+  - Left in Phase 6: nothing built is missing; see the "Left" notes above.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the
 hub before a second client can use it. Phases 3 and 4 are independent (adapters vs git module)

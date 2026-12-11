@@ -5,6 +5,8 @@
 //!
 //! This domain knows nothing about `coder`.
 
+pub mod acp;
+pub mod acp_agents;
 pub mod antigravity;
 pub mod attachments;
 pub mod backend;

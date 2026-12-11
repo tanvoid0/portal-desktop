@@ -142,9 +142,10 @@ pub struct StartParams {
 
 #[async_trait]
 pub trait AgentBackend: Send + Sync {
-    /// Stable id used in commands/persistence, e.g. `"claude-code"`.
-    fn id(&self) -> &'static str;
-    fn display_name(&self) -> &'static str;
+    /// Stable id used in commands/persistence, e.g. `"claude-code"`. A built-in is a literal;
+    /// an agent the user registered carries its own.
+    fn id(&self) -> &str;
+    fn display_name(&self) -> &str;
     /// Is the backend's CLI reachable on this machine right now?
     async fn detect(&self) -> bool;
     /// A passive look at the CLI for the settings page: version, path, signed in. It never

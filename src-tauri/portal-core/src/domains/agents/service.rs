@@ -25,6 +25,8 @@ use crate::domains::coder::types::ChatMessage;
 use crate::domains::threads::{AckStatus, CommandAck, Effect, Envelope, ThreadCommand, ThreadEffects, ThreadHub, ThreadSnapshot};
 use crate::events::{EventSink, EventSinkExt};
 
+use super::acp::{self, AcpBackend, AcpCheck};
+use super::acp_agents::{AcpAgent, AcpAgentStore, ID_PREFIX};
 use super::attachments;
 use super::backend::{check_model, AgentBackend, BackendModel, ProviderCapabilities, RunControl, StartParams};
 use super::claude_code::ClaudeCodeBackend;
@@ -283,6 +285,8 @@ pub struct AgentRunService {
     claude_projects: Option<PathBuf>,
     /// The ids a user added to a provider (`agent-models.json`), offered beside the CLI's own.
     custom_models: CustomModelStore,
+    /// The agents the user registered by command (`acp-agents.json`), read fresh each time.
+    acp_agents: AcpAgentStore,
 }
 
 /// Marks a session as starting until dropped (after its `runs` entry exists, or on error).
@@ -314,6 +318,10 @@ fn all_backends() -> Vec<Arc<dyn AgentBackend>> {
 
 /// What an agent backend offers; `None` for an id that is not one.
 pub fn capabilities_for(backend_id: &str) -> Option<ProviderCapabilities> {
+    // A registered ACP agent is not in the built-in list; what it offers is what it last said.
+    if backend_id.starts_with(ID_PREFIX) {
+        return Some(acp::capabilities_for(backend_id));
+    }
     all_backends().iter().find(|b| b.id() == backend_id).map(|b| b.capabilities())
 }
 
@@ -360,6 +368,7 @@ impl AgentRunService {
             starting: std::sync::Mutex::new(HashSet::new()),
             claude_projects: transcripts::claude_projects_dir(),
             custom_models: CustomModelStore::in_config_dir(),
+            acp_agents: AcpAgentStore::in_config_dir(),
         }
     }
 
@@ -397,8 +406,9 @@ impl AgentRunService {
             crate::log_warn!("Agents", "your own model ids are not offered: {e}");
             CustomModels::new()
         });
-        let mut out = Vec::with_capacity(self.backends.len());
-        for b in &self.backends {
+        let backends = self.all_backends();
+        let mut out = Vec::with_capacity(backends.len());
+        for b in &backends {
             out.push(BackendInfo {
                 id: b.id().to_string(),
                 display_name: b.display_name().to_string(),
@@ -425,11 +435,48 @@ impl AgentRunService {
     /// Every backend's passive status (installed, version, signed in), probed side by side
     /// so the slowest CLI sets the time, not the sum. None of it calls a model.
     pub async fn backend_statuses(&self) -> Vec<BackendStatus> {
-        futures_util::future::join_all(self.backends.iter().map(|b| b.status())).await
+        let backends = self.all_backends();
+        futures_util::future::join_all(backends.iter().map(|b| b.status())).await
+    }
+
+    /// The built-in CLIs, then the agents the user registered. A damaged file must not take the
+    /// launcher down; the settings page reports it.
+    fn all_backends(&self) -> Vec<Arc<dyn AgentBackend>> {
+        let mut all = self.backends.clone();
+        match self.acp_agents.all() {
+            Ok(agents) => all.extend(agents.into_iter().map(|a| Arc::new(AcpBackend::new(a)) as Arc<dyn AgentBackend>)),
+            Err(e) => crate::log_warn!("Agents", "your own agents are not offered: {e}"),
+        }
+        all
     }
 
     fn find_backend(&self, id: &str) -> Option<Arc<dyn AgentBackend>> {
-        self.backends.iter().find(|b| b.id() == id).cloned()
+        if let Some(b) = self.backends.iter().find(|b| b.id() == id) {
+            return Some(b.clone());
+        }
+        // Only an `acp-` id reads the file, so a built-in lookup never touches it.
+        if !id.starts_with(ID_PREFIX) {
+            return None;
+        }
+        let agent = self.acp_agents.all().ok()?.into_iter().find(|a| a.id == id)?;
+        Some(Arc::new(AcpBackend::new(agent)))
+    }
+
+    /// The agents the user registered. An unreadable file is an error here, not an empty list.
+    pub fn acp_agents(&self) -> Result<Vec<AcpAgent>, String> {
+        self.acp_agents.all()
+    }
+
+    /// Replace the registered agents. They show in the launcher from the next list on.
+    pub fn set_acp_agents(&self, agents: Vec<AcpAgent>) -> Result<Vec<AcpAgent>, String> {
+        self.acp_agents.set(agents)
+    }
+
+    /// Starts one registered agent in a throwaway folder and reports what it offers (no model
+    /// call), so the pickers know its modes, models and efforts before a first run.
+    pub async fn check_acp_agent(&self, id: &str) -> Result<AcpCheck, String> {
+        let agent = self.acp_agents.all()?.into_iter().find(|a| a.id == id).ok_or_else(|| format!("unknown agent '{id}'"))?;
+        AcpBackend::new(agent).check().await
     }
 
     /// Where attachments are saved, which a backend that takes them is let read without asking.
@@ -1536,7 +1583,9 @@ impl AgentRunService {
     /// Backends other than the real CLIs, for tests of what sits on top of this service.
     #[cfg(test)]
     pub(crate) fn with_backends(db: Arc<DatabaseManager>, backends: Vec<Arc<dyn AgentBackend>>) -> Self {
-        Self { backends, ..Self::new(db) }
+        // The test never reads the machine's own list of registered agents.
+        let acp_agents = AcpAgentStore::at(PathBuf::from("no-such-dir").join("acp-agents.json"));
+        Self { backends, acp_agents, ..Self::new(db) }
     }
 
     /// One session's full persisted transcript + event log, in order.
@@ -3010,7 +3059,8 @@ mod tests {
     /// Every adapter is listed once; Antigravity (the Codex stand-in) and Cursor stay offered.
     #[test]
     fn every_backend_is_registered_once() {
-        let ids: Vec<_> = all_backends().iter().map(|b| b.id()).collect();
+        let backends = all_backends();
+        let ids: Vec<_> = backends.iter().map(|b| b.id()).collect();
         assert_eq!(ids, ["claude-code", "antigravity", "codex", "cursor"]);
         let agy = capabilities_for("antigravity").unwrap();
         assert!(check_mode(&agy, "").is_ok() && check_mode(&agy, "acceptEdits").is_ok());

@@ -6,6 +6,8 @@ use tauri::State;
 
 use crate::rpc::Caller;
 
+use super::acp::AcpCheck;
+use super::acp_agents::AcpAgent;
 use super::backend::StartParams;
 use super::cli_status::BackendStatus;
 use super::custom_models::{CustomModel, CustomModels};
@@ -57,6 +59,34 @@ pub async fn agents_set_custom_models(
     models: Vec<CustomModel>,
 ) -> Result<Vec<CustomModel>, String> {
     service.set_custom_models(&backend_id, models)
+}
+
+/// The agents the user registered by command (settings › AI › Agent CLIs). `agents.exec`, not
+/// `agents`: it is a list of programs this app runs, and an argument may carry a token.
+#[portal_rpc_macro::rpc(cap = "agents.exec")]
+pub async fn agents_acp_agents(
+    service: State<'_, Arc<AgentRunService>>,
+) -> Result<Vec<AcpAgent>, String> {
+    service.acp_agents()
+}
+
+/// Replace the registered agents. `agents.exec`: the command is run on this PC when a thread
+/// starts on it, which is what that capability already allows a device to do through an agent.
+#[portal_rpc_macro::rpc(cap = "agents.exec")]
+pub async fn agents_set_acp_agents(
+    service: State<'_, Arc<AgentRunService>>,
+    agents: Vec<AcpAgent>,
+) -> Result<Vec<AcpAgent>, String> {
+    service.set_acp_agents(agents)
+}
+
+/// Starts one registered agent in a throwaway folder and says what it offers. No model call.
+#[portal_rpc_macro::rpc(cap = "agents.exec")]
+pub async fn agents_check_acp_agent(
+    service: State<'_, Arc<AgentRunService>>,
+    id: String,
+) -> Result<AcpCheck, String> {
+    service.check_acp_agent(&id).await
 }
 
 #[portal_rpc_macro::rpc(cap = "agents.exec")]

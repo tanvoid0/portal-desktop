@@ -25,6 +25,12 @@ export const agentCustomModelsQuery = () => ({
   queryFn: () => agentsApi.customModels(),
 });
 
+/** The agents the user registered by command (Settings › AI › Agent CLIs). */
+export const agentAcpAgentsQuery = () => ({
+  queryKey: queryKeys.agents.acpAgents,
+  queryFn: () => agentsApi.acpAgents(),
+});
+
 /** Persisted sessions, most recent first — historical, so no polling. */
 export const agentSessionsQuery = () => ({
   queryKey: queryKeys.agents.sessions,

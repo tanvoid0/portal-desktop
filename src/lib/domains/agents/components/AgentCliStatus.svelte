@@ -13,6 +13,7 @@
   import { isHiddenBackend } from '$lib/config/agents-tabs';
   import RefreshCw from '~icons/fa6-solid/rotate';
   import { agentBackendStatusQuery } from '../queries/agentsQueries.js';
+  import AgentAcpAgents from './AgentAcpAgents.svelte';
   import AgentModelIds from './AgentModelIds.svelte';
   import { CLI_STATE_LABEL, cliState, signInLabel, type CliState } from '../utils/cliStatus.js';
 
@@ -90,4 +91,6 @@
       {/each}
     </div>
   {/if}
+
+  <AgentAcpAgents />
 </div>

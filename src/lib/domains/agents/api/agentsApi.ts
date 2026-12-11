@@ -2,6 +2,8 @@ import { invokeClient } from '$lib/utils/invokeClient';
 import { generateId } from '$lib/domains/shared/utils';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
+  AcpAgent,
+  AcpCheck,
   AgentEvent,
   AgentEventSeq,
   AgentAnalytics,
@@ -36,6 +38,21 @@ export const agentsApi = {
   /** Replace one provider's own model ids; answers what was saved (names filled in). */
   setCustomModels(backendId: string, models: CustomModel[]): Promise<CustomModel[]> {
     return invokeClient.post<CustomModel[]>('agents_set_custom_models', { backendId, models });
+  },
+
+  /** The agents the user registered by command (Agent Client Protocol). Rejects if the file is damaged. */
+  acpAgents(): Promise<AcpAgent[]> {
+    return invokeClient.post<AcpAgent[]>('agents_acp_agents');
+  },
+
+  /** Replace the whole list; answers what was saved (ids made for new entries). Rejects with plain text. */
+  setAcpAgents(agents: AcpAgent[]): Promise<AcpAgent[]> {
+    return invokeClient.post<AcpAgent[]>('agents_set_acp_agents', { agents });
+  },
+
+  /** Starts one registered agent briefly and says what it offers. No model call; takes 1-20 s. */
+  checkAcpAgent(id: string): Promise<AcpCheck> {
+    return invokeClient.post<AcpCheck>('agents_check_acp_agent', { id });
   },
 
   startRun(

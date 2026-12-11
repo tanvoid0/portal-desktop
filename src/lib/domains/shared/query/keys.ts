@@ -62,6 +62,7 @@ export const queryKeys = {
     backends: ['agents', 'backends'] as const,
     backendStatus: ['agents', 'backend-status'] as const,
     customModels: ['agents', 'custom-models'] as const,
+    acpAgents: ['agents', 'acp-agents'] as const,
     sessions: ['agents', 'sessions'] as const,
     session: (id: string) => ['agents', 'sessions', id] as const,
     events: ['agents', 'events'] as const,
