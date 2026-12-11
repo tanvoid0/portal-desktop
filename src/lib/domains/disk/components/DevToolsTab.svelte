@@ -8,7 +8,12 @@
 -->
 
 <script module lang="ts">
-  import type { DevCleanerCleanProgress, DevCleanerScan, ScanProgress } from '../types';
+  import type {
+    DevCleanerCleanProgress,
+    DevCleanerCleanResult,
+    DevCleanerScan,
+    ScanProgress,
+  } from '../types';
 
   // Module level: scan, selection and scope survive leaving /utilities/disk.
   let busy = $state(false);
@@ -21,6 +26,8 @@
   let status = $state('');
   let scanRoots = $state<Set<string>>(new Set());
   let permanentDelete = $state(false);
+  // What the last removal could not do, shown until the next scan or removal.
+  let failures = $state<DevCleanerCleanResult['failed']>([]);
   let rootsLoaded = false;
   let jumpSeen = 0;
   // Latest scan wins: a deep link can start one while another is still running.
@@ -32,10 +39,12 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { open } from '@tauri-apps/plugin-dialog';
-  import type { DevCleanerCleanResult, Location } from '../types';
+  import type { Location } from '../types';
   import { fmtBytes } from '../utils';
+  import { actionLabel, isSelectable, planClean } from '../devCleanPlan';
   import { confirmAction } from '$lib/utils/confirm';
   import { warnAndUse } from '$lib/utils/failureToasts';
+  import { createLogger } from '$lib/domains/shared/services/logger';
   import { toast } from '$lib/utils/toast';
   import { Button } from '$lib/components/ui/button';
   import { Card, CardContent } from '$lib/components/ui/card';
@@ -49,6 +58,8 @@
   import RelocationCard from './RelocationCard.svelte';
 
   let { pending }: { pending: { tab: string; path?: string; seq: number } | null } = $props();
+
+  const log = createLogger('DiskCleaner');
 
   let locations = $state<Location[]>([]);
 
@@ -73,9 +84,11 @@
   });
 
   const allItems = $derived(scanResult ? scanResult.groups.flatMap((g) => g.items) : []);
-  const selectedBytes = $derived(
-    allItems.filter((i) => selected.has(i.id)).reduce((a, i) => a + i.sizeBytes, 0)
-  );
+  /** Never a kept row (risk Danger), whatever ended up in the selection. */
+  const chosenItems = $derived(allItems.filter((i) => selected.has(i.id) && isSelectable(i)));
+  const selectedBytes = $derived(chosenItems.reduce((a, i) => a + i.sizeBytes, 0));
+  /** Kept rows (risk Danger) are shown for information and cannot be chosen. */
+  const offeredItems = $derived(allItems.filter(isSelectable));
 
   /** Drives and Home are offered as one-click scopes; anything else is picked. */
   const suggestedRoots = $derived(
@@ -128,6 +141,7 @@
     status = 'Scanning…';
     scanProgress = null;
     selected = new Set();
+    failures = [];
     const roots = [...scanRoots];
     try {
       const res = await invoke<DevCleanerScan>('scan_dev_cleaners', {
@@ -144,7 +158,13 @@
           : `${res.itemCount} item${res.itemCount === 1 ? '' : 's'} found · ${fmtBytes(res.totalBytes)} reclaimable`;
     } catch (e) {
       if (run !== latestRun) return;
-      status = String(e) === 'cancelled' ? 'Scan cancelled' : `Scan failed: ${String(e)}`;
+      if (String(e) === 'cancelled') {
+        status = 'Scan cancelled';
+      } else {
+        status = `Scan failed: ${String(e)}`;
+        log.error('Dev cleaner scan failed', { error: e });
+        toast.error('Scan failed', e);
+      }
     } finally {
       if (run === latestRun) {
         busy = false;
@@ -175,7 +195,7 @@
   }
 
   function selectAll() {
-    selected = new Set(allItems.map((i) => i.id));
+    selected = new Set(offeredItems.map((i) => i.id));
   }
 
   /** Safe items only — the risk column is the whole point of showing it. */
@@ -183,32 +203,19 @@
     selected = new Set(allItems.filter((i) => i.risk === 'Safe').map((i) => i.id));
   }
 
-  /** Containers are removed by their own tooling, not moved to the Recycle Bin. */
-  const containerSelected = $derived(
-    allItems.some((i) => selected.has(i.id) && i.cleanerId !== 'projects')
-  );
-
   async function clean() {
-    if (!scanResult || selected.size === 0) return;
-    const chosen = allItems.filter((i) => selected.has(i.id));
-    const items = chosen.map((i) => ({
-      cleanerId: i.cleanerId,
-      id: i.id,
-      path: i.path,
-      kind: i.kind,
-      permanent: permanentDelete && i.cleanerId === 'projects' && i.risk === 'Safe',
-    }));
-    const permCount = items.filter((i) => i.permanent).length;
-    const ok = await confirmAction(
-      `Remove ${items.length} selected item(s) (${fmtBytes(selectedBytes)})?\n\n${
-        permCount > 0
-          ? `${permCount} Safe project item${permCount === 1 ? '' : 's'} will be permanently deleted — not recoverable. `
-          : ''
-      }Other project folders go to the Recycle Bin and can be restored. Container resources are removed by Docker/Podman and cannot.`,
-      'Remove selected',
-      { confirmLabel: 'Remove' }
-    );
-    if (!ok) return;
+    if (!scanResult || chosenItems.length === 0) return;
+    // Worktrees and the Docker disk ask once more: what they lose is named there.
+    const { requests: items, confirmations } = planClean(chosenItems, permanentDelete);
+    if (items.length === 0) return;
+    for (const c of confirmations) {
+      const ok = await confirmAction(c.message, c.title, {
+        confirmLabel: c.confirmLabel,
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    failures = [];
     busy = true;
     cleanProgress = { done: 0, total: items.length, currentPath: '' };
     status = 'Removing…';
@@ -222,15 +229,18 @@
           return { ...g, items: kept, totalBytes: kept.reduce((a, i) => a + i.sizeBytes, 0) };
         }),
         itemCount: scanResult.groups.reduce(
-          (n, g) => n + g.items.filter((i) => !cleanedPaths.has(i.path)).length,
+          (n, g) => n + g.items.filter((i) => !cleanedPaths.has(i.path) && isSelectable(i)).length,
           0
         ),
         totalBytes: scanResult.totalBytes - res.reclaimedBytes,
       };
       selected = new Set();
+      failures = res.failed;
       status = `Reclaimed ${fmtBytes(res.reclaimedBytes)} · ${res.cleaned.length} removed · ${res.failed.length} failed`;
     } catch (e) {
       status = `Removal failed: ${String(e)}`;
+      log.error('Dev cleaner removal failed', { error: e });
+      toast.error('Removal failed', e);
     } finally {
       busy = false;
       cleanProgress = null;
@@ -256,6 +266,22 @@
   <div class="mb-4 text-sm text-muted-foreground">{status}</div>
 {/if}
 
+{#if failures.length > 0}
+  <Card class="mb-4 border-destructive/40">
+    <CardContent class="space-y-1.5 py-3 text-sm">
+      <div class="font-medium text-destructive">
+        {failures.length} item{failures.length === 1 ? ' was' : 's were'} not removed
+      </div>
+      {#each failures as f (f.path + f.kind)}
+        <div class="text-xs">
+          <span class="font-mono break-all text-foreground">{f.path}</span>
+          <span class="text-muted-foreground"> — {f.error}</span>
+        </div>
+      {/each}
+    </CardContent>
+  </Card>
+{/if}
+
 {#if scanResult}
   <StatTiles
     tiles={[
@@ -269,12 +295,12 @@
     ]}
   />
 
-  {#if allItems.length > 0}
+  {#if offeredItems.length > 0}
     <SelectionBar
       count={selected.size}
       bytes={selectedBytes}
       disabled={busy}
-      actionLabel={containerSelected || permanentDelete ? 'Remove selected' : 'Move to Recycle Bin'}
+      actionLabel={actionLabel(chosenItems, permanentDelete)}
       onaction={clean}
     >
       {#snippet tools()}
@@ -286,6 +312,10 @@
           id="devtools-permanent"
           label="Delete Safe project folders permanently"
         />
+        <span class="text-xs text-muted-foreground">
+          Git worktrees, Cargo build dirs, temp files, containers and the Docker disk are always
+          deleted for good.
+        </span>
       {/snippet}
     </SelectionBar>
   {/if}
@@ -306,8 +336,8 @@
 {:else if !busy}
   <Card>
     <CardContent class="py-10 text-center text-sm text-muted-foreground">
-      Nothing scanned yet. <span class="text-foreground">Scan</span> checks Docker and Podman; add a folder
-      above to include project build output.
+      Nothing scanned yet. <span class="text-foreground">Scan</span> checks tool caches, temp files, Docker
+      and Podman; add a folder above to include project build output, git worktrees and Cargo build dirs.
     </CardContent>
   </Card>
 {/if}

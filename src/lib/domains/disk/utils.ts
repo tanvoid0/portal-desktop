@@ -216,7 +216,32 @@ export const KIND_BADGE: Record<string, string> = {
   projects: 'bg-status-success-bg text-status-success border-status-success/30',
   docker: 'bg-status-info-bg text-status-info border-status-info/30',
   podman: 'bg-status-info-bg text-status-info border-status-info/30',
+  git_worktrees: 'bg-status-warning-bg text-status-warning border-status-warning/30',
+  cargo_build_dirs: 'bg-status-warning-bg text-status-warning border-status-warning/30',
+  temp_files: 'bg-secondary text-secondary-foreground border-border',
+  vm_disk: 'bg-status-info-bg text-status-info border-status-info/30',
+  worktree: 'bg-status-warning-bg text-status-warning border-status-warning/30',
+  'worktree-kept': 'bg-status-error-bg text-status-error border-status-error/30',
+  'cargo-build-dir': 'bg-status-success-bg text-status-success border-status-success/30',
+  'cargo-incremental': 'bg-status-success-bg text-status-success border-status-success/30',
+  'cargo-target-dir': 'bg-status-warning-bg text-status-warning border-status-warning/30',
+  'temp-file': 'bg-secondary text-secondary-foreground border-border',
+  'temp-dir': 'bg-secondary text-secondary-foreground border-border',
+  'vm-disk-compact': 'bg-status-warning-bg text-status-warning border-status-warning/30',
 };
+
+/** Shown instead of the raw kind where the kind alone reads badly. */
+const DEV_KIND_LABEL: Record<string, string> = {
+  'worktree-kept': 'kept',
+  'cargo-build-dir': 'old build dir',
+  'cargo-incremental': 'incremental cache',
+  'cargo-target-dir': 'idle target dir',
+  'vm-disk-compact': 'compact disk',
+};
+
+export function devKindLabel(kind: string): string {
+  return DEV_KIND_LABEL[kind] ?? kind.replace(/-/g, ' ');
+}
 
 /** Summary stat cards (3-up) — extra columns on ultrawide so cards don't stretch. */
 export const DISK_STAT_GRID =

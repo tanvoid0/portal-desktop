@@ -2,9 +2,15 @@
 //! resources via its own mechanism (CLI, filesystem walk, …). Register new
 //! cleaners in `registry()` below.
 
+pub mod cargo_build_dirs;
 pub mod container_runtime;
+mod discovery;
+pub mod git_worktrees;
 pub mod known_caches;
 pub mod projects;
+pub mod temp_files;
+mod util;
+pub mod vm_disk;
 
 use std::sync::atomic::AtomicBool;
 
@@ -81,7 +87,8 @@ pub struct DevCleanerCleanItem {
     pub path: String,
     pub kind: String,
     /// Hard-delete instead of moving to the Recycle Bin. Ignored by cleaners
-    /// (containers) that are already permanent by nature.
+    /// (containers, worktrees, Cargo build dirs, temp files, the VM disk) that
+    /// are already permanent by nature.
     #[serde(default)]
     pub permanent: bool,
 }
@@ -133,6 +140,10 @@ pub trait DevCleaner: Send + Sync {
     fn label(&self) -> &'static str;
     /// True when `scan` needs filesystem roots in the context (e.g. projects).
     fn needs_roots(&self) -> bool;
+    /// What to tell the user when `needs_roots` and none are picked.
+    fn roots_hint(&self) -> &'static str {
+        "Pick one or more drives or folders to scan for project junk"
+    }
     fn scan(
         &self,
         ctx: &DevCleanerScanContext,
@@ -149,8 +160,12 @@ fn registry() -> Vec<Box<dyn DevCleaner>> {
     vec![
         Box::new(known_caches::KnownCachesCleaner),
         Box::new(projects::ProjectDevCleaner),
+        Box::new(git_worktrees::GitWorktreesCleaner),
+        Box::new(cargo_build_dirs::CargoBuildDirsCleaner),
+        Box::new(temp_files::TempFilesCleaner::default()),
         Box::new(container_runtime::ContainerRuntimeCleaner::docker()),
         Box::new(container_runtime::ContainerRuntimeCleaner::podman()),
+        Box::new(vm_disk::VmDiskCleaner),
     ]
 }
 
@@ -166,9 +181,7 @@ pub fn scan_all(
                 cleaner_id: cleaner.id().to_string(),
                 label: cleaner.label().to_string(),
                 available: false,
-                unavailable_reason: Some(
-                    "Pick one or more drives or folders to scan for project junk".into(),
-                ),
+                unavailable_reason: Some(cleaner.roots_hint().into()),
                 total_bytes: 0,
                 items: vec![],
             }
@@ -179,7 +192,13 @@ pub fn scan_all(
     }
 
     let total_bytes = groups.iter().map(|g| g.total_bytes).sum();
-    let item_count = groups.iter().map(|g| g.items.len()).sum();
+    // `Risk::Danger` rows are shown so the user can see why something was kept
+    // (a dirty worktree); they are not reclaimable and not counted.
+    let item_count = groups
+        .iter()
+        .flat_map(|g| &g.items)
+        .filter(|i| i.risk != Risk::Danger)
+        .count();
     Ok(DevCleanerScan {
         total_bytes,
         item_count,
@@ -244,5 +263,92 @@ pub fn clean_items<F: FnMut(DevCleanerCleanProgress)>(
         cleaned,
         failed,
         reclaimed_bytes,
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    /// Read-only scan of the four newer cleaners against this machine. Never
+    /// cleans. Roots come from `PORTAL_LIVE_ROOTS` (`;`-separated), else `D:\projects`.
+    /// Run: `cargo test live_scan_real_machine -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the real machine"]
+    fn live_scan_real_machine() {
+        let roots: Vec<String> = std::env::var("PORTAL_LIVE_ROOTS")
+            .unwrap_or_else(|_| r"D:\projects".into())
+            .split(';')
+            .filter(|r| !r.is_empty())
+            .map(str::to_string)
+            .collect();
+        let ctx = DevCleanerScanContext {
+            roots,
+            extra_protected: vec![],
+        };
+        let cancel = AtomicBool::new(false);
+        let hooks = DevCleanerWalkHooks {
+            cancel: &cancel,
+            on_progress: &|_| {},
+        };
+        let gb = |b: u64| format!("{:.2} GB", b as f64 / 1_073_741_824.0);
+
+        // Today nothing under D:uild\cargo is a week old, so also show what the
+        // Cargo scan would list ten days from now (still read-only).
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10 * 24 * 3600);
+        let simulated = cargo_build_dirs::CargoBuildDirsCleaner
+            .scan_at(&ctx, Some(&hooks), later)
+            .unwrap();
+        println!(
+            "
+== SIMULATED +10 days: {} total={} items={}",
+            simulated.label,
+            gb(simulated.total_bytes),
+            simulated.items.len()
+        );
+        for i in simulated.items.iter().take(12) {
+            println!("   {:>10} {:<18} {}", gb(i.size_bytes), i.kind, i.path);
+        }
+
+        for id in ["git_worktrees", "cargo_build_dirs", "temp_files", "vm_disk"] {
+            let cleaner = registry().into_iter().find(|c| c.id() == id).unwrap();
+            let started = std::time::Instant::now();
+            let group = cleaner
+                .scan(&ctx, cleaner.needs_roots().then_some(&hooks))
+                .unwrap();
+            println!(
+                "\n== {} [{}] available={} total={} items={} ({:.1}s)",
+                group.label,
+                group.cleaner_id,
+                group.available,
+                gb(group.total_bytes),
+                group.items.len(),
+                started.elapsed().as_secs_f32()
+            );
+            if let Some(why) = &group.unavailable_reason {
+                println!("   unavailable: {why}");
+            }
+            if id == "vm_disk" {
+                println!("   {}", vm_disk::describe_machine());
+            }
+            for i in group.items.iter().take(25) {
+                let risk = match i.risk {
+                    Risk::Safe => "Safe",
+                    Risk::Review => "Review",
+                    Risk::Danger => "Danger",
+                };
+                println!(
+                    "   {:>10} {:<6} {:<18} {}\n              {}",
+                    gb(i.size_bytes),
+                    risk,
+                    i.kind,
+                    i.path,
+                    i.reason
+                );
+            }
+            if group.items.len() > 25 {
+                println!("   ... {} more", group.items.len() - 25);
+            }
+        }
     }
 }
