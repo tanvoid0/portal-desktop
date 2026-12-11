@@ -1472,6 +1472,73 @@ impl AgentRunService {
         txn.commit().await.map_err(|e| format!("agents: delete session failed: {e}"))
     }
 
+    /// Ends a session's run if one is live, then deletes the session and its thread: what a
+    /// discard needs. Unlike `delete_session` it does not wait out `EVENT_REPLAY_GRACE` (nobody
+    /// replays a thread that is being thrown away), and a session that is already gone is
+    /// success, so a retry after a half-finished discard just finishes it.
+    pub async fn discard_session(&self, session_id: &str) -> Result<(), String> {
+        if self.is_live(session_id).await {
+            // "run not found" is the run ending between the check and the kill.
+            let _ = self.cancel(session_id).await;
+            let mut waited = Duration::ZERO;
+            while self.is_live(session_id).await {
+                if waited >= Duration::from_secs(20) {
+                    return Err("the run did not stop in time; try again".into());
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                waited += Duration::from_millis(250);
+            }
+        }
+        {
+            let mut runs = self.runs.lock().await;
+            if runs.get(session_id).is_some_and(|e| e.exited) {
+                runs.remove(session_id);
+            }
+        }
+        // The pump marks the run exited before it writes the row's end, so wait for the row.
+        for _ in 0..50 {
+            match agent_session::Entity::find_by_id(session_id.to_string()).one(self.db.get_connection()).await {
+                Ok(Some(row)) if row.status == "running" => tokio::time::sleep(Duration::from_millis(100)).await,
+                _ => break,
+            }
+        }
+        // The thread's own actor may still be folding the run's last events into its log; a
+        // round trip through its queue waits for them, so the delete cannot race a commit that
+        // would bring the thread back.
+        if let Some(hub) = self.thread_hub.get() {
+            let _ = hub.snapshot(session_id).await;
+        }
+        match self.delete_session(session_id).await {
+            Err(e) if e == "session not found" => Ok(()),
+            other => other,
+        }
+    }
+
+    /// Whether a start on `backend_id` with `model` would be accepted, short of starting it,
+    /// so a caller that starts several can refuse before it has made anything. Returns what
+    /// the provider offers.
+    pub async fn check_launch(&self, backend_id: &str, model: Option<&str>) -> Result<ProviderCapabilities, String> {
+        let backend = self
+            .find_backend(backend_id)
+            .ok_or_else(|| format!("unknown provider '{backend_id}'"))?;
+        if !backend.detect().await {
+            return Err(format!("{} is not installed", backend.display_name()));
+        }
+        check_model(model.unwrap_or_default().trim())?;
+        Ok(backend.capabilities())
+    }
+
+    /// How many more runs may start before a start would wait for a free slot.
+    pub fn free_run_slots(&self) -> usize {
+        self.semaphore.available_permits()
+    }
+
+    /// Backends other than the real CLIs, for tests of what sits on top of this service.
+    #[cfg(test)]
+    pub(crate) fn with_backends(db: Arc<DatabaseManager>, backends: Vec<Arc<dyn AgentBackend>>) -> Self {
+        Self { backends, ..Self::new(db) }
+    }
+
     /// One session's full persisted transcript + event log, in order.
     /// `Ok(None)` means "no such session"; `Err` is a real DB failure — kept
     /// distinct so the frontend's `PageError` only fires on the latter.

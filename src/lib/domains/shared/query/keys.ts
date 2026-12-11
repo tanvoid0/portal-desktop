@@ -83,6 +83,15 @@ export const queryKeys = {
   threads: {
     list: ['threads', 'list'] as const,
   },
+  fanout: {
+    /** Comparisons with a copy still to decide on. */
+    list: ['fanout', 'list'] as const,
+    /** Prefix of every `group` key (invalidate after a keep or discard). */
+    groups: ['fanout', 'group'] as const,
+    group: (id: string) => ['fanout', 'group', id] as const,
+    /** What the launcher knows about a folder: a repository with a commit, and what is uncommitted. */
+    repo: (repoRoot: string) => ['fanout', 'repo', repoRoot] as const,
+  },
   sync: {
     all: ['sync'] as const,
     config: ['sync', 'config'] as const,

@@ -8,6 +8,8 @@
   import { goto } from '$app/navigation';
   import { ScrollArea } from '$lib/components/ui/scroll-area/index.js';
   import { Badge } from '$lib/components/ui/badge';
+  import { Button } from '$lib/components/ui/button';
+  import CodeCompare from '~icons/fa6-solid/code-compare';
   import { PageContainer, PageLoading, PageError } from '$lib/components/shell';
   import CoderFeed from '$lib/domains/coder/components/CoderFeed.svelte';
   import ApprovalBanner from '$lib/domains/coder/components/ApprovalBanner.svelte';
@@ -20,6 +22,8 @@
   import type { ModelChoice } from '$lib/domains/coder/utils/modelChoices.js';
   import type { ProviderSeed } from '$lib/domains/coder/services/threadActions.js';
   import type { ProviderOption } from '$lib/config/agents-tabs';
+  import FanoutInProgress from '$lib/domains/fanout/components/FanoutInProgress.svelte';
+  import FanoutLauncher from '$lib/domains/fanout/components/FanoutLauncher.svelte';
   import AgentSessionTimeline from './AgentSessionTimeline.svelte';
   import { capabilitiesQuery, NO_CAPABILITIES } from '$lib/domains/coder/config/capabilities.js';
   import { threadStore } from '$lib/domains/threads/state/threadStore.svelte';
@@ -92,6 +96,8 @@
 
   let starting = $state(false);
   let draft = $state('');
+  /** "Compare models…": the same prompt on several models, each in its own worktree. */
+  let compareOpen = $state(false);
   // Launch settings for a new run; a started thread keeps its own model, mode and effort.
   let cwd = $state(untrack(() => initialCwd) ?? '');
   let modelName = $state('');
@@ -363,9 +369,28 @@
                   onEffortChange={(e) => (launchEffort = e)}
                   disabled={starting}
                 />
+                {#if !isMobileShell}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="h-7 gap-1.5 rounded-full border border-border/80 bg-muted/40 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+                    title="Run this prompt on several models, each in its own git worktree"
+                    disabled={starting}
+                    onclick={() => (compareOpen = true)}
+                  >
+                    <CodeCompare class="size-3" />
+                    Compare models…
+                  </Button>
+                {/if}
               {/snippet}
             </CoderComposer>
+            {#if !isMobileShell}
+              <FanoutInProgress />
+            {/if}
           </PageContainer>
+          {#if !isMobileShell}
+            <FanoutLauncher bind:open={compareOpen} initialCwd={cwd} initialPrompt={draft} />
+          {/if}
         </div>
       {/if}
     </div>

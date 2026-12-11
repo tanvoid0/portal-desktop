@@ -59,6 +59,7 @@ pub mod m20261127_000056_create_thread_log;
 pub mod m20261127_000057_create_agent_session_tombstones;
 pub mod m20261206_000058_add_project_package_manager_override;
 pub mod m20261207_000059_add_pattern_instinct_lifecycle;
+pub mod m20261211_000060_create_fanout_tables;
 pub mod runner;
 
 // Re-export all migrations for easy access
@@ -121,6 +122,7 @@ pub use m20261127_000056_create_thread_log::Migration as createThreadLog;
 pub use m20261127_000057_create_agent_session_tombstones::Migration as createAgentSessionTombstones;
 pub use m20261206_000058_add_project_package_manager_override::Migration as addProjectPackageManagerOverride;
 pub use m20261207_000059_add_pattern_instinct_lifecycle::Migration as addPatternInstinctLifecycle;
+pub use m20261211_000060_create_fanout_tables::Migration as createFanoutTables;
 
 pub struct Migrator;
 
@@ -217,5 +219,6 @@ pub fn get_migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(createAgentSessionTombstones),
         Box::new(addProjectPackageManagerOverride),
         Box::new(addPatternInstinctLifecycle),
+        Box::new(createFanoutTables),
     ]
 }

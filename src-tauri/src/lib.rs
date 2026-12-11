@@ -430,6 +430,11 @@ pub fn run() {
             agents_service.attach_thread_hub(thread_hub.clone());
             thread_hub.register_cli_effects(std::sync::Arc::new(agents_service.clone()));
             app.manage(thread_hub);
+            // One prompt on several models, a worktree each: holds the run service it starts them on.
+            app.manage(std::sync::Arc::new(domains::fanout::FanoutService::new(
+                db_manager_arc.clone(),
+                agents_service.clone(),
+            )));
             app.manage(agents_service);
 
             // Initialize pipeline services
@@ -1144,6 +1149,12 @@ pub fn run() {
             domains::agents::agents_set_model,
             domains::agents::agents_switch_provider,
             domains::agents::agents_set_effort,
+            domains::fanout::fanout_inspect_repo,
+            domains::fanout::fanout_start,
+            domains::fanout::fanout_list,
+            domains::fanout::fanout_get,
+            domains::fanout::fanout_keep,
+            domains::fanout::fanout_discard,
             domains::threads::coder_capabilities,
             domains::threads::coder_thread_list,
             domains::threads::coder_thread_snapshot,

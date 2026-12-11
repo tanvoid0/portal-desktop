@@ -631,6 +631,9 @@ b",
         assert_eq!(capability("agents_start_run"), Some("agents.exec"));
         assert_eq!(capability("agents_switch_provider"), Some("agents.exec"));
         assert_eq!(capability("agents_list_sessions"), Some("agents.history"));
+        assert_eq!(capability("fanout_start"), Some("agents.exec"));
+        assert_eq!(capability("fanout_discard"), Some("agents.exec"));
+        assert_eq!(capability("fanout_list"), Some("agents.history"));
         assert_eq!(capability("get_pipelines"), Some("pipelines"));
         assert_eq!(capability("execute_pipeline"), Some("terminal.exec"));
         assert_eq!(capability("github_list_repositories"), Some("github"));

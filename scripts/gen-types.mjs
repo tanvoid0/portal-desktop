@@ -18,6 +18,7 @@ const GENERATED = [
   'src/lib/domains/database/generated',
   'src/lib/domains/devices/generated',
   'src/lib/domains/disk/generated',
+  'src/lib/domains/fanout/generated',
   'src/lib/domains/github/generated',
   'src/lib/domains/projects/generated',
   'src/lib/domains/threads/generated',

@@ -11,6 +11,7 @@ pub mod disk;
 pub mod documents;
 pub mod elevation;
 pub mod environment;
+pub mod fanout;
 pub mod github;
 pub mod ide;
 pub mod kubernetes;

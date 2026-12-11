@@ -24,7 +24,7 @@ Board: epic #1907.
 | 3     | #1909 | honest per-provider capabilities, mid-thread switching   | M    | built, see Status |
 | 4     | #1910 | diffs for every provider via git checkpoints             | M-L  | built, see Status |
 | 5     | #1911 | shared composer and feed polish                          | L    | part built        |
-| 6     | #1912 | ACP adapter, provider handoff, multi-model fan-out       | L    | not started       |
+| 6     | #1912 | ACP adapter, provider handoff, multi-model fan-out       | L    | part built        |
 | 7     | #1913 | Portal engine as an `AgentBackend`                       | XL   | decide after 1-6  |
 
 State as of 2026-12-09, read from the tree and git history (tests and the app were not run):
@@ -296,7 +296,39 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     word, switched to Antigravity, and Antigravity answered it from the transcript; the follow-up
     showed as typed. Left: a model change on a provider with no `model_switch` (Cursor), switching
     back and forth under load, and the budget counts characters, not tokens.
-  - Left in Phase 6: `agents/acp.rs`, fan-out.
+  - **Fan-out** (2026-12-11; new domain `fanout/` in `portal-core` and `src-tauri/src/domains/fanout/`,
+    migration 60 `fanout_groups` and `fanout_members`, RPC `fanout_inspect_repo`, `fanout_start`,
+    `fanout_keep`, `fanout_discard` (cap `agents.exec`) and `fanout_list`, `fanout_get` (cap
+    `agents.history`); frontend `src/lib/domains/fanout/` and the route `/ai/coder/fanout/<group>`):
+    the user picks 2 to 4 models and one prompt. The app makes one git worktree per model from the
+    same commit (`<repo>/.portal-worktrees/fanout-<id>/<provider>-<model>`, branch
+    `portal/fanout-<id>/<provider>-<model>`; the same model twice gets `-2`), starts one agent CLI
+    thread in each with the same prompt (each in its provider's "accept edits" mode where it has
+    one, shell commands still ask), and shows the diffs side by side with `GitChangesPanel` per copy.
+    The domain holds the run service and the coder's worktree helpers, so `agents` stays free of
+    `coder`. It is all or nothing: the rows are written first, then the worktrees, then the runs, and
+    a copy that cannot start takes the others down (threads, worktrees, branches), the error naming
+    its model. `.portal-worktrees/` is hidden through the repository's local `info/exclude`, never a
+    tracked file. The copies come from a commit, so uncommitted files are not in them: the launcher
+    says how many, and the compare page keeps saying it. **Keep** leaves a copy's branch, worktree and
+    thread alone (with "discard the others" in one step); **Discard** stops the run, deletes the thread,
+    removes the worktree (`--force`, retried: the thread's own end-of-turn checkpoint can still be
+    running git in it) and deletes the branch, each step safe to repeat; a copy that cannot be removed
+    stays with its error and a Retry. The group disappears once every copy is kept or gone. Nothing is
+    ever merged for the user: a kept copy shows its branch. The launcher's "Compare models…" opens a
+    dialog seeded with the folder and the typed prompt; the compare page is capped on an ultrawide and
+    stacks on a narrow window. A reviewer pass found and had fixed: a copy the user kept could be
+    discarded by id, a half-discarded copy could be kept, a delete could race the run's last
+    write, the branch and path of a row are fenced before anything is removed, and the launcher
+    dialog could be closed under a running start. Run on the dev daemon with real CLIs on a
+    throwaway repository: Claude Code Haiku and Antigravity each added their own `notes.txt` in their
+    own worktree, both diffs showed side by side, and "Discard all" left the repository with only
+    `main`, no `.portal-worktrees`, no threads and no group row. Left: Cursor and Codex copies were
+    not run; "Keep" and "Keep, discard others" were seen only in Rust tests (not in the app); a
+    second start can wait on the 10-run limit if it races another (the check before it can be
+    beaten); a model id cannot be typed in free text in the dialog (the provider's list, custom ids
+    included); the launcher button is hidden on the mobile shell.
+  - Left in Phase 6: `agents/acp.rs`.
 
 Phase 1 comes first because phases 2-6 all read thread state, and that state has to live on the
 hub before a second client can use it. Phases 3 and 4 are independent (adapters vs git module)
@@ -505,8 +537,8 @@ a temp repo (checkpoint, diff, revert, untracked files, HEAD and index unchanged
 - Switch provider or model mid-thread: start the new backend session seeded with a budgeted
   transcript handoff (no reasoning or raw tool state), recorded as an event in the same thread.
   Fixes QA-085.
-- Fan-out: pick several models → one thread + worktree each, same prompt, diffs side by side.
-  Builds on multitask and `coder/worktree.rs`.
+- Fan-out (built, see Status): pick several models → one thread + worktree each, same prompt, diffs
+  side by side. Builds on `coder/worktree.rs`, not on multitask (that is Portal-engine only).
 
 ## Phase 7 — decide later: Portal engine as an `AgentBackend`
 
