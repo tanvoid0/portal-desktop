@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pressureClass, pressureTextClass, usedPct } from './utils';
+import { devKindLabel, pressureClass, pressureTextClass, usedPct } from './utils';
 
 describe('pressureTextClass', () => {
   it('steps from green to amber at 75 and red at 90', () => {
@@ -36,5 +36,14 @@ describe('pressureClass', () => {
     expect(pressureClass(89.9)).toContain('bg-status-warning');
     expect(pressureClass(90)).toContain('bg-status-error');
     expect(pressureClass(100)).toContain('bg-status-error');
+  });
+});
+
+describe('devKindLabel', () => {
+  it('names the new cleaner kinds and falls back to the kind with spaces', () => {
+    expect(devKindLabel('worktree-kept')).toBe('kept');
+    expect(devKindLabel('vm-disk-compact')).toBe('compact disk');
+    expect(devKindLabel('stopped-container')).toBe('stopped container');
+    expect(devKindLabel('worktree')).toBe('worktree');
   });
 });
