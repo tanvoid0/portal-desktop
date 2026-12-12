@@ -9,7 +9,6 @@
  * (QA-321).
  */
 
-import { isTauriEnvironment } from '$lib/utils/tauri';
 import type { TerminalOutput } from '../types';
 
 type OutputHandler = (output: TerminalOutput) => void;
@@ -190,8 +189,6 @@ async function ensureListener(): Promise<void> {
   const global = getGlobal();
   if (!global.setupPromise) {
     const setup = (async () => {
-      if (!isTauriEnvironment()) return;
-
       global.unsubscribe?.();
       global.unsubscribe = undefined;
 

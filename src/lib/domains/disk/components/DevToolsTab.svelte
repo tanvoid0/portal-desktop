@@ -37,7 +37,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke, listen } from '$lib/backend';
-  import { open } from '$lib/backend/host';
   import type { Location } from '../types';
   import { fmtBytes } from '../utils';
   import { actionLabel, isSelectable, planClean } from '../devCleanPlan';
@@ -120,9 +119,7 @@
     scanRoots = next;
   }
 
-  async function pickFolder() {
-    const dir = await open({ directory: true, multiple: false });
-    if (typeof dir !== 'string') return;
+  function addScanRoot(dir: string) {
     scanRoots = new Set([...scanRoots, dir]);
     saveRoot(dir);
   }
@@ -253,7 +250,7 @@
   {scanRoots}
   {busy}
   ontoggleRoot={toggleRoot}
-  onpick={pickFolder}
+  onpick={addScanRoot}
   onscan={runScan}
   oncancel={cancelScan}
 />

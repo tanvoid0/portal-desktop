@@ -1,4 +1,5 @@
 import { createQuery } from '@tanstack/svelte-query';
+import { backend } from '$lib/backend';
 import { queryKeys } from '$lib/domains/shared/query/keys';
 import {
   queryClient,
@@ -17,10 +18,14 @@ import {
 /** The move journal. Polled: a move's progress/state can change with nothing else on
  *  screen triggering a refetch (the banner and the dialog both read off this one query). */
 export function createProjectMovesQuery() {
+  // Moving a project is desktop-only, so a browser has no journal to poll
+  // (ADR-0001 Part 3 §2). Disabled rather than failing every five seconds.
+  const allowed = backend.can('list_project_moves');
   return createQuery(() => ({
     queryKey: queryKeys.projects.moves,
     queryFn: listProjectMoves,
-    refetchInterval: 5000,
+    enabled: allowed,
+    refetchInterval: allowed ? 5000 : false,
   }));
 }
 

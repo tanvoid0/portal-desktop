@@ -735,12 +735,27 @@ async fn whoami(Extension(trust): Extension<Trust>) -> Response {
                 .collect(),
         ),
     };
+    // ADR-0001 Part 3 §3, the "App identifier, home folder" row: the desktop
+    // window asks Tauri's `app` and `path` plugins; a browser page has no
+    // plugins, so it reads both from here. Only a local caller gets them — a
+    // paired phone has no use for this PC's folder layout, and the identifier
+    // says which build (`.dev` or not) is answering, which is a local question.
+    let (identifier, home_dir) = if local {
+        (
+            Some(crate::app_paths::app_identifier()),
+            dirs::home_dir().map(|p| p.to_string_lossy().into_owned()),
+        )
+    } else {
+        (None, None)
+    };
     axum::Json(json!({
         "name": host_name(),
         "version": env!("CARGO_PKG_VERSION"),
         "local": local,
         "device_id": device_id,
         "caps": caps,
+        "identifier": identifier,
+        "home_dir": home_dir,
     }))
     .into_response()
 }
@@ -1742,6 +1757,11 @@ mod tests {
         assert_eq!(v["local"], true);
         assert!(v["device_id"].is_null());
         assert_eq!(v["caps"].as_array().unwrap().len(), crate::rpc::capabilities().len());
+        // The host row of ADR-0001 Part 3 §3: a local caller (a browser page on
+        // this PC) reads the identifier and home folder here instead of from
+        // Tauri's plugins.
+        assert_eq!(v["identifier"], crate::app_paths::app_identifier());
+        assert!(v["home_dir"].is_string());
 
         let paired = whoami(Extension(Trust::Remote {
             device_id: "dev-1".into(),
@@ -1755,6 +1775,9 @@ mod tests {
         assert_eq!(v["local"], false);
         assert_eq!(v["device_id"], "dev-1");
         assert_eq!(v["caps"], json!(["coder"]));
+        // A paired device has no use for this PC's folder layout.
+        assert!(v["identifier"].is_null());
+        assert!(v["home_dir"].is_null());
 
         // `/whoami` is not public: an unauthenticated remote gets the 401.
         assert!(classify(remote(), &HeaderMap::new(), "/whoami", None, true, |_| None).is_err());

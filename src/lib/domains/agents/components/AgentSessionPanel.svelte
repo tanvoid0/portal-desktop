@@ -53,7 +53,7 @@
   import { getErrorMessage } from '$lib/utils/errorMessage';
   import { canSaveAttachments } from '$lib/domains/coder/utils/attachment.js';
   import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
-  import { isMobileShell } from '$lib/domains/mobile/shell';
+  import { isMobileShell } from '$lib/host';
 
   const CWD_STORAGE_KEY = 'portal-agents-last-cwd';
 

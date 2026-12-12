@@ -20,7 +20,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke } from '$lib/backend';
-  import { open } from '$lib/backend/host';
+  import { host } from '$lib/host';
   import type { RelocationResult } from '../generated/RelocationResult';
   import { fmtBytes } from '../utils';
   import { confirmAction } from '$lib/utils/confirm';
@@ -47,11 +47,10 @@
   }
 
   async function pickTarget() {
-    const dir = await open({ directory: true, multiple: false });
-    if (typeof dir === 'string') {
-      targetRoot = dir;
-      plans = {}; // plans are specific to a destination
-    }
+    const dir = await host.pickFolder({ title: 'Destination folder' });
+    if (dir === null) return;
+    targetRoot = dir;
+    plans = {}; // plans are specific to a destination
   }
 
   async function plan(tool: RelocatableTool) {
@@ -102,7 +101,9 @@
 
     <div class="flex flex-col gap-2 sm:flex-row">
       <Input bind:value={targetRoot} placeholder="Destination folder, e.g. I:\build" />
-      <Button variant="outline" onclick={pickTarget}>Browse…</Button>
+      {#if host.has('pickPath')}
+        <Button variant="outline" onclick={pickTarget}>Browse…</Button>
+      {/if}
     </div>
 
     {#if error}

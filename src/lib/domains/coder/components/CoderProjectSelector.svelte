@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { open } from '$lib/backend/host';
+  import PathPickerButton from '$lib/components/path-picker-button.svelte';
   import FolderOpen from '~icons/fa6-solid/folder-open';
   import FolderPlus from '~icons/fa6-solid/folder-plus';
   import { Button } from '$lib/components/ui/button';
@@ -100,9 +100,7 @@
     onSelect?.(path, match?.id);
   }
 
-  async function browse() {
-    const dir = await open({ directory: true, multiple: false });
-    if (typeof dir !== 'string') return;
+  function browsed(dir: string) {
     const match = projects.find((p) => p.path === dir);
     if (match) {
       value = match.path;
@@ -152,9 +150,15 @@
       onSelect={handleProjectChange}
     />
 
-    <Button size="icon" variant="ghost" title="Browse for a folder" onclick={browse} {disabled}>
+    <PathPickerButton
+      size="icon"
+      variant="ghost"
+      title="Browse for a folder"
+      onPick={browsed}
+      {disabled}
+    >
       <FolderOpen class="h-4 w-4" />
-    </Button>
+    </PathPickerButton>
   </div>
 
   {#if importPath}

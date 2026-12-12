@@ -18,7 +18,7 @@
   import ToastContainer from '$lib/components/ui/toast-container.svelte';
   import { toast } from '$lib/utils/toast';
   import { initDeepLinks } from '$lib/utils/deepLink';
-  import { isMobileShell } from '$lib/domains/mobile/shell';
+  import { isMobileShell } from '$lib/host';
   import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
   import { installLogCapture } from '$lib/domains/logs/services/logForwarder';
   import { installFailureToasts } from '$lib/utils/failureToasts';

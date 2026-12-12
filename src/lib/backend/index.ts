@@ -9,15 +9,14 @@
  * same code either way (`errors.ts`).
  *
  * `portal/no-tauri-imports` is what holds the line: `@tauri-apps/*` may only be
- * imported by `ipc.ts` (the transport) and `host.ts` (native features, which
- * step 6 moves to `$lib/host`).
+ * imported by `ipc.ts` (the transport) and `src/lib/host/tauri.ts` (the native
+ * features, ADR-0001 step 6).
  *
  * Command names come from `generated/commands.ts`, written from the same
  * `inventory` registry `POST /rpc/{command}` dispatches on, so a typo or a
  * command someone deleted in Rust fails `pnpm check` instead of a call at
  * runtime.
  */
-import { hasBackend, isLocalhost } from './environment';
 import { ipcInvoke, ipcListen, isTauri, type Event, type InvokeArgs, type UnlistenFn } from './ipc';
 import { httpInvoke, httpListen, RESYNCED_EVENT } from './http';
 import { asBackendError, BackendError } from './errors';
@@ -27,7 +26,6 @@ import { forwardLog } from '$lib/domains/logs/services/logForwarder';
 
 export { COMMANDS, type BackendCommand };
 export type { Event as BackendEvent, InvokeArgs as BackendArgs, UnlistenFn };
-export { hasBackend, isLocalhost };
 export { BackendError, isBackendError, neverArrived, VAULT_LOCKED_MESSAGE } from './errors';
 export type { BackendErrorCode };
 
@@ -48,7 +46,7 @@ export type MobileShellCommand =
   | 'mobile_pair'
   | 'mobile_status';
 
-/** Which transport is behind `invoke`. Step 6's `$lib/host` reads this. */
+/** Which transport is behind `invoke`. `$lib/host` reads this. */
 export type BackendKind = 'ipc' | 'http';
 
 /**
@@ -94,7 +92,8 @@ export function setCapabilitySource(source: CapabilitySource): void {
  * no remote caller may ever reach it — the same rule the daemon applies).
  *
  * Reads `$state` through the registered source, so a `$derived` over it in a
- * component stays reactive. Step 6 is what puts it on buttons.
+ * component stays reactive. The desktop-only commands' buttons ask it before
+ * they draw (ADR-0001 Part 3 §2).
  */
 export function can(command: BackendCommand): boolean {
   const meta = COMMANDS[command];

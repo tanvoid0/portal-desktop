@@ -4,7 +4,7 @@ import { listen } from '$lib/backend';
 import { goto } from '$app/navigation';
 import { warnAndUse } from '$lib/utils/failureToasts';
 import { restartApp } from '$lib/utils/restartApp';
-import { isTauriEnvironment } from '$lib/utils/tauri';
+import { backend } from '$lib/backend';
 import { toast } from '$lib/utils/toast';
 import { pullSync, takeBootRestore } from '../api/syncApi';
 import type { PullResult, RestoreProgress } from '../types';
@@ -44,7 +44,7 @@ export async function runRestore(password: string, version?: number): Promise<Pu
  * tab gets "no command"), and a tab must not swallow the notice the desktop is owed.
  */
 export async function announceBootRestore(): Promise<void> {
-  if (!isTauriEnvironment()) return;
+  if (!backend.can('sync_boot_restore')) return;
   const boot = await takeBootRestore().catch(
     warnAndUse('Could not check on the last restore', null)
   );

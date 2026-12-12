@@ -10,7 +10,7 @@
   } from '$lib/components/ui/dialog';
   import { Input } from '$lib/components/ui/input';
   import { Button } from '$lib/components/ui/button';
-  import { open } from '$lib/backend/host';
+  import { host } from '$lib/host';
 
   interface Props {
     projectPath?: string;
@@ -24,8 +24,8 @@
   let busy = $state(false);
 
   async function browse() {
-    const picked = await open({ multiple: false, directory: false, defaultPath: projectPath });
-    if (typeof picked === 'string') path = picked;
+    const picked = await host.pickFile({ defaultPath: projectPath });
+    if (picked !== null) path = picked;
   }
 
   async function submit() {
@@ -54,7 +54,9 @@
         class="font-mono"
         onkeydown={(e) => e.key === 'Enter' && submit()}
       />
-      <Button variant="outline" onclick={browse}>Browse…</Button>
+      {#if host.has('pickPath')}
+        <Button variant="outline" onclick={browse}>Browse…</Button>
+      {/if}
     </div>
     <DialogFooter>
       <Button variant="ghost" onclick={onClose}>Cancel</Button>

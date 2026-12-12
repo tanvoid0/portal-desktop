@@ -5,6 +5,7 @@
 
 <script lang="ts">
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
+  import DesktopOnly from '$lib/components/desktop-only.svelte';
   import FolderOpen from '~icons/fa6-solid/folder-open';
   import Terminal from '~icons/fa6-solid/terminal';
   import Info from '~icons/fa6-solid/circle-info';
@@ -153,20 +154,32 @@
           </TabsContent>
 
           <TabsContent value="env" class="mt-6">
-            <ProjectEnv
-              projectId={Number(currentProject.id)}
-              projectPath={currentProject.path}
-              enabled={d.activeTab === 'env'}
-            />
+            <DesktopOnly
+              command="get_project_env"
+              what="Project environment"
+              why="Its values are read through the vault, which only the Portal window can open."
+            >
+              <ProjectEnv
+                projectId={Number(currentProject.id)}
+                projectPath={currentProject.path}
+                enabled={d.activeTab === 'env'}
+              />
+            </DesktopOnly>
           </TabsContent>
 
           <TabsContent value="backup" class="mt-6">
-            <EnvBackupSection
-              projectId={Number(currentProject.id)}
-              projectName={currentProject.name}
-              title="Env file backup"
-              description="Back up this project's .env files into the vault, encrypted, and restore them on this or another machine. They are never sent anywhere unencrypted."
-            />
+            <DesktopOnly
+              command="env_backup_scan"
+              what="Env file backup"
+              why="Backups are encrypted with the vault's master key, which only the Portal window holds."
+            >
+              <EnvBackupSection
+                projectId={Number(currentProject.id)}
+                projectName={currentProject.name}
+                title="Env file backup"
+                description="Back up this project's .env files into the vault, encrypted, and restore them on this or another machine. They are never sent anywhere unencrypted."
+              />
+            </DesktopOnly>
           </TabsContent>
 
           <TabsContent value="terminal" class="mt-6">

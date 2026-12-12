@@ -35,7 +35,7 @@
   } from '$lib/domains/projects/pipelines/utils/executionDisplay';
   import { toast } from '$lib/utils/toast';
   import { getErrorMessage } from '$lib/utils/errorMessage';
-  import { openExternalUrl } from '$lib/utils/tauri';
+  import { host } from '$lib/host';
   import { copyRunText, isActive, rerun, stopRun } from '../runActions';
   import { runErrorNote, runRequester, toTerminalText } from '../runOutput';
   import { linkifyLocalUrls } from '../outputLinks';
@@ -141,7 +141,7 @@
   async function openLink(e: Event, href: string) {
     e.preventDefault();
     try {
-      await openExternalUrl(href);
+      await host.openLink(href);
     } catch (err) {
       toast.error(getErrorMessage(err, `Could not open ${href}`));
     }

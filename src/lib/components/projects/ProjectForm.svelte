@@ -17,7 +17,6 @@
     TooltipProvider,
   } from '$lib/components/ui/tooltip';
   import RefreshCw from '~icons/fa6-solid/rotate';
-  import Info from '~icons/fa6-solid/circle-info';
   import type { CreateProjectRequest } from '$lib/domains/projects/types';
   import { ProjectFormState } from '$lib/domains/projects/state/projectForm.svelte';
   import ProjectFormNotice from './ProjectFormNotice.svelte';
@@ -85,7 +84,7 @@
                     variant="outline"
                     size="sm"
                     onclick={f.handleSync}
-                    disabled={isLoading || f.isAnalyzing || !f.path.trim() || !f.isTauri}
+                    disabled={isLoading || f.isAnalyzing || !f.path.trim()}
                     class="flex items-center gap-2"
                   >
                     <RefreshCw class="h-4 w-4 {f.isAnalyzing ? 'animate-spin' : ''}" />
@@ -93,19 +92,9 @@
                   </Button>
                 {/snippet}
               </TooltipTrigger>
-              {#if !f.isTauri}
-                <TooltipContent>
-                  <p class="max-w-xs">
-                    This feature requires the desktop app. Project analysis and auto-detection need
-                    access to the file system. Please use the Tauri desktop application to create or
-                    update projects with automatic property detection.
-                  </p>
-                </TooltipContent>
-              {:else}
-                <TooltipContent>
-                  <p>Sync and re-detect project properties</p>
-                </TooltipContent>
-              {/if}
+              <TooltipContent>
+                <p>Sync and re-detect project properties</p>
+              </TooltipContent>
             </Tooltip>
           </TooltipProvider>
         </div>
@@ -116,9 +105,7 @@
           <FolderPicker
             bind:value={f.path}
             label="Project Path"
-            description={f.isTauri
-              ? 'Choose a folder that already exists. Portal adds it as a project; nothing is created.'
-              : 'Enter the project path manually. File browser is only available in the desktop app.'}
+            description="Choose a folder that already exists. Portal adds it as a project; nothing is created."
             placeholder={isWindows ? 'C:\\projects\\my-app' : '/home/me/projects/my-app'}
             disabled={isLoading || f.isAnalyzing}
             required
@@ -126,21 +113,6 @@
           />
           {#if f.pathError}
             <p class="text-sm text-destructive" role="alert">{f.pathError}</p>
-          {/if}
-          {#if !f.isTauri}
-            <div
-              class="flex items-start gap-2 rounded-md border border-yellow-200 bg-yellow-50 p-3 dark:border-yellow-800 dark:bg-yellow-950"
-            >
-              <Info class="mt-0.5 h-4 w-4 flex-shrink-0 text-yellow-600 dark:text-yellow-400" />
-              <div class="text-sm text-yellow-800 dark:text-yellow-200">
-                <p class="mb-1 font-medium">File browser unavailable</p>
-                <p>
-                  The folder picker requires the desktop app for file system access. You can still
-                  enter the project path manually, but automatic project analysis and property
-                  detection won't be available.
-                </p>
-              </div>
-            </div>
           {/if}
         </div>
 

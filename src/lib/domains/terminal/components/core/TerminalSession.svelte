@@ -12,7 +12,6 @@
   import { buildTerminalContext, buildExplainPrompt } from '../../services/terminalAiContext';
   import { inputBarAddsBlock, shellSupportsIntegration } from '../../utils/resolveSessionSettings';
   import { describeSendFailure } from '../../utils/sendFailure';
-  import { isTauriEnvironment } from '$lib/utils/tauri';
   import { toast } from '$lib/utils/toast';
 
   export type SessionView = 'blocks' | 'terminal';
@@ -45,7 +44,6 @@
 
   let terminal = $state<ReturnType<typeof Terminal> | null>(null);
   let currentProcess = $state<TerminalProcess | null>(null);
-  const isTauri = isTauriEnvironment();
 
   onMount(() => {
     // The tab's earlier commands, stored by an earlier run: the History panel and the
@@ -70,7 +68,7 @@
       return;
     }
 
-    if (!currentProcess || !isTauri) return;
+    if (!currentProcess) return;
 
     // With shell integration (OSC 133) active, blocks are created/completed
     // by the shell hooks — creating one here would duplicate it. A shell with
@@ -215,7 +213,7 @@
       {/if}
     </div>
 
-    {#if showCommandInput && isTauri}
+    {#if showCommandInput}
       <CommandInputBar
         {tabId}
         {view}

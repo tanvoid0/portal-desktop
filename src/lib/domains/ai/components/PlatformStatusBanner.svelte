@@ -6,7 +6,7 @@
 <script lang="ts">
   import { Button } from '$lib/components/ui/button';
   import { AI_PROVIDER_SETTINGS_PATH } from '$lib/config/ai-nav';
-  import { openExternalUrl } from '$lib/utils/tauri';
+  import { host } from '$lib/host';
   import { aiPlatform, AGENT_PLATFORM_RELEASES_URL } from '../state/aiPlatform.svelte.js';
   import ServerOff from '~icons/fa6-solid/server';
   import RefreshCw from '~icons/fa6-solid/rotate';
@@ -55,7 +55,7 @@
         size="sm"
         variant="outline"
         class="h-7 shrink-0 text-xs"
-        onclick={() => openExternalUrl(AGENT_PLATFORM_RELEASES_URL)}
+        onclick={() => host.openLink(AGENT_PLATFORM_RELEASES_URL)}
       >
         Download latest release
       </Button>

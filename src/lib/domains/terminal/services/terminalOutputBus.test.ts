@@ -7,7 +7,6 @@ vi.mock('$lib/backend', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/backend')>()),
   listen,
 }));
-vi.mock('$lib/utils/tauri', () => ({ isTauriEnvironment: () => true }));
 
 type TauriDelivery = (event: { payload: unknown }) => void;
 

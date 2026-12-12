@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { goto } from '$app/navigation';
-  import { open } from '$lib/backend/host';
+  import PathPickerButton from '$lib/components/path-picker-button.svelte';
   import { ScrollArea } from '$lib/components/ui/scroll-area/index.js';
   import { Button } from '$lib/components/ui/button';
   import { Skeleton } from '$lib/components/ui/skeleton/index.js';
@@ -106,9 +106,7 @@
     return parts[parts.length - 1] ?? p;
   }
 
-  async function browseFolder() {
-    const dir = await open({ directory: true, multiple: false });
-    if (typeof dir !== 'string') return;
+  function browsedFolder(dir: string) {
     const match = projects.find((p) => p.path === dir);
     if (match) {
       selectProject(match);
@@ -280,16 +278,16 @@
     <span class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
       Workspaces
     </span>
-    <Button
+    <PathPickerButton
       size="icon"
       variant="ghost"
       class="h-6 w-6"
       title="Add workspace folder"
-      onclick={browseFolder}
+      onPick={browsedFolder}
       disabled={projectsLoading}
     >
       <FolderPlus class="h-3.5 w-3.5" />
-    </Button>
+    </PathPickerButton>
   </div>
 
   {#if importPath}

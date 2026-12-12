@@ -11,7 +11,9 @@
   import { parsePairUrl } from '$lib/domains/mobile/pairUrl';
   import { getErrorMessage } from '$lib/utils/errorMessage';
   import { backend } from '$lib/backend';
-  import { barcodeScannerPlugin } from '$lib/backend/host';
+  // `host` is this page's own field (the desktop to pair with), so the module
+  // is imported by name rather than as the `host` object.
+  import { barcodeScannerPlugin, has as hostHas } from '$lib/host';
 
   const DEFAULT_PORT = 18420;
   // How long discovery keeps re-probing before it gives up and shows the empty state,
@@ -114,7 +116,12 @@
   async function scan() {
     error = null;
     try {
-      const { scan: scanQr, Format } = await barcodeScannerPlugin();
+      const scanner = await barcodeScannerPlugin();
+      if (scanner === null) {
+        error = 'This build has no camera scanner. Enter the address below instead.';
+        return;
+      }
+      const { scan: scanQr, Format } = scanner;
       const res = await scanQr({ formats: [Format.QRCode] });
       const parsed = parsePairUrl(res.content);
       if (!parsed) {
@@ -173,9 +180,11 @@
       <Input id="device-name" bind:value={deviceName} disabled={busy} />
     </div>
 
-    <Button size="lg" class="w-full" onclick={scan} disabled={busy}>
-      {connecting ? 'Connecting…' : 'Scan QR code'}
-    </Button>
+    {#if hostHas('barcodeScanner')}
+      <Button size="lg" class="w-full" onclick={scan} disabled={busy}>
+        {connecting ? 'Connecting…' : 'Scan QR code'}
+      </Button>
+    {/if}
 
     <Card.Root>
       <Card.Header>

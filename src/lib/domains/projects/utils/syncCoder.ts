@@ -1,5 +1,5 @@
 /** Hand a stuck repository to the coder, with the rules it has to keep. */
-import { homeDir } from '$lib/backend/host';
+import { host } from '$lib/host';
 import { openCoderSession } from '$lib/domains/coder/utils/launch';
 import { toast } from '$lib/utils/toast';
 import type { SyncProjectResult } from '../generated/SyncProjectResult';
@@ -38,7 +38,7 @@ export function openInCoder(project: SyncProjectResult) {
 export async function openAllInCoder(stuck: SyncProjectResult[]) {
   const root = commonDir(stuck.map((p) => p.path));
   // No home folder to compare against means no shared workspace either.
-  const home = await homeDir().catch(() => null);
+  const home = await host.homeFolder().catch(() => null);
   if (!root || home === null || isTooBroad(root, home)) {
     toast.error('These projects share no parent folder. Open them one by one.');
     return;

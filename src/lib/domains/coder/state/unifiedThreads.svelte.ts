@@ -3,7 +3,7 @@ import { queryKeys } from '$lib/domains/shared/query/keys';
 import { threadApi } from '$lib/domains/threads/api/threadApi';
 import { threadStore } from '$lib/domains/threads/state/threadStore.svelte';
 import { agentBackendsQuery } from '$lib/domains/agents/queries/agentsQueries.js';
-import { isMobileShell } from '$lib/domains/mobile/shell';
+import { isMobileShell } from '$lib/host';
 import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
 import { canOpenOverview, isHiddenBackend, providerOptionsFor } from '$lib/config/agents-tabs';
 import { isListed, summaryToRow, workingIds } from '../utils/threadRows.js';

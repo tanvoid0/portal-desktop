@@ -3,7 +3,7 @@
  * during component init — it registers onMount/onDestroy and an $effect.
  */
 import { invoke, listen, type UnlistenFn } from '$lib/backend';
-import { save as saveDialog } from '$lib/backend/host';
+import { host } from '$lib/host';
 import { onDestroy, onMount } from 'svelte';
 import { goto } from '$app/navigation';
 import { logger } from '$lib/domains/shared/services/logger';
@@ -226,10 +226,10 @@ export class ProjectAuditState {
     };
   }
 
-  /** Uses the same native picker the create-project flow uses. */
+  /** The typed path wins; otherwise the native picker, where there is one. */
   addRoot = async () => {
     try {
-      const picked = this.newRootPath.trim() || (await invoke<string | null>('select_directory'));
+      const picked = this.newRootPath.trim() || (await host.pickFolder());
       if (!picked) return;
       const base =
         picked
@@ -433,7 +433,7 @@ export class ProjectAuditState {
 
   exportCsv = async () => {
     try {
-      const path = await saveDialog({
+      const path = await host.pickSavePath({
         defaultPath: 'project-audit.csv',
         filters: [{ name: 'CSV', extensions: ['csv'] }],
       });

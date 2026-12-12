@@ -5,7 +5,6 @@
   import { Input } from '$lib/components/ui/input';
   import { Label } from '$lib/components/ui/label';
   import { invoke } from '$lib/backend';
-  import { isTauriEnvironment } from '$lib/utils/tauri';
   import { toast } from '$lib/utils/toast';
 
   interface KubeSetupToolStatus {
@@ -81,8 +80,6 @@
   }
 
   async function loadSetupDetection() {
-    if (!isTauriEnvironment()) return;
-
     isLoadingSetupOptions = true;
     setupDetectionError = null;
     try {

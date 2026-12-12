@@ -4,7 +4,7 @@
   import { Button } from '$lib/components/ui/button';
   import ThemeToggle from '$lib/components/ui/theme-toggle.svelte';
   import SidebarTooltip from '$lib/components/shell/sidebar-tooltip.svelte';
-  import { isMobileShell } from '$lib/domains/mobile/shell';
+  import { isMobileShell } from '$lib/host';
   import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
   import { confirmAction } from '$lib/utils/confirm';
   import HostStats from './host-stats.svelte';

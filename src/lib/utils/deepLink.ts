@@ -14,8 +14,7 @@
 // Filters ride along as query params, but only the ones each page actually
 // reads (QUERY_ALLOW), with values restricted to a safe charset.
 
-import { isTauriEnvironment } from './tauri';
-import { deepLinkPlugin } from '$lib/backend/host';
+import { deepLinkPlugin } from '$lib/host';
 
 const ENTITY: Record<string, string> = {
   project: '/projects',
@@ -78,8 +77,9 @@ export function routeForDeepLink(raw: string): string | null {
 
 /** Listen for deep links (cold start + running app) and navigate. Desktop window only. */
 export async function initDeepLinks(go: (route: string) => unknown): Promise<() => void> {
-  if (!isTauriEnvironment()) return () => {};
-  const { getCurrent, onOpenUrl } = await deepLinkPlugin();
+  const plugin = await deepLinkPlugin();
+  if (plugin === null) return () => {};
+  const { getCurrent, onOpenUrl } = plugin;
   const handle = (urls: string[] | null) => {
     for (const u of urls ?? []) {
       const route = routeForDeepLink(u);

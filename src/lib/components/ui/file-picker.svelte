@@ -8,7 +8,7 @@
   import { Button } from './button';
   import { Input } from './input';
   import { Label } from './label';
-  import { invoke } from '$lib/backend';
+  import { host } from '$lib/host';
   import FileUp from '~icons/fa6-solid/file-arrow-up';
 
   interface Props {
@@ -48,17 +48,14 @@
 
     try {
       isSelecting = true;
-      const filterArray =
-        filters.length > 0
-          ? filters.map((f) => [f.name, f.extensions] as [string, string[]])
-          : undefined;
-
-      const selectedPath = await invoke<string | null>('select_file', {
+      const options = {
         title: label,
-        filters: filterArray,
+        filters: filters.length > 0 ? filters : undefined,
         defaultPath: value || undefined,
-        selectFolder: selectFolder || undefined,
-      });
+      };
+      const selectedPath = selectFolder
+        ? await host.pickFolder(options)
+        : await host.pickFile(options);
 
       if (selectedPath) {
         value = selectedPath;
@@ -98,15 +95,19 @@
       oninput={handleInputChange}
       class="flex-1"
     />
-    <Button
-      type="button"
-      variant="outline"
-      onclick={handleSelectFile}
-      disabled={disabled || isSelecting}
-    >
-      <FileUp class="mr-2 h-4 w-4" />
-      {isSelecting ? 'Selecting...' : 'Browse'}
-    </Button>
+    <!-- No native dialog in a browser: the field above is the whole control
+         there (ADR-0001 Part 3 §3). -->
+    {#if host.has('pickPath')}
+      <Button
+        type="button"
+        variant="outline"
+        onclick={handleSelectFile}
+        disabled={disabled || isSelecting}
+      >
+        <FileUp class="mr-2 h-4 w-4" />
+        {isSelecting ? 'Selecting...' : 'Browse'}
+      </Button>
+    {/if}
   </div>
   {#if description}
     <p class="text-sm text-muted-foreground">{description}</p>

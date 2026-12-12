@@ -13,7 +13,7 @@
   import ToastContainer from '$lib/components/ui/toast-container.svelte';
   import { backend } from '$lib/backend';
   import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
-  import { isMobileShell } from '$lib/domains/mobile/shell';
+  import { isMobileShell } from '$lib/host';
   import { themeStore } from '$lib/domains/shared/stores/themeStore';
   import { copyText } from '$lib/domains/shared/utils/clipboard';
 
@@ -23,7 +23,13 @@
   let { children }: Props = $props();
 
   const COMMAND = 'pnpm tauri:dev';
-  /** A shorter drop than this (the socket reopening) is not worth interrupting for. */
+  /**
+   * A shorter drop than this (the socket reopening) is not worth interrupting
+   * for — and on a fresh load it is how long "not connected yet" is given
+   * before it counts as "not running": `mobile_status` reports `connected`
+   * only once the `/events` socket is open, which is a round trip away even
+   * when the dev app is up and answering.
+   */
   const GRACE_MS = 2000;
 
   // A browser page of the desktop build: its backend is the dev app, over HTTP.
@@ -32,7 +38,8 @@
   /** The app has been up at some point since this page loaded. */
   let started = $state(!inBrowser);
   let lost = $state(false);
-  let loadedWithoutApp = false;
+  /** The dev app was still down `GRACE_MS` after this page loaded. */
+  let knownDown = $state(false);
 
   onMount(() => {
     if (!inBrowser) return;
@@ -44,7 +51,7 @@
     if (!inBrowser || !mobileConnection.loaded) return;
     if (mobileConnection.connected) {
       // Nothing is mounted yet, so a reload loses nothing and starts everything clean.
-      if (loadedWithoutApp) return window.location.reload();
+      if (knownDown) return window.location.reload();
       started = true;
       // Refetching is not this component's job: the transport emits one
       // `backend://resynced` when the event socket comes back, and the root
@@ -52,11 +59,14 @@
       lost = false;
       return;
     }
-    if (!started) {
-      loadedWithoutApp = true;
-      return;
-    }
-    const timer = setTimeout(() => (lost = true), GRACE_MS);
+    // Not connected (yet). Either way it is the same wait: a page that has
+    // seen the app says it stopped, one that never has says it is not running.
+    // Neither is decided before `GRACE_MS`, or every load of a perfectly good
+    // dev app would declare it down and then reload itself when it answered.
+    const timer = setTimeout(() => {
+      if (started) lost = true;
+      else knownDown = true;
+    }, GRACE_MS);
     return () => clearTimeout(timer);
   });
 </script>
@@ -91,7 +101,7 @@
       <LoadingSpinner size="sm" text="Waiting for the dev app" class="justify-start" />
     </AlertDialog.Content>
   </AlertDialog.Root>
-{:else if mobileConnection.loaded}
+{:else if knownDown}
   <main class="flex min-h-screen items-center justify-center bg-background p-6">
     <div class="flex w-full max-w-md flex-col gap-4">
       <h1 class="text-xl font-semibold">Portal's dev app isn't running</h1>

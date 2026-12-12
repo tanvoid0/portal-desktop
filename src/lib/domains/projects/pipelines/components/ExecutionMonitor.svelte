@@ -3,7 +3,7 @@
 -->
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { listen } from '$lib/backend';
+  import { backend, listen } from '$lib/backend';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -316,7 +316,8 @@
           {/if}
         </Button>
       {/if}
-      {#if execution && execution.status === 'failed'}
+      <!-- `retry_execution` is desktop-only; a browser is not offered it. -->
+      {#if execution && execution.status === 'failed' && backend.can('retry_execution')}
         <Button variant="outline" size="sm" onclick={handleRetry} disabled={retrying}>
           {#if retrying}
             <Loader2 class="mr-2 h-4 w-4 animate-spin" />

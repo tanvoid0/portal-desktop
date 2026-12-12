@@ -3,13 +3,7 @@
  * into the Action Center). Click-to-action on either surface navigates. */
 import { get } from 'svelte/store';
 import { goto } from '$app/navigation';
-import { getCurrentWindow } from '$lib/backend/host';
-import {
-  isPermissionGranted,
-  requestPermission,
-  onAction,
-  sendNotification,
-} from '$lib/backend/host';
+import { host, isMobileShell } from '$lib/host';
 import { toastActions, type Toast } from '$lib/domains/shared/stores/toastStore';
 import { appSettings } from '$lib/domains/settings/stores/settingsStore';
 import { createLogger } from '$lib/domains/shared/services/logger';
@@ -17,8 +11,6 @@ import {
   notificationInbox,
   type NotificationContext,
 } from '$lib/domains/notifications/state/notificationInbox.svelte';
-
-import { isMobileShell } from '$lib/domains/mobile/shell';
 
 const log = createLogger('notify');
 
@@ -81,45 +73,41 @@ export function notify(p: NotifyPayload): string | undefined {
     desktopNotifications: true,
     soundEnabled: true,
   };
+  // A browser has no OS banner (ADR-0001 Part 3 §3); the toast above is what
+  // it gets, and `host.sendNativeNotification` is a no-op there.
   if (isMobileShell || !n.enabled || !n.desktopNotifications || focused) return toastId;
 
-  try {
-    sendNotification({
+  host
+    .sendNativeNotification({
       title: p.title,
       body: p.body,
       // ponytail: 'Default' is the Windows sound name; macOS/Linux stay
       // silent until per-OS sound names are added.
       sound: n.soundEnabled ? 'Default' : undefined,
       extra: { route: p.route, toastId },
-    });
-  } catch (err) {
-    log.error('Failed to send native notification', err);
-  }
+    })
+    .catch((err) => log.error('Failed to send native notification', err));
   return toastId;
 }
 
 export async function initNotify(): Promise<() => void> {
+  if (!host.has('nativeNotifications')) return () => {};
+
   try {
-    const granted = (await isPermissionGranted()) || (await requestPermission()) === 'granted';
+    const granted = await host.requestNotifications();
     if (!granted) log.error('Notification permission not granted');
   } catch (err) {
     log.error('Failed to request notification permission', err);
   }
 
   try {
-    const listener = await onAction((e) => {
-      const extra = e.notification?.extra as { route?: string; toastId?: string } | undefined;
+    return await host.onNotificationAction((action) => {
+      const extra = action.extra as { route?: string; toastId?: string } | undefined;
       // Desktop only: tapping a native notification there doesn't refocus the
       // window on its own. On mobile the tap already foregrounds the app
       // (that's how Android delivers it), and these window commands aren't
       // granted in mobile/src-tauri/capabilities (#641).
-      if (!isMobileShell) {
-        const win = getCurrentWindow();
-        void win
-          .unminimize()
-          .then(() => win.show())
-          .then(() => win.setFocus());
-      }
+      if (!isMobileShell) void host.focusWindow();
       const dismissId =
         extra?.toastId ?? (extra?.route ? toastByRoute.get(extra.route) : undefined);
       if (dismissId) toastActions.dismiss(dismissId);
@@ -129,7 +117,6 @@ export async function initNotify(): Promise<() => void> {
         goto(extra.route);
       }
     });
-    return () => void listener.unregister();
   } catch (err) {
     log.error('Failed to register notification action listener', err);
     return () => {};

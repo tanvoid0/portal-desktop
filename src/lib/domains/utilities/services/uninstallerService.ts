@@ -1,5 +1,4 @@
 import { invoke } from '$lib/backend';
-import { isTauriEnvironment } from '$lib/utils/tauri';
 
 export interface InstalledProgram {
   id: string;
@@ -31,18 +30,11 @@ export interface UninstallOutcome {
 
 export const silentAvailable = (p: InstalledProgram) => p.isMsi || !!p.quietUninstallString;
 
-function requireTauri(): void {
-  if (!isTauriEnvironment())
-    throw new Error('The uninstaller is only available in the desktop app.');
-}
-
 export async function listPrograms(): Promise<InstalledProgram[]> {
-  requireTauri();
   return invoke<InstalledProgram[]>('uninstaller_list_programs');
 }
 
 export async function scanLeftovers(id: string): Promise<Leftover[]> {
-  requireTauri();
   return invoke<Leftover[]>('uninstaller_scan_leftovers', { id });
 }
 
@@ -52,7 +44,6 @@ export async function uninstallProgram(
   silent: boolean,
   cleanupPaths: string[]
 ): Promise<UninstallOutcome> {
-  requireTauri();
   return invoke<UninstallOutcome>('uninstaller_run', {
     id,
     silent,

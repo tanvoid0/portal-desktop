@@ -17,6 +17,7 @@
     CollapsibleContent,
     CollapsibleTrigger,
   } from '$lib/components/ui/collapsible';
+  import { backend } from '$lib/backend';
   import { aiProviderService } from '$lib/domains/ai/services/aiProviderService';
   import { toast } from '$lib/utils/toast';
   import { warnAndUse } from '$lib/utils/failureToasts';
@@ -73,6 +74,8 @@
   let yaml = $state('');
   let yamlError = $state<string | null>(null);
   let saving = $state(false);
+  /** `release_write`, `release_ship` and `release_refine` are all desktop-only. */
+  const canRelease = backend.can('release_write');
   let customizeOpen = $state(false);
 
   let issues = $state<Issue[]>([]);
@@ -213,10 +216,13 @@
     </CardHeader>
     {#if proposal}
       <CardContent class="space-y-3">
-        <Button size="sm" disabled={saving} onclick={() => save(yaml, (m) => (yamlError = m))}>
-          {#if saving}<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />{/if}
-          Create release file
-        </Button>
+        <!-- Writing and shipping a release are desktop-only commands. -->
+        {#if canRelease}
+          <Button size="sm" disabled={saving} onclick={() => save(yaml, (m) => (yamlError = m))}>
+            {#if saving}<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />{/if}
+            Create release file
+          </Button>
+        {/if}
         <Collapsible bind:open={customizeOpen}>
           <CollapsibleTrigger>
             {#snippet child({ props })}
@@ -255,17 +261,19 @@
     </CardHeader>
     <CardContent class="space-y-3">
       <div class="flex flex-wrap gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!described.rehearse}
-          onclick={() => launch('rehearse')}
-        >
-          <FlaskConical class="mr-2 h-4 w-4" /> Rehearse…
-        </Button>
-        <Button size="sm" onclick={() => launch('ship')}>
-          <Rocket class="mr-2 h-4 w-4" /> Ship…
-        </Button>
+        {#if canRelease}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!described.rehearse}
+            onclick={() => launch('rehearse')}
+          >
+            <FlaskConical class="mr-2 h-4 w-4" /> Rehearse…
+          </Button>
+          <Button size="sm" onclick={() => launch('ship')}>
+            <Rocket class="mr-2 h-4 w-4" /> Ship…
+          </Button>
+        {/if}
         <Button
           variant="ghost"
           size="sm"
@@ -336,14 +344,16 @@
               {aiAvailable}
               onvalidate={() => validate(editYaml, (m) => (editError = m))}
             />
-            <Button
-              size="sm"
-              disabled={saving}
-              onclick={() => save(editYaml, (m) => (editError = m))}
-            >
-              {#if saving}<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />{/if}
-              Apply
-            </Button>
+            {#if canRelease}
+              <Button
+                size="sm"
+                disabled={saving}
+                onclick={() => save(editYaml, (m) => (editError = m))}
+              >
+                {#if saving}<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />{/if}
+                Apply
+              </Button>
+            {/if}
           {:else if editError}
             <p class="text-xs text-destructive">{editError}</p>
           {/if}

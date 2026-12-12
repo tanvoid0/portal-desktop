@@ -12,7 +12,7 @@
   import { DeploymentStatus, DeploymentType } from '../types';
   import Container from '~icons/fa6-solid/cube';
   import Terminal from '~icons/fa6-solid/terminal';
-  import { openExternalUrl } from '$lib/utils/tauri';
+  import { host } from '$lib/host';
   import ContextMenuList from '$lib/components/menu/ContextMenuList.svelte';
   import { copyText } from '$lib/domains/shared/utils/clipboard';
   import { buildDeploymentMenu } from '../utils/deploymentMenu';
@@ -41,7 +41,7 @@
     buildDeploymentMenu({
       onStart: !isRunning && !isBusy && onStart ? () => onStart(deployment.id) : undefined,
       onStop: isRunning && onStop ? () => onStop(deployment.id) : undefined,
-      onOpenUrl: menuUrl ? () => openExternalUrl(menuUrl) : undefined,
+      onOpenUrl: menuUrl ? () => host.openLink(menuUrl) : undefined,
       onCopyReference: () => copyText(String(deployment.id), 'Deployment ID copied'),
       onDelete: onDelete ? () => onDelete(deployment.id) : undefined,
     })
@@ -132,7 +132,7 @@
                   variant="link"
                   class="h-auto max-w-[200px] truncate p-0 text-sm"
                   title={deployUrl}
-                  onclick={() => openExternalUrl(deployUrl)}
+                  onclick={() => host.openLink(deployUrl)}
                 >
                   {deployUrl}
                 </Button>

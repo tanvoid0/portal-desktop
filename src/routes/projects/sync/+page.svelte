@@ -9,6 +9,7 @@
   import { PageHeader, PageStats } from '$lib/components/shell';
   import type { PageStat } from '$lib/components/shell';
   import { Button } from '$lib/components/ui/button';
+  import DesktopOnly from '$lib/components/desktop-only.svelte';
   import { Input } from '$lib/components/ui/input';
   import { Label } from '$lib/components/ui/label';
   import { Switch } from '$lib/components/ui/switch';
@@ -182,9 +183,21 @@
   </Tabs.Root>
 
   {#if syncAll.tab === 'drive'}
-    <DriveSync onActions={(actions) => (driveActions = actions)} />
+    <DesktopOnly
+      command="drive_sync_status"
+      what="External drive sync"
+      why="It reads and writes the drives attached to the computer Portal runs on."
+    >
+      <DriveSync onActions={(actions) => (driveActions = actions)} />
+    </DesktopOnly>
   {:else if syncAll.tab === 'env'}
-    <EnvBackupSection bind:filter={syncAll.envFilter} bind:lastRun={syncAll.envLastRun} />
+    <DesktopOnly
+      command="env_backup_scan"
+      what="Env file backup"
+      why="Backups are encrypted with the vault's master key, which only the Portal window holds."
+    >
+      <EnvBackupSection bind:filter={syncAll.envFilter} bind:lastRun={syncAll.envLastRun} />
+    </DesktopOnly>
   {:else}
     <div class="flex flex-wrap items-center gap-3">
       <ToggleGroup

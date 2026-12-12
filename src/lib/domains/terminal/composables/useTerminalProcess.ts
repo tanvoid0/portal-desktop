@@ -1,6 +1,5 @@
 import { TerminalService, type SendInputOptions } from '../services/terminalService';
 import type { TerminalOutput, TerminalProcess } from '../types';
-import { isTauriEnvironment } from '$lib/utils/tauri';
 
 export interface ProcessConfig {
   tabId: string;
@@ -23,8 +22,6 @@ export interface ProcessConfig {
 export async function createTerminalProcess(
   config: ProcessConfig
 ): Promise<TerminalProcess | null> {
-  if (!isTauriEnvironment()) return null;
-
   return TerminalService.createProcess(config.tabId, {
     shell: config.shell,
     working_directory: config.workingDirectory,
@@ -38,7 +35,6 @@ export async function createTerminalProcess(
 }
 
 export async function getProcessExitCode(processId: string): Promise<number | null> {
-  if (!isTauriEnvironment()) return null;
   return TerminalService.getProcessExitCode(processId);
 }
 

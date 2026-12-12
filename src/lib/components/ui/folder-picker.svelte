@@ -8,9 +8,8 @@
   import { Input } from './input';
   import { Label } from './label';
   import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from './tooltip';
-  import { invoke } from '$lib/backend';
   import FolderOpen from '~icons/fa6-solid/folder-open';
-  import { isTauriEnvironment } from '$lib/utils/tauri';
+  import { host } from '$lib/host';
 
   interface Props {
     value?: string;
@@ -33,14 +32,13 @@
   }: Props = $props();
 
   let isSelecting = $state(false);
-  const isTauri = isTauriEnvironment();
 
   async function handleSelectDirectory() {
-    if (disabled || isSelecting || !isTauri) return;
+    if (disabled || isSelecting) return;
 
     try {
       isSelecting = true;
-      const selectedPath = await invoke<string | null>('select_directory');
+      const selectedPath = await host.pickFolder({ title: label, defaultPath: value || undefined });
 
       if (selectedPath) {
         value = selectedPath;
@@ -80,39 +78,33 @@
       {required}
       class="flex-1"
     />
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger>
-          {#snippet child({ props })}
-            <Button
-              {...props}
-              type="button"
-              variant="outline"
-              size="sm"
-              onclick={handleSelectDirectory}
-              disabled={disabled || isSelecting || !isTauri}
-              class="px-3"
-            >
-              <FolderOpen class="h-4 w-4" />
-              <span class="sr-only">Select Directory</span>
-            </Button>
-          {/snippet}
-        </TooltipTrigger>
-        {#if !isTauri}
-          <TooltipContent>
-            <p class="max-w-xs">
-              File browser is only available in the desktop app. This feature requires access to the
-              file system which is not available in browser mode. Please use the Tauri desktop
-              application to browse and select directories.
-            </p>
-          </TooltipContent>
-        {:else}
+    <!-- No native dialog in a browser: the field beside this is the whole
+         control there (ADR-0001 Part 3 §3). -->
+    {#if host.has('pickPath')}
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger>
+            {#snippet child({ props })}
+              <Button
+                {...props}
+                type="button"
+                variant="outline"
+                size="sm"
+                onclick={handleSelectDirectory}
+                disabled={disabled || isSelecting}
+                class="px-3"
+              >
+                <FolderOpen class="h-4 w-4" />
+                <span class="sr-only">Select Directory</span>
+              </Button>
+            {/snippet}
+          </TooltipTrigger>
           <TooltipContent>
             <p>Browse for directory</p>
           </TooltipContent>
-        {/if}
-      </Tooltip>
-    </TooltipProvider>
+        </Tooltip>
+      </TooltipProvider>
+    {/if}
   </div>
 
   {#if description}

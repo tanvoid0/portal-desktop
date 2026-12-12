@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Location } from '../types';
   import { Button } from '$lib/components/ui/button';
+  import PathPickerButton from '$lib/components/path-picker-button.svelte';
   import { Card, CardContent } from '$lib/components/ui/card';
   import { Badge } from '$lib/components/ui/badge';
   import Boxes from '~icons/fa6-solid/boxes-stacked';
@@ -28,7 +29,7 @@
     scanRoots: Set<string>;
     busy: boolean;
     ontoggleRoot: (path: string) => void;
-    onpick: () => void;
+    onpick: (path: string) => void;
     onscan: () => void;
     oncancel: () => void;
   } = $props();
@@ -107,9 +108,15 @@
           </Button>
         </Badge>
       {/each}
-      <Button variant="outline" size="sm" onclick={onpick} disabled={busy}>
+      <PathPickerButton
+        variant="outline"
+        size="sm"
+        title="Add folder"
+        onPick={onpick}
+        disabled={busy}
+      >
         <FolderOpen class="size-4" /> Add folder…
-      </Button>
+      </PathPickerButton>
     </div>
 
     <div class="flex items-center gap-2">

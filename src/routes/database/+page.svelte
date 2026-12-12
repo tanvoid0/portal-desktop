@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
-  import { open } from '$lib/backend/host';
+  import PathPickerButton from '$lib/components/path-picker-button.svelte';
   import { Button } from '$lib/components/ui/button';
   import { Textarea } from '$lib/components/ui/textarea';
   import * as Tabs from '$lib/components/ui/tabs';
@@ -84,12 +84,10 @@
     tab = 'data';
   }
 
-  async function pickFile() {
-    const path = await open({
-      multiple: false,
-      filters: [{ name: 'SQLite', extensions: ['db', 'sqlite', 'sqlite3'] }],
-    });
-    if (typeof path === 'string') openDb.mutate(path);
+  let picker = $state<ReturnType<typeof PathPickerButton> | null>(null);
+
+  function pickedFile(path: string) {
+    openDb.mutate(path);
   }
 </script>
 
@@ -103,9 +101,17 @@
     description="SQLite, Postgres, MySQL, MongoDB and Redis sources"
   >
     {#snippet actions()}
-      <Button variant="outline" size="sm" onclick={pickFile} disabled={openDb.isPending}>
+      <PathPickerButton
+        bind:this={picker}
+        file
+        title="Open a .db file"
+        variant="outline"
+        size="sm"
+        onPick={pickedFile}
+        disabled={openDb.isPending}
+      >
         Open .db file…
-      </Button>
+      </PathPickerButton>
     {/snippet}
   </PageHeader>
 
@@ -122,7 +128,7 @@
       title="No databases"
       description="Open a SQLite file to start."
       actionLabel="Open .db file…"
-      onAction={pickFile}
+      onAction={() => picker?.pick()}
     />
   {:else}
     <div class="grid grid-cols-1 gap-4 md:grid-cols-[clamp(16rem,22vw,24rem)_1fr]">

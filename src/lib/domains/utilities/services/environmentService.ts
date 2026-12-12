@@ -1,35 +1,23 @@
 import { invoke } from '$lib/backend';
-import { isTauriEnvironment } from '$lib/utils/tauri';
 import type { EnvApplyResult, EnvChange, EnvPermissions, EnvVariable } from '../types';
 
-function requireTauri(): void {
-  if (!isTauriEnvironment()) {
-    throw new Error('Environment variable editing is only available in the desktop app.');
-  }
-}
-
 export async function listEnvironmentVariables(): Promise<EnvVariable[]> {
-  requireTauri();
   return invoke<EnvVariable[]>('env_list_variables');
 }
 
 export async function getEnvironmentPermissions(): Promise<EnvPermissions> {
-  requireTauri();
   return invoke<EnvPermissions>('env_get_permissions');
 }
 
 export async function applyEnvironmentChanges(changes: EnvChange[]): Promise<EnvApplyResult> {
-  requireTauri();
   return invoke<EnvApplyResult>('env_apply_changes', { changes });
 }
 
 export async function refreshProcessEnvironment(): Promise<void> {
-  requireTauri();
   return invoke('env_refresh_process');
 }
 
 export async function requestElevation(): Promise<EnvPermissions> {
-  requireTauri();
   return invoke<EnvPermissions>('env_request_elevation');
 }
 

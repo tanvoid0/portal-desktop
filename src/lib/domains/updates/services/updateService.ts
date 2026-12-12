@@ -1,5 +1,4 @@
-import { check } from '$lib/backend/host';
-import { relaunch } from '$lib/backend/host';
+import { host } from '$lib/host';
 import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared';
 import type { UpdateCheckResult, UpdateErrorInfo, UpdateInstallResult } from '../types';
@@ -162,7 +161,7 @@ export function parseUpdateError(error: unknown): UpdateErrorInfo {
 export async function checkForUpdates(): Promise<UpdateCheckResult> {
   try {
     logger.info('Checking for updates...');
-    const update = await check();
+    const update = await host.checkForUpdate();
 
     if (update !== null) {
       logger.info('Update available', { version: update.version });
@@ -207,7 +206,7 @@ export async function installUpdateAndRelaunch(): Promise<UpdateInstallResult | 
   try {
     logger.info('Installing update...');
 
-    const update = await check();
+    const update = await host.checkForUpdate();
 
     if (update === null) {
       return {
@@ -234,7 +233,7 @@ export async function installUpdateAndRelaunch(): Promise<UpdateInstallResult | 
     });
 
     logger.info('Update installed, relaunching...');
-    await relaunch();
+    await host.relaunchApp();
   } catch (error) {
     const parsed = parseUpdateError(error);
     logger.error('Failed to install update', {

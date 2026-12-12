@@ -6,8 +6,8 @@
 import type { UnlistenFn } from '$lib/backend';
 import { threadApi } from '$lib/domains/threads/api/threadApi';
 import type { ThreadEventFrame } from '$lib/domains/threads/generated';
-import { isMobileShell } from '$lib/domains/mobile/shell';
-import { isTauriEnvironment } from '$lib/utils/tauri';
+import { backend } from '$lib/backend';
+import { isMobileShell } from '$lib/host';
 import type { ChatMessage } from '../types.js';
 import { coderService } from './coderService.js';
 import { executeAgentCommand, mirrorCommandOutput } from './coderTerminalCoordinator.js';
@@ -147,7 +147,7 @@ async function answerOpen(openTerminal: () => void) {
 let started: Promise<UnlistenFn | null> | null = null;
 export function startHostResponder(openTerminal: () => void): Promise<UnlistenFn | null> {
   started ??= (async () => {
-    if (!canAnswerHost(isTauriEnvironment(), isMobileShell)) return null;
+    if (!canAnswerHost(backend.kind === 'ipc', isMobileShell)) return null;
     const un = await threadApi.onEvent((f) => {
       const call = hostCallOf(f);
       if (call)

@@ -5,7 +5,6 @@ const mocks = vi.hoisted(() => ({ createProcess: vi.fn() }));
 vi.mock('../services/terminalService', () => ({
   TerminalService: { createProcess: mocks.createProcess },
 }));
-vi.mock('$lib/utils/tauri', () => ({ isTauriEnvironment: () => true }));
 
 import { createTerminalProcess } from './useTerminalProcess';
 

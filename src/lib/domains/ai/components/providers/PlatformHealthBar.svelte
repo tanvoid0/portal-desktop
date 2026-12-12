@@ -2,7 +2,7 @@
 <script lang="ts">
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
-  import { openExternalUrl } from '$lib/utils/tauri';
+  import { host } from '$lib/host';
   import { aiPlatform, AGENT_PLATFORM_RELEASES_URL } from '../../state/aiPlatform.svelte.js';
   import Loader2 from '~icons/fa6-solid/spinner';
 </script>
@@ -47,7 +47,7 @@
         size="sm"
         variant="outline"
         class="h-6 text-xs"
-        onclick={() => openExternalUrl(AGENT_PLATFORM_RELEASES_URL)}
+        onclick={() => host.openLink(AGENT_PLATFORM_RELEASES_URL)}
       >
         Download latest release
       </Button>

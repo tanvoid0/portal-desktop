@@ -12,8 +12,7 @@
 <script lang="ts">
   import LoadingSpinner from '$lib/components/ui/loading-spinner.svelte';
   import { onMount } from 'svelte';
-  import { isTauriEnvironment } from '$lib/utils/tauri';
-  import { isLocalhost } from '$lib/backend';
+  import { backend } from '$lib/backend';
   import type { Snippet } from 'svelte';
 
   let { children }: { children: Snippet<[]> } = $props();
@@ -21,8 +20,14 @@
   let allowed = $state(false);
   let ready = $state(false);
 
+  /** Whether this page is served from the machine the backend runs on. */
+  function servedFromThisPc(): boolean {
+    const name = window.location.hostname;
+    return name === 'localhost' || name === '127.0.0.1' || name === '::1' || name === '[::1]';
+  }
+
   onMount(() => {
-    allowed = isTauriEnvironment() || isLocalhost();
+    allowed = backend.kind === 'ipc' || servedFromThisPc();
     ready = true;
   });
 </script>

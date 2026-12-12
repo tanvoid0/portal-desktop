@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createMutation, useQueryClient } from '@tanstack/svelte-query';
-  import { open } from '$lib/backend/host';
+  import PathPickerButton from '$lib/components/path-picker-button.svelte';
   import { Button } from '$lib/components/ui/button';
   import {
     Card,
@@ -27,10 +27,8 @@
   const onError = (e: unknown) => toast.error(getErrorMessage(e, 'Failed'));
 
   const resolve = createMutation(() => ({
-    mutationFn: async (projectId: number) => {
-      const dir = await open({ directory: true, multiple: false });
-      if (typeof dir === 'string') await resolveProjectPath(projectId, dir);
-    },
+    mutationFn: ({ projectId, dir }: { projectId: number; dir: string }) =>
+      resolveProjectPath(projectId, dir),
     onSuccess: refresh,
     onError,
   }));
@@ -80,13 +78,15 @@
             {/if}
           </div>
           <div class="flex gap-2">
-            <Button
+            <PathPickerButton
               size="sm"
+              variant="default"
+              title="Locate folder"
               disabled={resolve.isPending}
-              onclick={() => resolve.mutate(p.projectId)}
+              onPick={(dir) => resolve.mutate({ projectId: p.projectId, dir })}
             >
               Locate folder...
-            </Button>
+            </PathPickerButton>
             <Button
               size="sm"
               variant="ghost"

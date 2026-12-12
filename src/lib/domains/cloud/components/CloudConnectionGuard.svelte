@@ -8,7 +8,6 @@
   import { Button } from '$lib/components/ui/button';
   import Loading from '$lib/components/ui/loading.svelte';
   import { Badge } from '$lib/components/ui/badge';
-  import { isTauriEnvironment } from '$lib/utils/tauri';
   import { toast } from '$lib/utils/toast';
   import KubeconfigSetupPanel from './KubeconfigSetupPanel.svelte';
 
@@ -24,7 +23,7 @@
   const isExpectedNoClustersState = $derived(
     !!clusterLoadError && clusterLoadError.startsWith('No clusters found')
   );
-  const canOfferAutoSetup = $derived(isExpectedNoClustersState && isTauriEnvironment());
+  const canOfferAutoSetup = $derived(isExpectedNoClustersState);
 
   onMount(async () => {
     try {
@@ -58,13 +57,8 @@
       clusters = await loadClusters(CloudProviderType.GCP);
       // If we got an empty array, it might mean kubeconfig isn't configured
       if (clusters.length === 0) {
-        if (isTauriEnvironment()) {
-          clusterLoadError =
-            'No clusters found. Add or export a kubeconfig, then retry. Expected locations: ~/.kube/config (macOS/Linux) or %USERPROFILE%\\.kube\\config (Windows), or set KUBECONFIG.';
-        } else {
-          clusterLoadError =
-            'No clusters found. Kubernetes commands are only available in the desktop app.';
-        }
+        clusterLoadError =
+          'No clusters found. Add or export a kubeconfig, then retry. Expected locations: ~/.kube/config (macOS/Linux) or %USERPROFILE%\\.kube\\config (Windows), or set KUBECONFIG.';
       }
     } catch (error) {
       clusterLoadError = error instanceof Error ? error.message : 'Failed to load clusters';

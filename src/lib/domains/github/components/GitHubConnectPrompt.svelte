@@ -5,7 +5,7 @@
   import { Card, CardContent } from '$lib/components/ui/card';
   import { githubService } from '$lib/domains/github';
   import type { GitHubConnectionStatus, GitHubDeviceFlowStart } from '$lib/domains/github';
-  import { openExternalUrl } from '$lib/utils/tauri';
+  import { host } from '$lib/host';
   import { toast } from '$lib/utils/toast';
   import Check from '~icons/fa6-solid/check';
   import Copy from '~icons/fa6-solid/copy';
@@ -76,7 +76,7 @@
   async function handleOpenGitHub() {
     if (!deviceFlow) return;
     try {
-      await openExternalUrl(deviceFlow.verificationUri);
+      await host.openLink(deviceFlow.verificationUri);
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : 'Failed to open GitHub authorization page'

@@ -1,16 +1,8 @@
 import { invoke } from '$lib/backend';
-import { isTauriEnvironment } from '$lib/utils/tauri';
 import type { ElevatedRunResult, ElevationStatus } from '../types';
-
-function requireTauri(): void {
-  if (!isTauriEnvironment()) {
-    throw new Error('Elevation is only available in the desktop app.');
-  }
-}
 
 /** Is this process already running elevated (admin / root)? */
 export async function getElevationStatus(): Promise<ElevationStatus> {
-  requireTauri();
   return invoke<ElevationStatus>('elevation_status');
 }
 
@@ -19,7 +11,6 @@ export async function getElevationStatus(): Promise<ElevationStatus> {
  * itself stays unprivileged. Use for a single step that needs admin rights.
  */
 export async function runElevated(exe: string, args: string[] = []): Promise<ElevatedRunResult> {
-  requireTauri();
   return invoke<ElevatedRunResult>('run_elevated', { exe, args });
 }
 
@@ -30,6 +21,5 @@ export async function runElevated(exe: string, args: string[] = []): Promise<Ele
  * localStorage so it survives the relaunch.
  */
 export async function restartElevated(): Promise<void> {
-  requireTauri();
   return invoke('restart_elevated');
 }

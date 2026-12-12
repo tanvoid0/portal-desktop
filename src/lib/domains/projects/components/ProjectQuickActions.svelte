@@ -42,6 +42,7 @@
   import { goto } from '$app/navigation';
   import GitCommitDialog from '$lib/domains/coder/components/GitCommitDialog.svelte';
   import { coderService } from '$lib/domains/coder/services/coderService';
+  import { backend } from '$lib/backend';
   import MoveProjectDialog from './MoveProjectDialog.svelte';
   import { queryClient, invalidateProjectsList } from '$lib/domains/shared/query';
   import { createProjectMovesQuery } from '$lib/domains/projects/queries/projectMoveQueries';
@@ -209,14 +210,19 @@
         <Archive class="mr-2 h-4 w-4" />
         {project.archived ? 'Unarchive' : 'Archive'}
       </DropdownMenuItem>
-      <DropdownMenuItem onclick={() => onSetPushOk(project, !project.push_ok)}>
-        <Upload class="mr-2 h-4 w-4" />
-        {project.push_ok ? 'Block push in Sync all' : 'Allow push in Sync all'}
-      </DropdownMenuItem>
-      <DropdownMenuItem disabled={!!activeMove} onclick={() => (moveOpen = true)}>
-        <TruckMoving class="mr-2 h-4 w-4" />
-        {activeMove ? 'Moving…' : 'Move folder…'}
-      </DropdownMenuItem>
+      <!-- Both commands are desktop-only (ADR-0001 Part 3 §2). -->
+      {#if backend.can('set_project_push_ok')}
+        <DropdownMenuItem onclick={() => onSetPushOk(project, !project.push_ok)}>
+          <Upload class="mr-2 h-4 w-4" />
+          {project.push_ok ? 'Block push in Sync all' : 'Allow push in Sync all'}
+        </DropdownMenuItem>
+      {/if}
+      {#if backend.can('start_project_move')}
+        <DropdownMenuItem disabled={!!activeMove} onclick={() => (moveOpen = true)}>
+          <TruckMoving class="mr-2 h-4 w-4" />
+          {activeMove ? 'Moving…' : 'Move folder…'}
+        </DropdownMenuItem>
+      {/if}
       {#if eligibleParents.length > 0}
         <DropdownMenuItem onclick={() => (groupOpen = true)}>
           <FolderTree class="mr-2 h-4 w-4" />

@@ -61,7 +61,6 @@ vi.mock('@xterm/addon-fit', () => ({
     fit() {}
   },
 }));
-vi.mock('$lib/utils/tauri', () => ({ isTauriEnvironment: () => true }));
 vi.mock('$lib/domains/shared', () => ({
   logger: {
     createScoped: () => ({ debug() {}, info() {}, warn: mocks.logWarn, error() {} }),

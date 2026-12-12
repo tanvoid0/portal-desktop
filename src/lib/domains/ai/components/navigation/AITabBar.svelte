@@ -5,7 +5,7 @@
   import NavIcon from '$lib/components/shell/nav-icon.svelte';
   import { AI_TABS, getActiveAiTab } from '$lib/config/ai-tabs';
   import { agentTabPath } from '$lib/config/agents-tabs';
-  import { isMobileShell } from '$lib/domains/mobile/shell';
+  import { isMobileShell } from '$lib/host';
   import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
 
   interface Props {

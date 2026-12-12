@@ -6,7 +6,7 @@
 -->
 
 <script lang="ts">
-  import { open } from '$lib/backend/host';
+  import { host } from '$lib/host';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import FolderOpen from '~icons/fa6-solid/folder-open';
@@ -36,15 +36,17 @@
   } = $props();
 
   async function pickFolder() {
-    const dir = await open({ directory: true, multiple: false });
-    if (typeof dir === 'string') value = dir;
+    const dir = await host.pickFolder({ title: 'Choose a folder' });
+    if (dir !== null) value = dir;
   }
 </script>
 
 <div class="mb-3 flex items-center gap-2">
-  <Button variant="outline" onclick={pickFolder} disabled={busy}>
-    <FolderOpen class="size-4" /> Choose folder
-  </Button>
+  {#if host.has('pickPath')}
+    <Button variant="outline" onclick={pickFolder} disabled={busy}>
+      <FolderOpen class="size-4" /> Choose folder
+    </Button>
+  {/if}
   <Input
     bind:value
     {placeholder}

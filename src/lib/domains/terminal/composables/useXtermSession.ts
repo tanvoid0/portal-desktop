@@ -2,7 +2,6 @@ import { Terminal as XTerminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import type { ITheme } from '@xterm/xterm';
 import { logger } from '$lib/domains/shared';
-import { isTauriEnvironment } from '$lib/utils/tauri';
 import { toast } from '$lib/utils/toast';
 import type { TerminalConfig, TerminalOutput, TerminalProcess } from '../types';
 import { sessionStore } from '../stores/sessionStore';
@@ -64,7 +63,6 @@ export class XtermSession {
   private resizeObserver: ResizeObserver | null = null;
   private outputUnsubscribe: (() => void) | null = null;
   private readonly log = logger.createScoped('XtermSession');
-  private readonly isTauri = isTauriEnvironment();
   private mounted = false;
   private disposed = false;
 
@@ -213,7 +211,7 @@ export class XtermSession {
   }
 
   private async startInteractive(): Promise<void> {
-    if (!this.isTauri || !this.terminal) return;
+    if (!this.terminal) return;
 
     const cursor = await this.cursorPosition();
     if (!this.terminal) return;
@@ -245,7 +243,7 @@ export class XtermSession {
   }
 
   private async startOneshot(command: string): Promise<void> {
-    if (!this.isTauri || !this.terminal) return;
+    if (!this.terminal) return;
 
     this.terminal.write(`\x1b[90m$ ${command}\x1b[0m\r\n\r\n`);
 
@@ -344,7 +342,7 @@ export class XtermSession {
   }
 
   async saveSession(): Promise<void> {
-    if (!this.terminal || !this.isTauri) return;
+    if (!this.terminal) return;
 
     const buffer = this.terminal.buffer.active;
     const scrollbackLines: string[] = [];
@@ -418,7 +416,7 @@ export class XtermSession {
     this.osc8Tail = '';
 
     try {
-      if (this.terminal && this.isTauri) await this.saveSession();
+      if (this.terminal) await this.saveSession();
     } catch (e) {
       this.log.warn('Failed to save session on destroy', { e });
     }

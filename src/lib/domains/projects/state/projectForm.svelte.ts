@@ -6,7 +6,6 @@
 import { onMount } from 'svelte';
 import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared/services/logger';
-import { isTauriEnvironment } from '$lib/utils/tauri';
 import type { CreateProjectRequest } from '$lib/domains/projects/types';
 import { ideService, type Framework } from '$lib/domains/ide';
 import { packageManagerService, type PackageManager } from '$lib/domains/package_managers';
@@ -104,9 +103,6 @@ function matchIds(names: string[], list: { id: number; name: string }[]): string
 }
 
 export class ProjectFormState {
-  // Check if running in Tauri environment (backend-dependent features require this)
-  isTauri = isTauriEnvironment();
-
   name = $state('');
   description = $state('');
   path = $state('');

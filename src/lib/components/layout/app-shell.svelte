@@ -23,7 +23,8 @@
   import { vaultGate } from '$lib/domains/credentials/state/vault.svelte';
   import { runStartupUpdateCheck } from '$lib/domains/updates/services/startupUpdate';
   import { getCurrentVersion } from '$lib/domains/updates/services/updateService';
-  import { getIdentifier } from '$lib/backend/host';
+  import { backend } from '$lib/backend';
+  import { host } from '$lib/host';
   import DeviceAuthGuard from '$lib/components/DeviceAuthGuard.svelte';
   import AppTopBar from './app-top-bar.svelte';
   import BackgroundJobsTray from './BackgroundJobsTray.svelte';
@@ -38,7 +39,7 @@
   import PageContainer from '$lib/components/shell/page-container.svelte';
   import { buildMainNavSections } from '$lib/config/main-nav';
   import AgentApprovalStack from '$lib/domains/agents/components/AgentApprovalStack.svelte';
-  import { isMobileShell } from '$lib/domains/mobile/shell';
+  import { isMobileShell } from '$lib/host';
   import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
   import { filterNavForCaps } from '$lib/domains/mobile/navCaps';
   import {
@@ -104,12 +105,15 @@
 
   onMount(() => {
     getCurrentVersion().then((v) => (appVersion = v));
-    getIdentifier()
-      .then((id) => (isDebugBuild = id.endsWith('.dev')))
+    host
+      .appIdentifier()
+      .then((id) => (isDebugBuild = id?.endsWith('.dev') ?? false))
       .catch((error) => log.warn('App identifier unavailable', { error }));
   });
 
   onMount(() => {
+    // Nothing to unlock where the vault cannot be reached at all.
+    if (!backend.can('vault_status')) return;
     vaultGate.promptIfLocked().catch((error) => log.warn('Vault startup check failed', { error }));
   });
 

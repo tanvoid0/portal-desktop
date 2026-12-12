@@ -4,11 +4,11 @@ const rule = {
     type: 'problem',
     docs: {
       description:
-        'Disallow importing @tauri-apps/* outside $lib/backend, so the UI has one backend client',
+        'Disallow importing @tauri-apps/* outside the transport and $lib/host, so the UI has one backend client',
     },
     messages: {
       tauriImport:
-        "Don't import '{{source}}' here. The UI talks to the backend through $lib/backend: `invoke` and `listen` from '$lib/backend', native features (dialogs, notifications, the window, the updater, the opener) from '$lib/backend/host'. Only src/lib/backend/ipc.ts and src/lib/backend/host.ts may import @tauri-apps/* — that is what lets the browser transport replace Tauri IPC in one file, and keeps a Tauri update from reaching 100 of them. See docs/architecture/adr-0001-browser-support.md.",
+        "Don't import '{{source}}' here. The UI talks to the backend through $lib/backend: `invoke` and `listen` from '$lib/backend', native features (dialogs, notifications, the window, the updater, the opener) from '$lib/host'. Only src/lib/backend/ipc.ts and src/lib/host/tauri.ts may import @tauri-apps/* — that is what lets the browser transport replace Tauri IPC in one file, and keeps a Tauri update from reaching 100 of them. See docs/architecture/adr-0001-browser-support.md.",
     },
     schema: [],
   },

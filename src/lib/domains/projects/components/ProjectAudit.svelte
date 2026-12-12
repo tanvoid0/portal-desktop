@@ -16,6 +16,7 @@
   import RefreshCw from '~icons/fa6-solid/rotate';
   import HardDrive from '~icons/fa6-solid/hard-drive';
   import Download from '~icons/fa6-solid/download';
+  import { backend } from '$lib/backend';
   import { cancelDiscovery } from '$lib/domains/projects/api/discoveryApi';
   import {
     auditRowId as rowId,
@@ -109,14 +110,18 @@
           >
             <HardDrive class="mr-1 h-3 w-3" /> By size
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onclick={a.exportCsv}
-            title="Export the current list as CSV"
-          >
-            <Download class="mr-1 h-3 w-3" /> Export
-          </Button>
+          <!-- Save-as is a native dialog and `export_discovery_csv` is desktop-only,
+               so a browser gets neither (ADR-0001 Part 3 §3). -->
+          {#if backend.can('export_discovery_csv')}
+            <Button
+              size="sm"
+              variant="outline"
+              onclick={a.exportCsv}
+              title="Export the current list as CSV"
+            >
+              <Download class="mr-1 h-3 w-3" /> Export
+            </Button>
+          {/if}
           <Input
             bind:value={a.search}
             aria-label="Search the audit list"

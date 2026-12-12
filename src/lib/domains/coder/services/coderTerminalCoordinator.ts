@@ -12,7 +12,6 @@ import {
   subscribeProcessOutput,
 } from '$lib/domains/terminal';
 import { coderTerminalStore } from '../state/coderTerminalStore.svelte.js';
-import { isTauriEnvironment } from '$lib/utils/tauri';
 
 type TerminalRef = ReturnType<typeof Terminal>;
 
@@ -158,10 +157,6 @@ async function runOneshotPty(
   if (!tab) {
     return { output: 'Error: terminal tab not found', exitCode: 1 };
   }
-  if (!isTauriEnvironment()) {
-    return { output: 'Error: terminal requires desktop app', exitCode: 1 };
-  }
-
   coderTerminalStore.setRunning(threadId, terminalId, true);
 
   try {

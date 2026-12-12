@@ -1,5 +1,4 @@
 import { invoke } from '$lib/backend';
-import { isTauriEnvironment } from '$lib/utils/tauri';
 
 const DEFAULT_PORT = 1420;
 
@@ -8,19 +7,14 @@ const DEFAULT_PORT = 1420;
  */
 export class NetworkService {
   /**
-   * Get the local network IP address
-   * Tries Tauri command first, falls back to JavaScript detection
+   * Get the local network IP address.
+   * Asks the backend first, falls back to JavaScript detection.
    */
   static async getLocalNetworkIP(): Promise<string> {
-    if (isTauriEnvironment()) {
-      try {
-        const ip = await invoke<string>('get_local_network_ip');
-        return ip;
-      } catch (error) {
-        console.warn('Failed to get IP from Tauri, falling back to JavaScript method:', error);
-        return this.getLocalIPFallback();
-      }
-    } else {
+    try {
+      return await invoke<string>('get_local_network_ip');
+    } catch (error) {
+      console.warn('Failed to get IP from the backend, falling back to JavaScript:', error);
       return this.getLocalIPFallback();
     }
   }

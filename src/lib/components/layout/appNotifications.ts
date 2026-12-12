@@ -6,7 +6,7 @@ import { toastActions } from '$lib/domains/shared/stores/toastStore';
 import { threadApi } from '$lib/domains/threads/api/threadApi';
 import { sessionPath } from '$lib/config/agents-tabs';
 import type { PipelineExecution } from '$lib/domains/projects/pipelines';
-import { isMobileShell } from '$lib/domains/mobile/shell';
+import { isMobileShell } from '$lib/host';
 
 /** Wire the app-wide notification listeners; returns a teardown that unlistens whatever resolved. */
 export function startAppNotifications(): () => void {

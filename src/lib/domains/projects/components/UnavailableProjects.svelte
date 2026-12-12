@@ -7,6 +7,7 @@
 
 <script lang="ts">
   import { Button } from '$lib/components/ui/button';
+  import PathPickerButton from '$lib/components/path-picker-button.svelte';
   import { Badge } from '$lib/components/ui/badge';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import ChevronLeft from '~icons/fa6-solid/chevron-left';
@@ -119,12 +120,11 @@
     });
   }
 
-  async function pickFolder(r: UnavailableProject) {
+  async function pickedFolder(r: UnavailableProject, picked: string) {
     try {
-      const picked = await invoke<string | null>('select_directory');
-      if (picked) await relink(r, picked);
+      await relink(r, picked);
     } catch (e) {
-      toast.error('Could not open the folder picker', e);
+      toast.error('Could not relink the project', e);
     }
   }
 
@@ -228,14 +228,15 @@
         </div>
 
         <div class="flex flex-wrap gap-2 border-t pt-3">
-          <Button
+          <PathPickerButton
             size="sm"
             variant="outline"
+            title="Pick the project's folder"
             disabled={busy.has(row.id)}
-            onclick={() => pickFolder(row)}
+            onPick={(picked) => pickedFolder(row, picked)}
           >
             <FolderSearch class="mr-1 h-3 w-3" /> Pick folder…
-          </Button>
+          </PathPickerButton>
           <Button
             size="sm"
             variant="outline"

@@ -6,7 +6,7 @@
 
 <script lang="ts">
   import { invoke } from '$lib/backend';
-  import { open } from '$lib/backend/host';
+  import { host } from '$lib/host';
   import { AI_PROVIDER_SETTINGS_PATH } from '$lib/config/ai-nav';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
@@ -57,8 +57,8 @@
   }
 
   async function pickFolder() {
-    const dir = await open({ directory: true, multiple: false });
-    if (typeof dir === 'string') add(dir);
+    const dir = await host.pickFolder({ title: 'Protect a folder' });
+    if (dir !== null) add(dir);
   }
 
   async function remove(path: string) {
@@ -87,9 +87,11 @@
       </p>
 
       <div class="flex items-center gap-2">
-        <Button variant="outline" onclick={pickFolder}>
-          <FolderOpen class="size-4" /> Add folder…
-        </Button>
+        {#if host.has('pickPath')}
+          <Button variant="outline" onclick={pickFolder}>
+            <FolderOpen class="size-4" /> Add folder…
+          </Button>
+        {/if}
         <Input
           bind:value={input}
           onkeydown={(e) => e.key === 'Enter' && add(input)}

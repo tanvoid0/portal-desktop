@@ -5,7 +5,7 @@
   import type { AppSettings } from '$lib/domains/settings/types';
   import { createGitHubStatusQuery, githubService } from '$lib/domains/github';
   import type { GitHubDeviceFlowStart } from '$lib/domains/github';
-  import { openExternalUrl } from '$lib/utils/tauri';
+  import { host } from '$lib/host';
   import { toast } from '$lib/utils/toast';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
@@ -125,7 +125,7 @@
   async function handleOpenGitHub() {
     if (!deviceFlow) return;
     try {
-      await openExternalUrl(deviceFlow.verificationUri);
+      await host.openLink(deviceFlow.verificationUri);
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : 'Failed to open GitHub authorization page'

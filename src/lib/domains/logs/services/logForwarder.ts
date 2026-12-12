@@ -9,7 +9,6 @@
  * `$lib/backend` is loaded when a batch is sent, not at the top: the client
  * records every failed call here, so a static import would be a cycle.
  */
-import { isTauriEnvironment } from '$lib/utils/tauri';
 import type { LogLevelName } from '../types';
 
 interface PendingLog {
@@ -62,7 +61,7 @@ export function consoleText(args: unknown[]): string {
 }
 
 export function forwardLog(level: LogLevelName, message: string, context?: string): void {
-  if (!isTauriEnvironment() || Date.now() < quietUntil) return;
+  if (Date.now() < quietUntil) return;
   pending.push({ level, context, message });
   if (pending.length > MAX_PENDING) pending.shift();
   schedule();

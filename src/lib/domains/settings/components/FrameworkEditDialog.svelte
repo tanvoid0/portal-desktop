@@ -7,7 +7,7 @@
   import Upload from '~icons/fa6-solid/upload';
   import X from '~icons/fa6-solid/xmark';
   import Icon from '@iconify/svelte';
-  import { open as openFilePicker } from '$lib/backend/host';
+  import PathPickerButton from '$lib/components/path-picker-button.svelte';
   import { toast } from '$lib/utils/toast';
   import { ideService, type Framework } from '$lib/domains/ide';
 
@@ -86,20 +86,9 @@
     iconSearchResults = [];
   }
 
-  async function selectIconFile() {
-    try {
-      const file = await openFilePicker({
-        multiple: false,
-        filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'svg', 'ico', 'webp'] }],
-      });
-
-      if (file && typeof file === 'string') {
-        icon = file;
-        iconType = 'file';
-      }
-    } catch (error) {
-      toast.error('Failed to select icon file', error);
-    }
+  function selectedIconFile(file: string) {
+    icon = file;
+    iconType = 'file';
   }
 
   async function save() {
@@ -225,10 +214,15 @@
           </div>
         {:else}
           <div class="space-y-2">
-            <Button type="button" variant="outline" onclick={selectIconFile}>
+            <PathPickerButton
+              file
+              title="Select icon file"
+              variant="outline"
+              onPick={selectedIconFile}
+            >
               <Upload class="mr-2 h-4 w-4" />
               Select Icon File
-            </Button>
+            </PathPickerButton>
             {#if icon}
               <div class="flex items-center gap-3 rounded-md border p-3">
                 <img src={icon} alt="Framework icon" class="h-8 w-8" />

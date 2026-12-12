@@ -2,7 +2,6 @@ import { tick } from 'svelte';
 import { beforeNavigate, goto } from '$app/navigation';
 import { toast } from '$lib/utils/toast';
 import { confirmAction } from '$lib/utils/confirm';
-import { isTauriEnvironment } from '$lib/utils/tauri';
 import { hasMultipleSegments } from '../utils/envSegments';
 import type { EnvPermissions, EnvRow, EnvVariable } from '../types';
 import {
@@ -99,12 +98,6 @@ export class EnvironmentVariablesState {
   };
 
   load = async () => {
-    if (!isTauriEnvironment()) {
-      this.loading = false;
-      this.error = 'Environment variable editing is only available in the desktop app.';
-      return;
-    }
-
     this.loading = true;
     this.error = null;
     try {

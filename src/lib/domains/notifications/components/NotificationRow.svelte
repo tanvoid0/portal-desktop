@@ -10,7 +10,7 @@
   import { openInExplorer } from '$lib/domains/projects/utils/launch';
   import { toast } from '$lib/utils/toast';
   import { formatRelativeTime } from '$lib/domains/shared/utils';
-  import { isMobileShell } from '$lib/domains/mobile/shell';
+  import { isMobileShell } from '$lib/host';
   import type { FactKind, InboxItem } from '../state/notificationInbox.svelte';
   import Robot from '~icons/fa6-solid/robot';
   import DiagramProject from '~icons/fa6-solid/diagram-project';

@@ -2,7 +2,6 @@
   import { onMount } from 'svelte';
   import { Textarea } from '$lib/components/ui/textarea';
   import { terminalNotesStore } from '../../stores/terminalNotesStore';
-  import { isTauriEnvironment } from '$lib/utils/tauri';
   import { logger } from '$lib/domains/shared';
 
   const log = logger.createScoped('NotesPanel');
@@ -15,16 +14,13 @@
 
   let noteMarkdown = $state('');
   let notesSaveTimer = $state<ReturnType<typeof setTimeout> | null>(null);
-  const isTauri = isTauriEnvironment();
 
   onMount(async () => {
-    if (!isTauri) return;
     await terminalNotesStore.loadNote(tabId);
     noteMarkdown = terminalNotesStore.getNote(tabId);
   });
 
   function scheduleNotesSave(markdown: string) {
-    if (!isTauri) return;
     if (notesSaveTimer) clearTimeout(notesSaveTimer);
     notesSaveTimer = setTimeout(async () => {
       try {
@@ -54,8 +50,6 @@
         scheduleNotesSave(value);
       }}
     />
-    <div class="mt-2 text-xs text-muted-foreground">
-      {isTauri ? 'Saved automatically (debounced).' : 'Notes are disabled in browser mode.'}
-    </div>
+    <div class="mt-2 text-xs text-muted-foreground">Saved automatically (debounced).</div>
   </div>
 </div>

@@ -5,8 +5,7 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { listen } from '$lib/backend';
-  import { isTauriEnvironment } from '$lib/utils/tauri';
+  import { backend, listen } from '$lib/backend';
   import { queryClient } from '$lib/domains/shared/query/queryClient';
   import { queryKeys } from '$lib/domains/shared/query/keys';
   import { settleVaultUnlock } from '../api/vaultApi';
@@ -21,7 +20,8 @@
   // Rust asks for an unlock when a command needs the vault (`VaultSession::require_key`);
   // answer with the user's decision so it continues or fails.
   onMount(() => {
-    if (!isTauriEnvironment()) return;
+    // The whole vault is desktop-only, so there is nothing to unlock from here.
+    if (!backend.can('vault_unlock_settled')) return;
     const unlisten = listen('vault://unlock-requested', async () => {
       const ok = await vaultGate
         .ensureUnlocked('An action needs your saved credentials.')

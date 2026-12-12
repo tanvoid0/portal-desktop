@@ -18,7 +18,6 @@
   import type { ITheme } from '@xterm/xterm';
   import type { TerminalConfig, TerminalProcess } from '../../types';
   import { XtermSession, type XtermSessionMode } from '../../composables/useXtermSession';
-  import { isTauriEnvironment } from '$lib/utils/tauri';
   import { logger } from '$lib/domains/shared';
 
   const log = logger.createScoped('Terminal');
@@ -140,7 +139,7 @@
   }
 
   onMount(() => {
-    if (autoStart && (isTauriEnvironment() || mode === 'display')) {
+    if (autoStart) {
       void start();
     }
   });

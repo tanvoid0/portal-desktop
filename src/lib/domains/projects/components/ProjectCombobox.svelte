@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { open as openFolderDialog } from '$lib/backend/host';
+  import PathPickerButton from '$lib/components/path-picker-button.svelte';
   import { cn } from '$lib/utils';
   import * as Popover from '$lib/components/ui/popover';
   import * as Command from '$lib/components/ui/command';
@@ -106,9 +106,7 @@
     search = '';
   }
 
-  async function browse() {
-    const dir = await openFolderDialog({ directory: true, multiple: false });
-    if (typeof dir !== 'string') return;
+  function browsed(dir: string) {
     const match = projects.find((p) => p.path === dir);
     if (match) {
       handleSelect(match);
@@ -224,9 +222,15 @@
       </Popover.Root>
     </div>
 
-    <Button size="icon" variant="ghost" title="Browse for a folder" onclick={browse} {disabled}>
+    <PathPickerButton
+      size="icon"
+      variant="ghost"
+      title="Browse for a folder"
+      onPick={browsed}
+      {disabled}
+    >
       <FolderOpen class="h-4 w-4" />
-    </Button>
+    </PathPickerButton>
   </div>
 
   {#if importPath}

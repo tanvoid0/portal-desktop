@@ -1,6 +1,6 @@
 import { logger } from '$lib/domains/shared';
 import { toast } from '$lib/utils/toast';
-import { isTauriEnvironment } from '$lib/utils/tauri';
+import { host } from '$lib/host';
 import { settingsService } from '$lib/domains/settings/services/settingsService';
 import { settingsActions } from '$lib/domains/settings/stores/settingsStore';
 import type { UpdateSettings } from '$lib/domains/settings/types';
@@ -36,7 +36,7 @@ export async function saveUpdatePrefs(patch: Partial<UpdateSettings>): Promise<U
  * straight away when "automatic install" is on.
  */
 export async function runStartupUpdateCheck(): Promise<void> {
-  if (!isTauriEnvironment()) return;
+  if (!host.has('updater')) return;
 
   try {
     const { app } = await settingsService.getSettings();
