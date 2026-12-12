@@ -11,10 +11,9 @@
   import * as AlertDialog from '$lib/components/ui/alert-dialog';
   import LoadingSpinner from '$lib/components/ui/loading-spinner.svelte';
   import ToastContainer from '$lib/components/ui/toast-container.svelte';
-  import { browseWithoutApp, isBrowserClient } from '$lib/domains/mobile/browserShim';
+  import { backend } from '$lib/backend';
   import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
   import { isMobileShell } from '$lib/domains/mobile/shell';
-  import { queryClient } from '$lib/domains/shared/query/queryClient';
   import { themeStore } from '$lib/domains/shared/stores/themeStore';
   import { copyText } from '$lib/domains/shared/utils/clipboard';
 
@@ -27,7 +26,9 @@
   /** A shorter drop than this (the socket reopening) is not worth interrupting for. */
   const GRACE_MS = 2000;
 
-  const inBrowser = isBrowserClient && !isMobileShell;
+  // A browser page of the desktop build: its backend is the dev app, over HTTP.
+  // The Android thin client has its own /connect screen and is not gated here.
+  const inBrowser = backend.kind === 'http' && !isMobileShell;
   /** The app has been up at some point since this page loaded. */
   let started = $state(!inBrowser);
   let lost = $state(false);
@@ -45,10 +46,10 @@
       // Nothing is mounted yet, so a reload loses nothing and starts everything clean.
       if (loadedWithoutApp) return window.location.reload();
       started = true;
-      if (lost) {
-        lost = false;
-        void queryClient.invalidateQueries();
-      }
+      // Refetching is not this component's job: the transport emits one
+      // `backend://resynced` when the event socket comes back, and the root
+      // layout invalidates every query on it (ADR-0001 Part 3 §5).
+      lost = false;
       return;
     }
     if (!started) {
@@ -100,13 +101,6 @@
       </p>
       {@render command()}
       <LoadingSpinner size="sm" text="Waiting for the dev app" class="justify-start" />
-      <Button
-        variant="link"
-        class="h-auto self-start p-0 text-muted-foreground"
-        onclick={browseWithoutApp}
-      >
-        Look around without data
-      </Button>
     </div>
   </main>
   <ToastContainer class="z-60" />

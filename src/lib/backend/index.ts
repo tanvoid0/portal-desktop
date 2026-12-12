@@ -3,10 +3,10 @@
  *
  * ADR-0001 (`docs/architecture/adr-0001-browser-support.md`), Part 1: the UI
  * imports only `$lib/backend`, which offers `invoke` and `listen` with the
- * signatures it already used, and picks its transport once at startup. Today
- * there is one transport — Tauri IPC (`ipc.ts`). Step 5 adds HTTP beside it and
- * deletes `browserShim.ts`, which is what keeps a plain browser working for now;
- * nothing outside this folder changes when it lands.
+ * signatures it already used, and picks its transport once at startup: Tauri
+ * IPC (`ipc.ts`) in the desktop window and the Android shell, HTTP and
+ * WebSocket (`http.ts`) in a browser. A failure is a `BackendError` with the
+ * same code either way (`errors.ts`).
  *
  * `portal/no-tauri-imports` is what holds the line: `@tauri-apps/*` may only be
  * imported by `ipc.ts` (the transport) and `host.ts` (native features, which
@@ -17,16 +17,22 @@
  * command someone deleted in Rust fails `pnpm check` instead of a call at
  * runtime.
  */
-import { hasBackend, hasNoBackend, isLocalhost } from './environment';
-import { emptyValueFor } from './preview';
-import { ipcInvoke, ipcListen, type Event, type InvokeArgs, type UnlistenFn } from './ipc';
+import { hasBackend, isLocalhost } from './environment';
+import { ipcInvoke, ipcListen, isTauri, type Event, type InvokeArgs, type UnlistenFn } from './ipc';
+import { httpInvoke, httpListen, RESYNCED_EVENT } from './http';
+import { asBackendError, BackendError } from './errors';
+import type { BackendErrorCode } from './errors';
 import { COMMANDS, type BackendCommand } from './generated/commands';
 import { forwardLog } from '$lib/domains/logs/services/logForwarder';
-import { getErrorMessage } from '$lib/utils/errorMessage';
 
 export { COMMANDS, type BackendCommand };
 export type { Event as BackendEvent, InvokeArgs as BackendArgs, UnlistenFn };
-export { hasBackend, hasNoBackend, isLocalhost };
+export { hasBackend, isLocalhost };
+export { BackendError, isBackendError, neverArrived, VAULT_LOCKED_MESSAGE } from './errors';
+export type { BackendErrorCode };
+
+/** Emitted when a gap in events ended: everything a query holds may be stale. */
+export { RESYNCED_EVENT };
 
 /**
  * Commands of the Android shell's own Rust, not of the desktop backend: they are
@@ -57,12 +63,22 @@ export type BackendKind = 'ipc' | 'http';
 export type CapabilitySource = () => string[] | null;
 
 /**
- * Tauri IPC, always, in this step: `browserShim.ts` is still what stands behind
- * `invoke` in a browser, so choosing by `isTauri()` here would cut the browser
- * off before step 5 has anything to replace the shim with. Step 5 is where this
- * becomes `isTauri() ? 'ipc' : 'http'` and the shim goes.
+ * The transport, chosen once with Tauri's own public check: the desktop window
+ * and the Android shell have a runtime behind them, anything else is a browser
+ * and goes over HTTP (ADR-0001 Part 1 §1). A build-time choice would not do —
+ * one Vite server feeds the window and the browser at the same time.
+ *
+ * Decided on first use rather than while this module loads: `isTauri()` reads
+ * `window`, which does not exist while SvelteKit prerenders, and a module that
+ * calls it on import would make its absence a build failure instead of a
+ * question with an answer.
  */
-const kind: BackendKind = 'ipc';
+let chosen: BackendKind | null = null;
+
+function kindOf(): BackendKind {
+  chosen ??= typeof window !== 'undefined' && isTauri() ? 'ipc' : 'http';
+  return chosen;
+}
 
 let capabilitySource: CapabilitySource = () => null;
 
@@ -83,7 +99,7 @@ export function setCapabilitySource(source: CapabilitySource): void {
 export function can(command: BackendCommand): boolean {
   const meta = COMMANDS[command];
   if (!meta) return false;
-  if (meta.desktopOnly && kind !== 'ipc') return false;
+  if (meta.desktopOnly && kindOf() !== 'ipc') return false;
 
   const caps = capabilitySource();
   if (caps === null) return true;
@@ -92,7 +108,7 @@ export function can(command: BackendCommand): boolean {
 
 export const backend = {
   get kind(): BackendKind {
-    return kind;
+    return kindOf();
   },
   can,
 } as const;
@@ -109,31 +125,25 @@ export async function invoke<T = unknown>(
   command: BackendCommand | MobileShellCommand,
   args?: InvokeArgs
 ): Promise<T> {
-  // "Look around without data": answer the shape the page expects rather than
-  // letting every list on it throw. ADR-0001 step 5 removes this (see
-  // `preview.ts`) in favour of one waiting screen.
-  if (hasNoBackend() && isLocalhost()) {
-    return emptyValueFor<T>(command);
-  }
-
   try {
-    return await ipcInvoke<T>(command, args);
+    const kind = kindOf();
+    return kind === 'ipc' ? await ipcInvoke<T>(command, args) : await httpInvoke<T>(command, args);
   } catch (error) {
-    // `getErrorMessage` only trusts strings and Errors; a transport-level
-    // rejection of anything else would otherwise read "[object ArrayBuffer]".
-    const failure =
-      error instanceof Error ? error : new Error(getErrorMessage(error, 'Request failed'));
+    // Both transports throw the same `BackendError`, so a caller never has to
+    // know which one it was. HTTP builds one already; IPC rejects with whatever
+    // the command's `Err` held — a plain string, most of the time.
+    const failure: BackendError = asBackendError(error, command);
     // Not for the log commands themselves: a failing write would be the next
     // thing it logs (and `logForwarder` would spend its 30-second quiet window
     // on it), and a failing read must not add lines to the log being read.
     if (command !== 'write_app_logs' && command !== 'get_app_logs') {
-      forwardLog('WARN', `${command} failed: ${failure.message}`, 'ipc');
+      forwardLog('WARN', `${command} failed (${failure.code}): ${failure.message}`, kindOf());
     }
     throw failure;
   }
 }
 
-/** Follow a backend event. Same signature as Tauri's `listen`. */
+/** Follow a backend event. Same signature as Tauri's `listen`, on either transport. */
 export function listen<T>(event: string, handler: (event: Event<T>) => void): Promise<UnlistenFn> {
-  return ipcListen<T>(event, handler);
+  return kindOf() === 'ipc' ? ipcListen<T>(event, handler) : httpListen<T>(event, handler);
 }

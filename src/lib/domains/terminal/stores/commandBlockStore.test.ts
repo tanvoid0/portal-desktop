@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { listen } = vi.hoisted(() => ({ listen: vi.fn() }));
-vi.mock('@tauri-apps/api/event', () => ({ listen }));
+vi.mock('$lib/backend', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/backend')>()),
+  listen,
+}));
 
 import {
   appendCapped,

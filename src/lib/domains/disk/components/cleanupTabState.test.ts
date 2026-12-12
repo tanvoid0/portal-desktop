@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest';
 
 const gates: ((summary: unknown) => void)[] = [];
-vi.mock('@tauri-apps/api/core', () => ({
+vi.mock('$lib/backend', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/backend')>()),
   invoke: vi.fn((cmd: string) =>
     cmd === 'scan_directory' ? new Promise((r) => gates.push(r)) : Promise.resolve(null)
   ),

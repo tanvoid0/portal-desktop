@@ -2,7 +2,6 @@
 // ended, or what the next launch did with it.
 import { listen } from '$lib/backend';
 import { goto } from '$app/navigation';
-import { isBrowserClient } from '$lib/domains/mobile/browserShim';
 import { warnAndUse } from '$lib/utils/failureToasts';
 import { restartApp } from '$lib/utils/restartApp';
 import { isTauriEnvironment } from '$lib/utils/tauri';
@@ -45,7 +44,7 @@ export async function runRestore(password: string, version?: number): Promise<Pu
  * tab gets "no command"), and a tab must not swallow the notice the desktop is owed.
  */
 export async function announceBootRestore(): Promise<void> {
-  if (!isTauriEnvironment() || isBrowserClient) return;
+  if (!isTauriEnvironment()) return;
   const boot = await takeBootRestore().catch(
     warnAndUse('Could not check on the last restore', null)
   );

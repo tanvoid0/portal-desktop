@@ -6,7 +6,6 @@
 import type { UnlistenFn } from '$lib/backend';
 import { threadApi } from '$lib/domains/threads/api/threadApi';
 import type { ThreadEventFrame } from '$lib/domains/threads/generated';
-import { isBrowserClient } from '$lib/domains/mobile/browserShim';
 import { isMobileShell } from '$lib/domains/mobile/shell';
 import { isTauriEnvironment } from '$lib/utils/tauri';
 import type { ChatMessage } from '../types.js';
@@ -57,8 +56,7 @@ export function hostCallOf(f: ThreadEventFrame): HostCall | null {
 }
 
 /** Only the hub's own desktop webview: not a browser client, and not the Android shell (a real Tauri runtime). */
-export const canAnswerHost = (tauri: boolean, browserClient: boolean, mobileShell: boolean) =>
-  tauri && !browserClient && !mobileShell;
+export const canAnswerHost = (tauri: boolean, mobileShell: boolean) => tauri && !mobileShell;
 
 /** Calls this window ran itself: their tool result is already in the terminal. */
 const delegated = new Set<string>();
@@ -149,7 +147,7 @@ async function answerOpen(openTerminal: () => void) {
 let started: Promise<UnlistenFn | null> | null = null;
 export function startHostResponder(openTerminal: () => void): Promise<UnlistenFn | null> {
   started ??= (async () => {
-    if (!canAnswerHost(isTauriEnvironment(), isBrowserClient, isMobileShell)) return null;
+    if (!canAnswerHost(isTauriEnvironment(), isMobileShell)) return null;
     const un = await threadApi.onEvent((f) => {
       const call = hostCallOf(f);
       if (call)

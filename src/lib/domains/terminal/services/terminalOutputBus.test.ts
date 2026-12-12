@@ -3,7 +3,10 @@ import type { TerminalOutput } from '../types';
 
 const { listen } = vi.hoisted(() => ({ listen: vi.fn() }));
 
-vi.mock('@tauri-apps/api/event', () => ({ listen }));
+vi.mock('$lib/backend', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/backend')>()),
+  listen,
+}));
 vi.mock('$lib/utils/tauri', () => ({ isTauriEnvironment: () => true }));
 
 type TauriDelivery = (event: { payload: unknown }) => void;

@@ -7,7 +7,6 @@ vi.mock('./coderTerminalCoordinator.js', () => ({}));
 vi.mock('../state/coderTerminalStore.svelte.js', () => ({ coderTerminalStore: {} }));
 vi.mock('../state/coderWorkspaceStore.svelte.js', () => ({ coderWorkspaceStore: {} }));
 vi.mock('$lib/domains/threads/api/threadApi', () => ({ threadApi: {} }));
-vi.mock('$lib/domains/mobile/browserShim', () => ({ isBrowserClient: false }));
 vi.mock('$lib/domains/mobile/shell', () => ({ isMobileShell: false }));
 
 import { canAnswerHost, claimCall, hostCallOf } from './hostResponder';
@@ -49,10 +48,9 @@ describe('hostCallOf', () => {
   });
 
   it('only the desktop webview answers: not a browser client, not the Android shell', () => {
-    expect(canAnswerHost(true, false, false)).toBe(true);
-    expect(canAnswerHost(true, true, false)).toBe(false);
-    expect(canAnswerHost(true, false, true)).toBe(false);
-    expect(canAnswerHost(false, false, false)).toBe(false);
+    expect(canAnswerHost(true, false)).toBe(true);
+    expect(canAnswerHost(true, true)).toBe(false);
+    expect(canAnswerHost(false, false)).toBe(false);
   });
 
   it('claims a call once per thread and frees it after the answer', () => {

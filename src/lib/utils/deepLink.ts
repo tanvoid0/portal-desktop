@@ -15,7 +15,6 @@
 // reads (QUERY_ALLOW), with values restricted to a safe charset.
 
 import { isTauriEnvironment } from './tauri';
-import { isBrowserClient } from '$lib/domains/mobile/browserShim';
 import { deepLinkPlugin } from '$lib/backend/host';
 
 const ENTITY: Record<string, string> = {
@@ -79,7 +78,7 @@ export function routeForDeepLink(raw: string): string | null {
 
 /** Listen for deep links (cold start + running app) and navigate. Desktop window only. */
 export async function initDeepLinks(go: (route: string) => unknown): Promise<() => void> {
-  if (!isTauriEnvironment() || isBrowserClient) return () => {};
+  if (!isTauriEnvironment()) return () => {};
   const { getCurrent, onOpenUrl } = await deepLinkPlugin();
   const handle = (urls: string[] | null) => {
     for (const u of urls ?? []) {

@@ -13,8 +13,9 @@
  *
  * `host.ts` and `ipc.ts` are the only files in `src/` allowed to import
  * `@tauri-apps/*` (`portal/no-tauri-imports`). The plugins each call a
- * `plugin:*` command under the covers, which `browserShim.ts` refuses, exactly
- * as it does today.
+ * `plugin:*` command under the covers, which only a Tauri runtime answers: in a
+ * browser they reject, which is why step 6 gives each feature a browser answer
+ * (a path field, a toast, `window.open`) or hides it.
  */
 import { getIdentifier } from '@tauri-apps/api/app';
 import { homeDir } from '@tauri-apps/api/path';

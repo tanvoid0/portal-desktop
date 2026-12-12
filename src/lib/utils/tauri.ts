@@ -14,9 +14,10 @@ import { hasBackend } from '$lib/backend/environment';
 import { openUrl } from '$lib/backend/host';
 
 /**
- * Whether there is a backend behind `invoke`: the desktop window, the Android
- * shell, or a browser with `browserShim.ts`'s full shim. False for the
- * no-backend stub behind "Look around without data".
+ * Whether there is a Tauri runtime behind `invoke`: the desktop window or the
+ * Android shell. False in a browser, where `$lib/backend`'s HTTP transport
+ * answers instead — `mobileConnection.connected` is whether that reaches a
+ * backend.
  */
 export function isTauriEnvironment(): boolean {
   return hasBackend();

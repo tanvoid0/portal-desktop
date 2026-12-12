@@ -3,9 +3,6 @@
 -->
 
 <script lang="ts">
-  // Must run before any invoke()/listen() call can fire — installs the browser
-  // shim's window.__TAURI_INTERNALS__ when this is the thin-client build.
-  import '$lib/domains/mobile/browserShim';
   import '../app.css';
   // Imported here rather than via app.css so Vite treats it as its own module —
   // the `devicon-woff-only` plugin in vite.config.ts needs to see it to strip
@@ -25,6 +22,8 @@
   import { mobileConnection } from '$lib/domains/mobile/connection.svelte';
   import { installLogCapture } from '$lib/domains/logs/services/logForwarder';
   import { installFailureToasts } from '$lib/utils/failureToasts';
+  import { listen, RESYNCED_EVENT } from '$lib/backend';
+  import { queryClient } from '$lib/domains/shared/query/queryClient';
 
   // Before anything mounts, so startup errors reach the app log too.
   installLogCapture();
@@ -32,6 +31,17 @@
   installFailureToasts();
 
   let { children }: { children: Snippet<[]> } = $props();
+
+  // A gap in events ends in fresh data, never in a hole: the transport emits one
+  // `backend://resynced` when its socket reconnects or the backend says frames
+  // were missed, and everything a query holds is refetched (ADR-0001 Part 3 §5).
+  onMount(() => {
+    let stop: (() => void) | undefined;
+    void listen(RESYNCED_EVENT, () => void queryClient.invalidateQueries()).then(
+      (un) => (stop = un)
+    );
+    return () => stop?.();
+  });
 
   // Portal Mobile: every route except /connect needs a live desktop connection.
   let wasConnected = false;

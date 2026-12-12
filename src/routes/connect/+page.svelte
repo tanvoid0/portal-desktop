@@ -10,7 +10,7 @@
   import { mobileConnection, type DiscoveredDesktop } from '$lib/domains/mobile/connection.svelte';
   import { parsePairUrl } from '$lib/domains/mobile/pairUrl';
   import { getErrorMessage } from '$lib/utils/errorMessage';
-  import { isBrowserClient } from '$lib/domains/mobile/browserShim';
+  import { backend } from '$lib/backend';
   import { barcodeScannerPlugin } from '$lib/backend/host';
 
   const DEFAULT_PORT = 18420;
@@ -23,13 +23,13 @@
   let searching = $state(true);
   // True once the 10s window above has elapsed and nothing was found.
   let searchTimedOut = $state(false);
-  let deviceName = $state(isBrowserClient ? 'This browser' : 'Android phone');
+  let deviceName = $state(backend.kind === 'http' ? 'This browser' : 'Android phone');
   // The daemon has no CORS layer, so a browser client's fetch can only ever reach the
   // origin the page itself was served from — prefill it rather than let someone type a
   // host that will just fail with an opaque "cannot reach" once the preflight is blocked.
-  let host = $state(isBrowserClient ? window.location.hostname : '');
+  let host = $state(backend.kind === 'http' ? window.location.hostname : '');
   let port = $state(
-    isBrowserClient ? window.location.port || String(DEFAULT_PORT) : String(DEFAULT_PORT)
+    backend.kind === 'http' ? window.location.port || String(DEFAULT_PORT) : String(DEFAULT_PORT)
   );
   let error = $state<string | null>(null);
   /** Label of the desktop awaiting approval; null when idle. */
