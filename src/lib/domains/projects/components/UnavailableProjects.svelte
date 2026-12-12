@@ -17,7 +17,6 @@
   import RefreshCw from '~icons/fa6-solid/rotate';
   import Trash2 from '~icons/fa6-solid/trash';
   import Unlink from '~icons/fa6-solid/link-slash';
-  import { invoke } from '$lib/backend';
   import { confirmAction } from '$lib/utils/confirm';
   import { toast } from '$lib/utils/toast';
   import { projectService } from '$lib/domains/projects/services/projectService';

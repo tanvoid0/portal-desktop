@@ -68,6 +68,25 @@ fn instance_data_dir(base: PathBuf) -> PathBuf {
     }
 }
 
+/// Run the backend with no window: `PORTAL_HEADLESS=1`, which is what
+/// `pnpm dev:web` sets (ADR-0001 step L1).
+///
+/// Everything else about the process is unchanged — the database, the daemon on
+/// its port, every service and all the commands come up as usual, and a browser
+/// on the dev server reaches them over `/rpc` exactly as it does while a window
+/// is open. What goes is only the webview: nothing in this crate opens a window
+/// of its own, so emptying `app.windows` in the config is the whole of it.
+///
+/// The one behaviour that has to change with it is the vault unlock prompt,
+/// which would otherwise wait two minutes for a dialog nobody can see — see
+/// `domains::credentials::prompter`.
+pub(crate) fn headless() -> bool {
+    matches!(
+        std::env::var("PORTAL_HEADLESS").ok().as_deref(),
+        Some("1") | Some("true")
+    )
+}
+
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 // Owned rather than `&str`: a borrowed parameter cannot be deserialised from an
 // HTTP request body, so `#[rpc]` rejects it.
@@ -125,6 +144,15 @@ pub fn run() {
     config.identifier = app_paths::app_identifier().to_string();
     for window in &mut config.app.windows {
         window.title.push_str(&title_suffix);
+    }
+    // Tauri creates the windows listed in the config at startup and has no
+    // official windowless mode; an empty list is how one is asked for. Tried on
+    // Windows before anything was built on it, as ADR-0001 says to: the process
+    // comes up, serves `/rpc` and `/events`, and no window appears. The
+    // fallback the ADR named (start with the window hidden) was not needed.
+    if headless() {
+        config.app.windows.clear();
+        log_info!("Tauri", "PORTAL_HEADLESS: starting the backend with no window");
     }
 
     let builder = tauri::Builder::default();
@@ -1172,14 +1200,19 @@ pub fn run() {
         ])
         .build(context)
         .expect("error while building tauri application")
-        .run(|_app, event| {
+        .run(|_app, event| match &event {
+            // Headless: Tauri asks to exit as soon as it has no window, which
+            // here is immediately. Refuse, and let Ctrl-C (or the launcher that
+            // started it) end the process instead.
+            tauri::RunEvent::ExitRequested { api, .. } if headless() => api.prevent_exit(),
             // Kills only a daemon we spawned; an attached one is left running.
-            if let tauri::RunEvent::Exit = event {
+            tauri::RunEvent::Exit => {
                 domains::ai::platform_sidecar::stop();
-                // So the next client to look does not find a port this process
+                // So the next client to look does not see a port this process
                 // no longer holds. A crash skips this, which is why readers
                 // check the pid and /health as well.
                 daemon::instance::remove();
             }
+            _ => {}
         });
 }

@@ -549,24 +549,13 @@ fn is_loopback_origin(origin: &str) -> bool {
 
 /// Whether the browser headers, if any, say the request comes from this machine.
 ///
-/// A native client sends neither `Origin` nor `Sec-Fetch-Site`, and always passes.
-/// A page does only with `loopback_pages`, which is the dev daemon alone: see the
-/// module docs for why the release does not take it.
-fn from_this_machine(headers: &HeaderMap, loopback_pages: bool) -> bool {
-    let native = !headers.contains_key(header::ORIGIN) && !headers.contains_key("sec-fetch-site");
-    if native {
-        return true;
-    }
-    if !loopback_pages {
-        return false;
-    }
-    match headers.get(header::ORIGIN) {
-        Some(origin) => origin.to_str().is_ok_and(is_loopback_origin),
-        // A browser omits `Origin` on a same-origin GET, but still says it was one.
-        None => headers
-            .get("sec-fetch-site")
-            .is_some_and(|site| site == "same-origin"),
-    }
+/// A native client sends neither `Origin` nor `Sec-Fetch-Site`, and passes. A
+/// page never does: since ADR-0001's step 3 a page gets in by this instance's
+/// secret, which the dev server adds to its own page's calls (see [`classify`]),
+/// and not by naming a loopback `Origin` — which every web app on the machine
+/// could have done just as well.
+fn from_this_machine(headers: &HeaderMap) -> bool {
+    !headers.contains_key(header::ORIGIN) && !headers.contains_key("sec-fetch-site")
 }
 
 /// Paths an unauthenticated remote peer may reach: health and the pairing
@@ -603,7 +592,7 @@ fn classify(
     // clients are ours and all of them send the secret.
     if native_pass
         && peer.is_loopback()
-        && from_this_machine(headers, false)
+        && from_this_machine(headers)
         && host_matches_peer(headers, peer)
     {
         return Ok(Trust::Local);
@@ -1249,7 +1238,7 @@ mod tests {
             if let Some(site) = site {
                 h.insert("sec-fetch-site", site.parse().unwrap());
             }
-            from_this_machine(&h, false)
+            from_this_machine(&h)
         };
         assert!(from(None, None));
         for origin in [

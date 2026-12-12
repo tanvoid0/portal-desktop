@@ -54,6 +54,27 @@ backend gets one waiting screen
 ([`dev-app-gate.svelte`](../src/lib/components/layout/dev-app-gate.svelte)), not
 a `[]` that looks like real data.
 
+### The backend with no window (`pnpm dev:web`)
+
+The browser does not need the desktop window at all. `pnpm dev:web` passes
+`PORTAL_HEADLESS=1`, which `headless()` in `src-tauri/src/lib.rs` reads to empty
+Tauri's window list before the app is built; the database, the daemon and every
+service come up unchanged, and the run loop refuses the exit Tauri asks for the
+moment it finds it has no window. The UI is then whatever browser is pointed at
+the dev server, over the HTTP transport in the table above.
+
+Two things follow from there being no webview:
+
+- The IPC transport is absent, so the `local_only` commands (49 of them) answer
+  `desktop_only` to every caller. `backend.can()` already hides their controls.
+- A vault-gated command cannot prompt, because every vault command is
+  `local_only` and only the webview could have answered
+  `vault://unlock-requested`.
+  [`prompter.rs`](../src-tauri/src/domains/credentials/prompter.rs) asks whether
+  a webview window is visible and, with none, fails the call at once rather than
+  waiting out its 120-second timeout: `CredentialError::VaultLocked`, the
+  familiar `Vault is locked`. The same holds for a window that was hidden.
+
 ### Every failure has a code
 
 A failed call throws a `BackendError { code, message, command }` on both

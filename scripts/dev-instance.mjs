@@ -3,6 +3,11 @@
 //
 //   node scripts/dev-instance.mjs 2
 //
+// `--web` (what `pnpm dev:web` runs) starts the same instance with no window:
+// vite and the backend come up as usual, the window does not, and the UI is
+// whatever browser you point at the dev server. See `headless()` in
+// src-tauri/src/lib.rs and ADR-0001 step L1.
+//
 // Instance 1 keeps the same preferred vite port, CDP port and data directory as
 // before, so existing data is untouched.
 // Instance N > 1 gets its own of each:
@@ -89,7 +94,9 @@ async function pickDevPort(preferred) {
   process.exit(1);
 }
 
-const n = instanceNumber(process.argv[2]);
+const args = process.argv.slice(2);
+const web = args.includes('--web');
+const n = instanceNumber(args.find((a) => a !== '--web'));
 const vitePort = await pickDevPort(PORT_BASE + (n - 1));
 const cdpPort = CDP_BASE + (n - 1);
 // The backend's port is passed explicitly, so it fails loudly rather than moving
@@ -107,6 +114,11 @@ const env = {
   PORTAL_INSTANCE: String(n),
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
 };
+
+// Read by `headless()` in src-tauri/src/lib.rs, which empties the window list
+// before Tauri builds the app. Only set when asked for: a plain `tauri:dev`
+// must still open its window.
+if (web) env.PORTAL_HEADLESS = '1';
 
 // Instance 1 holds target/debug/portal_desktop.exe open while it runs, and Windows
 // refuses to let cargo replace a running binary ("Access is denied", os error 5), so
@@ -139,8 +151,13 @@ writeFileSync(
 );
 
 console.log(
-  `dev-instance ${n}: vite http://localhost:${vitePort} · backend :${daemonPort} · CDP :${cdpPort} · data dir ` +
+  `dev-instance ${n}${web ? ' (no window)' : ''}: vite http://localhost:${vitePort} · backend :${daemonPort} · CDP :${cdpPort} · data dir ` +
     (n === 1 ? '(default)' : `instance-${n}`)
 );
+if (web) {
+  console.log(
+    `dev-instance ${n}: open http://localhost:${vitePort} - no Portal window will appear`
+  );
+}
 
 run('pnpm', ['exec', 'tauri', 'dev', '--config', overridePath], env);

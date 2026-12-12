@@ -1,7 +1,7 @@
 # ADR-0001: Run Portal's UI in a browser without faking Tauri
 
-- **Status:** Accepted — core steps 1 to 7 built (2026-12-11 to 12). L1 (backend with no
-  window) and L2 (the secret required in the installed app) are green-lit and not started.
+- **Status:** Accepted — core steps 1 to 7 and L1 built (2026-12-11 to 12). L2 (the secret
+  required in the installed app) is green-lit and not started.
 - **Date:** 2026-12-11
 - **Deciders:** Project owner
 - **Revisits:** "Decided against: routing the webview over HTTP" in
@@ -399,7 +399,7 @@ Worth doing, but nothing in the core waits for them. Each gets its own go-ahead.
 
 | #   | Step                                                                                                                                                                  | Size  | Done when                                                                                                     |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------- |
-| L1  | **Backend without a window;** `pnpm dev:web`                                                                                                                          | Small | The browser shows data with no Portal window open; vault reads fail at once as locked                         |
+| L1  | **Backend without a window;** `pnpm dev:web` — **built** (2026-12-12)                                                                                                 | Small | The browser shows data with no Portal window open; vault reads fail at once as locked                         |
 | L2  | **Secret in the installed app.** The MCP and scripts use the file; the app logs callers without a secret, then refuses them once there are none; token as first frame | Small | A week of normal use logs no caller without it; tests 4 to 6 pass there; no `token=` in any URL the UI builds |
 
 - **L1** is the riskiest step (Tauri has no official windowless mode) and the waiting screen
@@ -426,10 +426,17 @@ Worth doing, but nothing in the core waits for them. Each gets its own go-ahead.
 
 ## Risks and open questions
 
-- **Running Tauri without a window isn't an official mode**, only a pattern users report. Try it on
-  Windows at the start of step L1. If it fails, start the app with its window hidden.
-- **Vault with no desktop window:** a vault-gated command would wait 120 s for a dialog nobody can
-  see. The backend has to know no window is listening so it can fail at once; check how in step L1.
+- **Running Tauri without a window isn't an official mode**, only a pattern users report. Tried on
+  Windows first, as this said to: emptying `app.windows` in the config before `Builder::build` works
+  — the process serves `/rpc` and `/events` and no window appears. Tauri asks to exit as soon as it
+  has no window, so the run loop refuses that one exit request. The hidden-window fallback was not
+  needed.
+- **Vault with no desktop window:** settled in L1. Every vault command is `local_only`, so the only
+  client that could ever answer `vault://unlock-requested` is this app's own webview — the daemon's
+  event subscribers do not come into it. `TauriVaultPrompter` therefore asks whether a webview window
+  is visible, and with none returns `false` at once, which `require_key` turns into the same
+  `CredentialError::VaultLocked` ("Vault is locked") the 120 s timeout used to produce. Measured
+  headless: 121 ms, `vault_locked`.
 - **Step 3 may break other dev setups**, such as the phone build. Check them.
 - **Step L2 would cut off clients that don't send the secret yet.** Until then any program on this PC
   can use the installed port without one, as today. Hence log first, refuse later.

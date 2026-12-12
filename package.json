@@ -21,6 +21,7 @@
     "test:e2e": "playwright test",
     "tauri": "tauri",
     "tauri:dev": "node scripts/dev-instance.mjs 1",
+    "dev:web": "node scripts/dev-instance.mjs --web",
     "tauri:dev:instance": "node scripts/dev-instance.mjs",
     "tauri:build": "node scripts/fetch-agent-platformd.mjs && tauri build --config src-tauri/tauri.sidecar.conf.json",
     "fetch:agent-platformd": "node scripts/fetch-agent-platformd.mjs",
