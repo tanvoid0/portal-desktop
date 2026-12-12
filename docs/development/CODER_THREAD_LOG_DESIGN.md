@@ -36,9 +36,11 @@ Where this differs from the plan's Phase 1 bullets, this document wins:
 - **Event caps are by event-name domain** (`daemon/mod.rs:461-474`). Live CLI events sit under
   `agents`; persisted CLI history is under the sensitive `agents.history` (`rpc.rs:135-160`).
 - **Lag:** one 256-frame broadcast channel is shared by all events (`daemon/mod.rs:96`). A lagging
-  socket gets `events://lagged` (`mod.rs:701-707`). The browser shim
-  (`src/lib/domains/mobile/browserShim.ts:276-281`) and the mobile shell
-  (`mobile/src-tauri/src/lib.rs:296-304`) re-emit every frame, so a client can listen for it.
+  socket gets `events://lagged` (`mod.rs:701-707`). The browser client
+  (`src/lib/backend/http.ts`) and the mobile shell
+  (`mobile/src-tauri/src/lib.rs:296-304`) re-emit every frame, so a client can listen for it —
+  and since ADR-0001 step 5 the browser client also turns it into one
+  `backend://resynced`, which refetches every query.
 
 ## 1. Storage
 

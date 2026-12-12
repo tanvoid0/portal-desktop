@@ -9,6 +9,18 @@ screen mirror), so it's gone rather than dead code. Phase 5 never happened as
 written below: [Portal Mobile](PORTAL_MOBILE.md) superseded it with a new
 Tauri Android app instead of extending Portal Remote's Kotlin one.
 
+**The part phase 3 left undone is done, differently.**
+[ADR-0001](../architecture/adr-0001-browser-support.md) (2026-12) took up the
+"Decided against: routing the webview over HTTP" question below, exactly as that
+section said to: running the UI in a real browser became a requirement. The
+answer kept the decision for the desktop window — it is still on IPC — and gave
+the browser its own transport. What changed since this page was written: the UI's
+`invokeClient` is deleted and `$lib/backend` is the one client, with IPC and
+HTTP behind the same `invoke`; a per-instance secret in `daemon.json` decides
+who may call, so a loopback port no longer grants anything by itself; and every
+failure carries a code. See [INVOKE_ARCHITECTURE.md](../INVOKE_ARCHITECTURE.md)
+for what to write today.
+
 **Phase 2 ran before phase 1.** The crate split only buys a compiler-enforced
 boundary and the option of a headless binary — the daemon works inside
 `src-tauri` today, and it is the part that actually delivers remote access.
@@ -37,8 +49,8 @@ The pairing half is finished, in Rust: `generate_device_passcode`,
 plus `QRCodeDialog.svelte` and `DeviceAuthGuard.svelte`.
 
 **What was missing was the listener**, and it could not simply be added where the
-client expected it. [`invokeClient.ts`](../../src/lib/utils/invokeClient.ts) routed
-three ways — Tauri → `invoke()`, localhost → HTTP, remote →
+client expected it. `src/lib/utils/invokeClient.ts` (deleted in ADR-0001 step 4)
+routed three ways — Tauri → `invoke()`, localhost → HTTP, remote →
 `POST /api/tauri/{command}` with a `Bearer` token — but:
 
 1. `src/routes/api/tauri/[command]/+server.ts` returned `501`, with a comment
@@ -299,10 +311,15 @@ succeed. It is the same call the pty reader makes, and continuing to burn tokens
 into an audience of nobody is not worth preserving. But it does mean a client
 that reconnects mid-stream has lost the turn, not just the frames it missed.
 
-### Phase 3 — collapse `invokeClient` `[done, except the part we decided against]`
+### Phase 3 — collapse `invokeClient` `[done; the part left out was settled by ADR-0001]`
 
 The goal was: delete the three-way branch, always HTTP to the daemon, `invoke()`
 only for window-bound plugins.
+
+ADR-0001 finished it from the other end: the three-way branch is gone because
+`invokeClient` is gone, and `invoke()` for window-bound plugins became
+`$lib/host`. "Always HTTP" is still not what the window does, and deliberately
+so — see the next section.
 
 **Done, by deletion rather than unification.** The `501` handler and the whole
 `src/routes/api/` tree are gone; so are the browser streaming transports, which
@@ -357,6 +374,18 @@ reasons for it got smaller on inspection:
 
 So IPC stays the webview's transport. Revisit only if running Portal's UI in a
 real browser becomes a requirement; nothing else is blocked on it.
+
+**It became one, and the revisit is [ADR-0001](../architecture/adr-0001-browser-support.md).**
+The conclusion above held: the window still uses IPC, and this port still refuses
+a page that cannot prove where it comes from. What the ADR changed is the proof.
+The blanket "any request with an `Origin` is refused" became `classify` in
+[`daemon/mod.rs`](../../src-tauri/src/daemon/mod.rs): a caller is trusted when it
+sends this instance's secret from `daemon.json`, or a pairing token, and a
+browser page reaches the dev daemon only through Vite's proxy, which checks the
+request came from its own page and adds the secret itself. No allowlist of
+`tauri.localhost` strings was needed, and the debug build's old "any page on any
+loopback port is this machine" rule — which did make every web app on the machine
+a client of the terminal and the vault — is gone.
 
 Type contract: generate the TS types from the Rust structs so the client cannot
 drift. `ts-rs` is the intended pick — build-time only, no runtime dependency, no

@@ -9,6 +9,25 @@ Goal: minimize network/Tauri requests by loading only the data each page truly n
 - For global/shared UI (nav badges / home overview), do not depend on full project/task stores. Use a dedicated lightweight “dashboard overview” endpoint and a TTL-cached store loaded from `src/routes/+layout.svelte`.
 - When data changes due to mutations (create/update/delete/toggle), invalidate the dashboard overview cache and refresh it (or let TTL expire) so the home cards + badges update consistently without forcing full page reloads.
 
+## A new long-running stream must survive a gap
+
+The event socket has no replay. When it reconnects, or the backend reports it
+dropped frames, `$lib/backend` emits one `backend://resynced` and the root
+layout invalidates every query — that is the backstop, not the design.
+
+So a stream that runs for a while must be one of two things
+([ADR-0001](../../docs/architecture/adr-0001-browser-support.md) Part 3 §5):
+
+- **It carries a `seq`**, with a "since" command that returns everything after a
+  given one. Thread events do this (`coder_thread_events_since {threadId, seq}`),
+  so a client that missed frames asks for them rather than guessing.
+- **Or it is safe to refetch whole.** The blanket invalidation then brings it
+  back to current, and nothing is lost.
+
+A stream that is neither — one whose state is built up frame by frame with no way
+to ask for what was missed — silently diverges from the backend the first time a
+socket blips. Do not add one.
+
 ## TanStack Query (server state)
 
 For list/detail data owned by the Rust backend, prefer **TanStack Query** over manual store + `cache.ts` duplication:

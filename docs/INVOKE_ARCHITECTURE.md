@@ -1,54 +1,150 @@
 # Invoke Architecture
 
-## The standard: `invokeClient`
+The UI reaches the backend through one client, `$lib/backend`, and reaches the
+desktop's own features through one module, `$lib/host`. Nothing else may import
+`@tauri-apps/*`: `portal/no-tauri-imports` fails the lint everywhere but
+[`src/lib/backend/ipc.ts`](../src/lib/backend/ipc.ts) and
+[`src/lib/host/tauri.ts`](../src/lib/host/tauri.ts).
 
-All backend (Tauri command) access goes through the typed client in
-[`src/lib/utils/invokeClient.ts`](../src/lib/utils/invokeClient.ts). It routes
-transparently between environments:
+This is what [ADR-0001](architecture/adr-0001-browser-support.md) built. Read it
+for why; this page is what you work with.
 
-- **Desktop (Tauri)** → direct `invoke()` (no serialization overhead)
-- **Browser localhost** → HTTP via the SvelteKit `/api/tauri/{command}` proxy
-- **Remote browser** → authenticated HTTP
-
-> Historical note: earlier docs described a `unifiedInvoke` helper in
-> `$lib/utils/invoke`. That abstraction was never adopted (zero imports).
-> `invokeClient` is the single source of truth — do not reintroduce a parallel
-> wrapper.
-
-## Layering rules
-
-1. **Routes and components never import `@tauri-apps/api/core` or call
-   `invoke()` directly.** They call a domain **service**.
-2. **Services** (`src/lib/domains/<domain>/services/*Service.ts`) are the only
-   place backend commands are invoked. Each command gets a typed method.
-3. **Data loading** uses the TanStack Query factories under
-   `src/lib/domains/shared/query/` (`createXQuery`, mutations that invalidate +
-   toast). See `.cursor/rules/data-loading-conventions.md`.
-
-## Usage
+## The client: `$lib/backend`
 
 ```typescript
-// In a service — the ONLY place raw invoke lives.
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke, listen } from '$lib/backend';
 
-const process = await invokeClient.request<TerminalProcess>('create_terminal_process', {
-  data: { request },
-});
+const projects = await invoke<Project[]>('get_all_projects');
+const unlisten = await listen<Task>('tasks://changed', (e) => apply(e.payload));
 ```
+
+- **`invoke(command, args?)`** takes a command name from
+  [`src/lib/backend/generated/commands.ts`](../src/lib/backend/generated/commands.ts),
+  written from the same `inventory` registry that `POST /rpc/{command}`
+  dispatches on. A typo, or a command deleted in Rust, fails `pnpm check` — not
+  a call at runtime. Regenerate it with `pnpm gen:types` after adding or
+  renaming a command.
+- **Arguments** are accepted in camelCase or snake_case: Tauri maps `{ sdkType }`
+  to `sdk_type`, and the HTTP transport passes the body through as it is.
+- **`listen(event, handler)`** has Tauri's signature on either transport.
+- **`backend.kind`** is `'ipc'` or `'http'`, decided once on first use with
+  Tauri's own `isTauri()`: the desktop window and the Android shell have a
+  runtime behind them, a browser does not. There is no third answer, and no
+  "am I in Tauri" helper left to ask — `isTauriEnvironment()` and `isLocalhost()`
+  are gone.
+- **`backend.can(command)`** is false when the command is `#[rpc(local_only)]`
+  and this is not the desktop window, and false when a paired device's
+  capabilities do not cover it. Hide the control on it; see "Desktop-only
+  commands" below.
+
+### The two transports
+
+| Where                         | Transport                                                                    |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| Desktop window                | Tauri IPC (`ipc.ts`)                                                         |
+| Android app                   | Tauri IPC to its own Rust shell, which forwards to HTTP                      |
+| Browser on the dev server     | HTTP + WebSocket (`http.ts`) to its own origin; Vite's proxy adds the secret |
+| Browser paired with a desktop | HTTP + WebSocket with a pairing token                                        |
+
+Nothing fakes Tauri any more. The old `browserShim.ts`, which installed a
+counterfeit `window.__TAURI_INTERNALS__` so that `@tauri-apps/api` would
+unknowingly call a browser, is gone, and so is `invokeClient` with its
+interceptors, its `strategy` option and its made-up empty values. A page with no
+backend gets one waiting screen
+([`dev-app-gate.svelte`](../src/lib/components/layout/dev-app-gate.svelte)), not
+a `[]` that looks like real data.
+
+### Every failure has a code
+
+A failed call throws a `BackendError { code, message, command }` on both
+transports. The codes are the strings `rpc::ErrorCode::as_str` writes in
+[`src-tauri/src/rpc.rs`](../src-tauri/src/rpc.rs), plus two the client raises
+itself:
+
+| Code                | Meaning                                    | What to do                            |
+| ------------------- | ------------------------------------------ | ------------------------------------- |
+| `unknown_command`   | No such command in this build              | It is a bug                           |
+| `desktop_only`      | Exists, but only in the desktop window     | `can()` should have hidden the button |
+| `bad_arguments`     | An argument is missing or the wrong type   | It is a bug                           |
+| `unauthenticated`   | No secret or token, or a wrong one         | Paired browser: back to pairing       |
+| `capability_denied` | This device is not allowed it              | Name the capability                   |
+| `payload_too_large` | Body over the command's `#[rpc(max_body)]` | Say the limit                         |
+| `vault_locked`      | The vault is locked                        | The unlock button                     |
+| `starting`          | Up but not ready                           | Held and sent again, by the client    |
+| `command_failed`    | The command returned an error              | Show the text                         |
+| `unreachable`       | No answer at all (client-side)             | Throws; never sent twice              |
+| `backend_down`      | The dev server says the app is not running | Held and sent again, by the client    |
+
+`message` is the backend's own sentence, untouched, so the places that match on
+text (the vault unlock, the GitHub token errors) keep working. An IPC rejection
+— a plain string, for a `Result<_, String>` command — becomes `command_failed`,
+or `vault_locked` when it carries that sentence.
+
+**A call is sent again only if it provably never arrived** (`backend_down`,
+`starting`): the client holds it for up to two minutes. Anything cut mid-flight
+throws, because it cannot know whether a create or delete ran. TanStack Query
+already retries reads and never mutations, so callers add nothing.
+
+**A gap in events ends in fresh data.** When the event socket reconnects, or the
+backend reports it dropped frames, the client emits one `backend://resynced` and
+the root layout invalidates every query. A new long-running stream must carry a
+`seq` with a "since" command, or be safe to refetch whole — see
+[`.cursor/rules/data-loading-conventions.md`](../.cursor/rules/data-loading-conventions.md).
+
+## The desktop's own features: `$lib/host`
+
+One function per feature, each with a browser answer. Never a `plugin:*` call
+anywhere else.
 
 ```typescript
-// In a route/component — go through the service.
-import { sdkService } from '$lib/domains/sdk/services/sdkService';
+import { host } from '$lib/host';
 
-const managers = await sdkService.detectManagers();
+const folder = await host.pickFolder({ title: 'Project folder' });
+if (host.has('updater')) await host.checkForUpdate();
 ```
 
-Tauri v2 maps camelCase argument keys to the command's snake_case params, so
-`{ sdkType }` reaches `sdk_type`.
+| Feature                         | Desktop window         | Browser                                         |
+| ------------------------------- | ---------------------- | ----------------------------------------------- |
+| `pickFolder` / `pickFile`       | Native dialog          | A path field (the path is on the PC either way) |
+| `pickSavePath`                  | Native dialog          | Hidden; the command behind it is desktop-only   |
+| Notifications                   | Plugin                 | An in-app toast                                 |
+| `openLink`                      | Opener plugin          | `window.open`                                   |
+| `openPath`                      | Opener plugin          | The backend command, where there is one         |
+| `checkForUpdate`, `relaunchApp` | Updater and process    | Hidden                                          |
+| `focusWindow`                   | Window API             | Nothing                                         |
+| `appIdentifier`, `homeFolder`   | Tauri `app` and `path` | From `/whoami`                                  |
+| Deep link, barcode scanner      | Android shell only     | Hidden                                          |
+
+`host.has(feature)` is the gate. A `false` means **hide** the control, not
+disable it with a tooltip about what a desktop app would have done.
+`isMobileShell` lives here too — it is a build flag for the Android app.
+
+## Layering
+
+1. **Routes and components never call `invoke()` directly.** They call a domain
+   service, an `api/*.ts` wrapper, or a Query.
+2. **`api/*.ts` and `services/*.ts`** are where commands are called, each with a
+   typed method. Rust answers snake_case; map it in `utils/normalize*.ts`.
+3. **Data loading** goes through TanStack Query (`src/lib/domains/shared/query/`),
+   never a `writable()` store for server state, and never at module import time.
+
+### Desktop-only commands
+
+49 commands are `#[rpc(local_only)]` — the vault reads, `decrypt_credential`,
+the restore and update paths. They are registered, so an HTTP caller is told
+`desktop_only` rather than `unknown_command`, but no browser can reach them. Put
+`backend.can('the_command')` on the control:
+
+```svelte
+{#if backend.can('decrypt_credential')}
+  <Button onclick={reveal}>Reveal</Button>
+{/if}
+```
 
 ## Streaming
 
-For event-stream commands use `invokeClient.live(...)`, which bridges Tauri
-events and their HTTP equivalent. Errors surface through the client's error
-interceptors — services should let them propagate rather than swallowing with
-`console.error`.
+For a command that reports through per-call events rather than a return value,
+`liveStream` in [`src/lib/backend/stream.ts`](../src/lib/backend/stream.ts)
+listens for its `:stream:` event triple. Let errors propagate; the client
+already writes one WARN line to the app log for every failed call, whoever
+swallows it.

@@ -6,8 +6,10 @@ confirmed end to end. The browser/
 other-desktop client ("Other clients", below) is merged to `main` too, and
 the live browser check has now been run (2026-11-14, dev daemon :18421,
 browser-pane tab): `pnpm build:client` → daemon's fallback_service served
-`/connect` correctly, `browserShim.ts` installed `__TAURI_INTERNALS__` and
-the page rendered the real connect UI (not a crash). `mobile_pair` against
+`/connect` correctly, the browser client came up and the page rendered the
+real connect UI (not a crash). (That run predates ADR-0001 step 5, when the
+client was still `browserShim.ts` installing `__TAURI_INTERNALS__`; what it
+proved about the daemon and `/connect` still holds.) `mobile_pair` against
 `127.0.0.1:18421` failed outright (`TypeError: Failed to fetch`) — browser
 treats `localhost` and `127.0.0.1` as different origins even on the same
 port/machine, so the preflight/fetch never reaches the daemon; pairing
@@ -280,16 +282,19 @@ handshake can't set a custom header, so `/events` and `/control` additionally
 accept the token as `?token=` — those two paths only, and it only ever
 resolves to a paired device (`Remote`), never to the loopback pass.
 
-**The browser shim** (`src/lib/domains/mobile/browserShim.ts`) is the
-web-client counterpart to `mobile/src-tauri/src/lib.rs`: it installs
-`window.__TAURI_INTERNALS__` when `isMobileShell` is true and nothing is
-there already (so it never touches the real Android Tauri runtime), and
-mirrors the Rust shell's contract exactly — `mobile_status/_pair/_connect/
+**The browser client** (`src/lib/backend/http.ts`) is the web counterpart to
+`mobile/src-tauri/src/lib.rs`. Until ADR-0001 step 5 it was
+`src/lib/domains/mobile/browserShim.ts`, which installed a counterfeit
+`window.__TAURI_INTERNALS__` so that `@tauri-apps/api` would unknowingly call
+a browser; it is now simply the HTTP transport `$lib/backend` chooses when
+there is no Tauri runtime, and nothing fakes Tauri. Its contract is the Rust
+shell's, unchanged — `mobile_status/_pair/_connect/
 _disconnect/_discover` run locally against `localStorage` (no filesystem in a
 browser); everything else forwards to `POST /rpc/{command}` with a bearer
-token after the same ascii-alnum/underscore command-name check
-(`mobile/src-tauri`'s `forward()`, mirrored in `commandName.ts`'s
-`isForwardableCommand`) so a command like `plugin:barcode-scanner|scan` (no
+token. The ascii-alnum/underscore command-name check it used to mirror
+(`mobile/src-tauri`'s `forward()`, `commandName.ts`'s `isForwardableCommand`)
+is no longer needed on this side, because `invoke` only takes a name from the
+generated command list, so a command like `plugin:barcode-scanner|scan` (no
 browser equivalent — no QR scanning here, manual/discovered pairing only)
 rejects cleanly instead of forwarding garbage; `/events` is bridged with a
 plain `WebSocket` and the same capped-backoff reconnect as the Rust client. No

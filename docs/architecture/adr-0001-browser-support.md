@@ -1,6 +1,7 @@
 # ADR-0001: Run Portal's UI in a browser without faking Tauri
 
-- **Status:** Proposed
+- **Status:** Accepted — core steps 1 to 7 built (2026-12-11 to 12). L1 (backend with no
+  window) and L2 (the secret required in the installed app) are green-lit and not started.
 - **Date:** 2026-12-11
 - **Deciders:** Project owner
 - **Revisits:** "Decided against: routing the webview over HTTP" in

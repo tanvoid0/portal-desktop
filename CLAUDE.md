@@ -19,7 +19,7 @@ pnpm release:install  # build the release and install it over the per-user insta
 
 Rust: `cargo check` / `cargo test` / `cargo clippy` from `src-tauri/`.
 
-A browser on `localhost:1420` is the desktop UI on the dev daemon's data while that daemon is up (forwarded by `vite.config.ts`, other devices refused). The dev daemon (debug builds only; the installed release never does) takes any page served from `localhost` / `127.0.0.1`, whatever its port, as this PC, so there is no token. Tauri plugin features such as the folder picker stay desktop-only. With no dev daemon the browser shows a waiting screen and opens by itself once `pnpm tauri:dev` is up (`dev-app-gate.svelte`); "Look around without data" there gives the empty preview. If the daemon restarts mid-session, calls that never reached it wait up to two minutes for it and are sent again (`browserShim.ts`), so a page never sees the gap.
+A browser on `localhost:1420` is the desktop UI on the dev daemon's data while that daemon is up. It is a real browser client, not a faked Tauri: `$lib/backend` picks HTTP there and Tauri IPC in the window (see [docs/INVOKE_ARCHITECTURE.md](docs/INVOKE_ARCHITECTURE.md)). **Being on localhost grants nothing** — each run writes a secret to `daemon.json` and `vite.config.ts` adds it to calls it forwards, after checking they came from its own page and that the backend on the port really is Portal. Another page on another localhost port is refused, by the dev server and by the daemon. Desktop-only features degrade rather than break: `$lib/host` gives each one a browser answer (a path field instead of the native folder picker) or hides it, and `backend.can()` hides the controls behind commands a browser cannot reach (49 are `local_only`). With no dev daemon the browser shows one waiting screen and opens by itself once `pnpm tauri:dev` is up (`dev-app-gate.svelte`). If the daemon restarts mid-session, calls that never reached it wait up to two minutes and are sent again, and the page refetches everything when the event socket is back, so it never shows a gap.
 
 **Before calling frontend work done: `pnpm check && pnpm lint`.** Both must pass.
 
@@ -111,11 +111,17 @@ This is a desktop window the user resizes and puts on any monitor — not a fixe
 
 ## Data flow (frontend ↔ Rust)
 
-1. **Call:** a domain `api/*.ts` wraps the Tauri command:
+1. **Call:** a domain `api/*.ts` wraps the command, through the one client:
    ```ts
-   import { invokeClient } from '$lib/utils/invokeClient';
-   const raw = await invokeClient.post<unknown>('get_all_projects');
+   import { invoke } from '$lib/backend';
+   const raw = await invoke<unknown>('get_all_projects');
    ```
+   The name must be one of `src/lib/backend/generated/commands.ts` (written by
+   `pnpm gen:types` from the Rust registry), so a typo fails `pnpm check`. A
+   failure throws a `BackendError` with a `code` — the same code on either
+   transport. **Never import `@tauri-apps/*`** outside `src/lib/backend/ipc.ts`
+   and `src/lib/host/tauri.ts`; `portal/no-tauri-imports` fails the lint. Native
+   features go through `$lib/host`, never a `plugin:*` call of your own.
 2. **Normalize:** Rust returns snake_case; map it in `utils/normalize*.ts` to the TS shape.
 3. **Cache:** server state goes through **TanStack Query** (`@tanstack/svelte-query`) — query keys in `src/lib/domains/shared/query/keys.ts`, client in `.../queryClient.ts`. **Do not add new `writable()` stores for server data.**
 4. **Types:** shared types live in `types/`; Rust-generated ones in `generated/` (regenerate with `pnpm gen:types`).
