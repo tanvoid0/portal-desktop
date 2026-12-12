@@ -20,7 +20,8 @@
  * Per-machine details this handles, so nobody has to remember them:
  *  - src-tauri/.cargo/config.toml points at a drive that may not exist: falls back to <repo drive>:\build\cargo.
  *  - No updater signing key: turns createUpdaterArtifacts off for the build.
- *  - The installer kills every agent-platformd.exe, a dev build's sidecar included.
+ *  - The installer stops only the agent-platformd at the install path; a dev build keeps its own
+ *    (its own port and database — see portal-core's `platform_daemon`).
  *  - A staged restore (portal_desktop.db.restore-pending) applies at the next launch: no relaunch then.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -220,15 +221,6 @@ const portalRunning = () =>
     )
   ) > 0;
 
-/** Sidecars that are not the installed one: a running dev build's. */
-const devSidecars = () =>
-  Number(
-    ps(
-      `@(Get-Process agent-platformd -ErrorAction SilentlyContinue | Where-Object { $_.Path -ne $env:ARG }).Count`,
-      join(INSTALL_DIR, 'agent-platformd.exe')
-    ) || 0
-  );
-
 /**
  * Asks the installed Portal to exit (it cleans up its own sidecar). True once it is gone.
  * Sends WM_CLOSE to the app windows by class, like clicking X: `Process.CloseMainWindow()`
@@ -256,14 +248,8 @@ function closePortal() {
   return !portalRunning();
 }
 
-function install(installer, { interactive, auto }) {
+function install(installer, { interactive }) {
   const wasRunning = portalRunning();
-  if (devSidecars() > 0) {
-    const msg =
-      'a dev build is running and the installer will stop its agent-platformd (the dev app stays up)';
-    if (auto) throw new Error(`Not installing: ${msg}. Run pnpm release:install when ready.`);
-    say(`Heads up: ${msg}.`);
-  }
   if (wasRunning && !closePortal()) {
     throw new Error(
       'Portal did not exit within 30s. Close it, then run pnpm release:install again.'
@@ -342,7 +328,7 @@ async function main(flags, auto) {
           writeState({ last: { ok: true, at, commit, builtOnly: true } });
           return say(`Built ${installer}`);
         }
-        install(installer, { interactive: !auto, auto });
+        install(installer, { interactive: !auto });
         writeState({
           installed: { commit, version: version(), dirty: isDirty, at: new Date().toISOString() },
           last: { ok: true, at, commit },

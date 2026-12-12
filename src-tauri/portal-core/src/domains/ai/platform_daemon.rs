@@ -32,6 +32,46 @@ pub fn local_port(base: &str) -> Option<u16> {
 /// user's existing database, key, workspaces and tokens.
 const APP_DIR: &str = "com.tanvoid0.agentplatform";
 
+/// Preferred port of the release channel's daemon.
+pub const RELEASE_PORT: u16 = 18410;
+/// Preferred port of the dev channel's daemon.
+///
+/// A port per channel, because [`data_dir`] is per channel: one database, one
+/// daemon, one port. They used to share 18410 while their data dirs differed,
+/// so whichever portal spawned first decided which database *everyone* used and
+/// a debug build could end up writing the release AI data the `.dev` dir exists
+/// to protect.
+pub const DEV_PORT: u16 = 18411;
+
+/// Ports portal hands out itself. A stored base URL on one of these is the
+/// default carried over from an earlier run — not a port the user chose — so it
+/// is resolved again for this channel. Any other loopback port *is* a choice
+/// (Settings → AI) and is never moved.
+const MANAGED_PORTS: [u16; 2] = [RELEASE_PORT, DEV_PORT];
+
+/// How many ports above the preferred one a spawn will try before giving up.
+const PORT_WINDOW: u16 = 20;
+
+/// This channel's preferred port.
+pub fn preferred_port() -> u16 {
+    if DEV {
+        DEV_PORT
+    } else {
+        RELEASE_PORT
+    }
+}
+
+/// This channel's preferred base URL, used when nothing is recorded.
+pub fn default_base() -> String {
+    format!("http://127.0.0.1:{}", preferred_port())
+}
+
+/// Whether `base` names a port portal chose for itself rather than one the user
+/// typed. A remote address is not managed either: it is never ours to start.
+pub fn is_managed(base: &str) -> bool {
+    local_port(base).is_some_and(|p| MANAGED_PORTS.contains(&p))
+}
+
 #[cfg(windows)]
 pub const DAEMON_EXE: &str = "agent-platformd.exe";
 #[cfg(not(windows))]
@@ -65,6 +105,11 @@ pub fn decide(probe: PortProbe) -> Action {
 /// `%APPDATA%/com.tanvoid0.agentplatform` in a release build; a `.dev` sibling in
 /// a debug build so a dev portal never writes to the release AI database.
 /// `AGENT_PLATFORM_APP_DIR` overrides both.
+///
+/// This is the channel: one database, one daemon, one port
+/// ([`preferred_port`]). Every portal instance of a channel shares all three —
+/// a second dev instance attaches to the dev daemon rather than starting its
+/// own, which is what keeps one writer on the dev database.
 // ponytail: a fresh `.dev` dir, no first-launch copy from the release dir like
 // `app_paths::seed_identifiers` does for portal's own DB. Add if devs want real data.
 pub fn data_dir() -> PathBuf {
@@ -113,6 +158,101 @@ pub fn load_or_create_key(dir: &Path) -> std::io::Result<String> {
     let key: String = raw.iter().map(|b| format!("{b:02x}")).collect();
     write_atomic(&path, &key)?;
     Ok(key)
+}
+
+/// Where the daemon ended up, written by whichever portal spawned it.
+///
+/// It lives in [`data_dir`] — beside the database it describes — and not in
+/// portal's own config dir, because the record belongs to the *channel*: every
+/// dev instance has its own config dir (`.instance-N`), so a sibling could
+/// never find a file written there, and all of them share this one daemon and
+/// this one database. Same shape as portal's `daemon.json`: the port is a
+/// preference, what actually got bound is written down, and a reader checks the
+/// pid before trusting it.
+const RECORD_FILE: &str = "portal-daemon.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Record {
+    pub port: u16,
+    pub pid: u32,
+}
+
+pub fn record_path(dir: &Path) -> PathBuf {
+    dir.join(RECORD_FILE)
+}
+
+/// Whether a process with that id is still around. A record left behind by a
+/// crash names a port that may since belong to anything.
+fn pid_alive(pid: u32) -> bool {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_process_specifics(
+        sysinfo::Pid::from_u32(pid),
+        sysinfo::ProcessRefreshKind::new(),
+    )
+}
+
+/// The recorded daemon, when the file parses and its process is alive.
+pub fn read_record(dir: &Path) -> Option<Record> {
+    let body = std::fs::read_to_string(record_path(dir)).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let port = u16::try_from(v["port"].as_u64()?).ok().filter(|p| *p != 0)?;
+    let pid = u32::try_from(v["pid"].as_u64()?).ok().filter(|p| *p != 0)?;
+    pid_alive(pid).then_some(Record { port, pid })
+}
+
+/// Record a daemon we just started. Best effort: a missing record only costs
+/// the next reader a fall back to [`preferred_port`].
+pub fn write_record(dir: &Path, port: u16, pid: u32) {
+    let body = serde_json::json!({
+        "port": port,
+        "pid": pid,
+        "channel": if DEV { "dev" } else { "release" },
+        "base_url": format!("http://127.0.0.1:{port}"),
+    });
+    if let Err(e) = std::fs::create_dir_all(dir)
+        .and_then(|()| write_atomic(&record_path(dir), &format!("{body:#}\n")))
+    {
+        eprintln!("[agent-platformd] could not record the port: {e}");
+    }
+}
+
+/// Drop the record, on the way out or when the daemon we recorded is gone.
+pub fn remove_record(dir: &Path) {
+    if let Err(e) = std::fs::remove_file(record_path(dir)) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("[agent-platformd] could not remove the record: {e}");
+        }
+    }
+}
+
+/// Where this channel's daemon is: the recorded port, else the preferred one.
+/// The one lookup every client shares, so none of them names a port.
+pub fn resolve_base() -> String {
+    match read_record(&data_dir()) {
+        Some(r) => format!("http://127.0.0.1:{}", r.port),
+        None => default_base(),
+    }
+}
+
+/// The base URL to actually use, given what a caller has stored. A deliberate
+/// address — remote, or a loopback port the user typed — wins; anything else is
+/// resolved for this channel (see [`is_managed`]).
+pub fn effective_base(stored: Option<&str>) -> String {
+    stored
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !is_managed(s))
+        .map(|s| s.trim_end_matches('/').to_string())
+        .unwrap_or_else(resolve_base)
+}
+
+/// A port to spawn on: `preferred`, else the first free one above it. Binding
+/// and dropping the listener is the only way to ask, so this is a hint, not a
+/// reservation — the spawn can still lose the race, which it reports.
+///
+/// Nothing is ever killed to free a port.
+pub fn free_port(preferred: u16) -> Option<u16> {
+    (preferred..preferred.saturating_add(PORT_WINDOW))
+        .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
 }
 
 /// The full environment for the daemon. `database_url` is empty for the local
@@ -253,6 +393,92 @@ mod tests {
         ] {
             assert_eq!(local_port(other), None, "{other}");
         }
+    }
+
+    /// The port follows the data dir. Sharing one port across channels is what
+    /// let a debug build end up on the release database.
+    #[test]
+    fn the_two_channels_prefer_different_ports() {
+        assert_ne!(RELEASE_PORT, DEV_PORT);
+        assert_eq!(preferred_port(), if DEV { DEV_PORT } else { RELEASE_PORT });
+        assert_eq!(default_base(), format!("http://127.0.0.1:{}", preferred_port()));
+        assert!(is_managed(&default_base()));
+    }
+
+    /// Both channels' defaults are ours to re-resolve; a port the user typed,
+    /// and any remote address, are not.
+    #[test]
+    fn only_portals_own_ports_are_managed() {
+        assert!(is_managed("http://127.0.0.1:18410"));
+        assert!(is_managed("http://localhost:18411"));
+        for theirs in [
+            "http://127.0.0.1:19000",
+            "http://192.168.1.5:18410",
+            "https://127.0.0.1:18410",
+            "",
+        ] {
+            assert!(!is_managed(theirs), "{theirs}");
+        }
+    }
+
+    #[test]
+    fn a_deliberate_base_wins_and_a_default_one_is_resolved() {
+        // Chosen: kept verbatim, trailing slash trimmed.
+        assert_eq!(
+            effective_base(Some("http://127.0.0.1:19000/")),
+            "http://127.0.0.1:19000"
+        );
+        assert_eq!(
+            effective_base(Some("https://ai.example.test")),
+            "https://ai.example.test"
+        );
+        // Absent, blank, or a port portal hands out: resolved for this channel.
+        for stored in [None, Some(""), Some("  "), Some("http://127.0.0.1:18410")] {
+            assert_eq!(effective_base(stored), resolve_base(), "{stored:?}");
+        }
+    }
+
+    #[test]
+    fn the_record_round_trips_and_a_dead_one_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_record(dir.path()), None);
+
+        let me = std::process::id();
+        write_record(dir.path(), 18999, me);
+        assert_eq!(
+            read_record(dir.path()),
+            Some(Record {
+                port: 18999,
+                pid: me
+            })
+        );
+        // Every client reads the same file, so the resolved base follows it.
+        assert_eq!(record_path(dir.path()).file_name().unwrap(), RECORD_FILE);
+
+        // A record left by a crash: the port may belong to anything by now.
+        write_record(dir.path(), 18999, 0);
+        assert_eq!(read_record(dir.path()), None);
+        std::fs::write(record_path(dir.path()), "{\"port\":0,\"pid\":1}").unwrap();
+        assert_eq!(read_record(dir.path()), None);
+        std::fs::write(record_path(dir.path()), "not json").unwrap();
+        assert_eq!(read_record(dir.path()), None);
+
+        remove_record(dir.path());
+        assert!(!record_path(dir.path()).exists());
+        // Removing one that is not there is not an error.
+        remove_record(dir.path());
+    }
+
+    #[test]
+    fn a_held_port_moves_up_and_nothing_is_killed() {
+        let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = held.local_addr().unwrap().port();
+        let moved = free_port(port).unwrap();
+        assert!(moved > port, "{moved} should be above {port}");
+        // The holder is still listening: a port is taken, never taken over.
+        assert!(held.local_addr().is_ok());
+        drop(held);
+        assert_eq!(free_port(port), Some(port));
     }
 
     #[test]

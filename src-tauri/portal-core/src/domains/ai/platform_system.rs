@@ -11,7 +11,7 @@
 //! Secrets: the saved token only ever travels in the `Authorization` header.
 //! No error string below interpolates a reqwest error, response body or token.
 
-use super::platform_config::{DEFAULT_PLATFORM_BASE, DESKTOP_CLIENT_ID};
+use super::platform_config::DESKTOP_CLIENT_ID;
 use super::providers::{ProviderConfig, ProviderType};
 use super::services::AISettingsService;
 use reqwest::{Client, StatusCode};
@@ -23,14 +23,7 @@ fn resolve(settings: &AISettingsService) -> (String, Option<String>) {
     let cfg = settings
         .get_provider_config(ProviderType::AgentPlatform)
         .unwrap_or_else(|_| ProviderConfig::default_for_type(ProviderType::AgentPlatform));
-    let base = cfg
-        .base_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_PLATFORM_BASE)
-        .trim_end_matches('/')
-        .to_string();
+    let base = super::platform_daemon::effective_base(cfg.base_url.as_deref());
     let token = cfg
         .api_key
         .as_deref()

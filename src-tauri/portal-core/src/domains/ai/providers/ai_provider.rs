@@ -77,7 +77,9 @@ impl ProviderConfig {
         let _ = provider_type;
         Self {
             provider_type: ProviderType::AgentPlatform,
-            base_url: Some("http://127.0.0.1:18410".to_string()),
+            // A managed port, so it is resolved per channel at use time rather
+            // than pinning a row written by one build onto another's daemon.
+            base_url: Some(crate::domains::ai::platform_daemon::default_base()),
             api_key: None,
             model: "llama3".to_string(),
             default_options: GenerationOptions::default(),

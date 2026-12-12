@@ -13,7 +13,7 @@
 //! `Authorization` header or the settings file. No `detail` string or error here
 //! interpolates a reqwest error, response body, header or either secret.
 
-use super::platform_config::{DEFAULT_PLATFORM_BASE, DESKTOP_CLIENT_ID};
+use super::platform_config::DESKTOP_CLIENT_ID;
 use super::platform_daemon::{self as daemon, Action, PortProbe};
 use super::providers::{ProviderConfig, ProviderType};
 use super::services::AISettingsService;
@@ -60,13 +60,7 @@ fn config(settings: &AISettingsService) -> ProviderConfig {
 }
 
 fn base_of(c: &ProviderConfig) -> String {
-    c.base_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_PLATFORM_BASE)
-        .trim_end_matches('/')
-        .to_string()
+    daemon::effective_base(c.base_url.as_deref())
 }
 
 fn get(client: &Client, url: &str, secs: u64) -> reqwest::RequestBuilder {
@@ -233,9 +227,18 @@ async fn probe_port(base: &str, key: &str) -> PortProbe {
     }
 }
 
-/// Attach to a healthy daemon that accepts our key, report (never adopt) a
-/// foreign one, otherwise spawn through `spawn`, which is given the configured
-/// port and returns the child's pid.
+/// Attach to a healthy daemon that accepts our key, otherwise spawn through
+/// `spawn`, which is given the port to bind and returns the child's pid.
+///
+/// Who started the daemon does not matter: a healthy one on this channel's port
+/// is this channel's daemon, shared by every portal instance that reads the same
+/// database. One is started only when nothing answers.
+///
+/// A port the user typed in Settings → AI is where they said the server is, so a
+/// foreign server there is reported rather than worked around. A port portal
+/// chose itself ([`daemon::is_managed`]) is only a preference: held by something
+/// else, the next free one above it is used and written to the record so the
+/// other instances find it. Nothing is ever killed to free a port.
 pub async fn start_platform(
     settings: &AISettingsService,
     spawn: impl FnOnce(u16) -> Result<u32, String>,
@@ -254,7 +257,8 @@ pub async fn start_platform(
             None,
         );
     };
-    let key = match daemon::load_or_create_key(&daemon::data_dir()) {
+    let dir = daemon::data_dir();
+    let key = match daemon::load_or_create_key(&dir) {
         Ok(k) => k,
         Err(_) => {
             return fail(
@@ -263,46 +267,74 @@ pub async fn start_platform(
             )
         }
     };
-    match daemon::decide(probe_port(&base, &key).await) {
-        Action::Attach => {
-            return StartResult {
-                started: false,
-                already_running: true,
-                pid: None,
-                detail: "agent-platform is already running".to_string(),
-            }
-        }
-        Action::Foreign => {
-            return fail(
-                &format!("Port {port} is held by an agent-platform server that rejects this install's key. Choose another port in Settings → AI"),
-                None,
-            )
-        }
-        Action::Spawn => {}
+    // `base` is already the recorded port when portal owns the choice; the
+    // channel's preferred port is the second chance, for a record left behind by
+    // a crash whose port has since been taken.
+    let managed = daemon::is_managed(&base);
+    let mut ports = vec![port];
+    if managed && !ports.contains(&daemon::preferred_port()) {
+        ports.push(daemon::preferred_port());
     }
-    // Held by something that does not answer /health: a spawn could only fail,
-    // after a minute of waiting.
-    if std::net::TcpListener::bind(("127.0.0.1", port)).is_err() {
+    for candidate in &ports {
+        let candidate_base = format!("http://127.0.0.1:{candidate}");
+        match daemon::decide(probe_port(&candidate_base, &key).await) {
+            Action::Attach => {
+                // Someone else's healthy daemon on our port is ours to use.
+                // Reaching the preferred port after the record sent us
+                // elsewhere means that record is stale: drop it, so the next
+                // reader falls back to the preferred port as we just did.
+                if *candidate != port {
+                    daemon::remove_record(&dir);
+                }
+                return StartResult {
+                    started: false,
+                    already_running: true,
+                    pid: None,
+                    detail: format!("agent-platform is already running on port {candidate}"),
+                };
+            }
+            Action::Foreign if !managed => {
+                return fail(
+                    &format!("Port {candidate} is held by an agent-platform server that rejects this install's key. Choose another port in Settings → AI"),
+                    None,
+                )
+            }
+            Action::Foreign | Action::Spawn => {}
+        }
+    }
+    let Some(spawn_port) = (if managed {
+        daemon::free_port(daemon::preferred_port())
+    } else {
+        // The user named this port: it moves nowhere. Held by something that does
+        // not answer /health, a spawn could only fail after a minute of waiting.
+        std::net::TcpListener::bind(("127.0.0.1", port))
+            .is_ok()
+            .then_some(port)
+    }) else {
         return fail(
             &format!(
                 "Port {port} is in use by another program. Choose another port in Settings → AI"
             ),
             None,
         );
-    }
-    let pid = match spawn(port) {
+    };
+    let pid = match spawn(spawn_port) {
         Ok(pid) => pid,
         Err(detail) => return fail(&detail, None),
     };
+    // Recorded before it answers, so a sibling starting at the same moment waits
+    // for this daemon instead of starting a second one on the same database.
+    daemon::write_record(&dir, spawn_port, pid);
+    let spawn_base = format!("http://127.0.0.1:{spawn_port}");
     // First launch runs migrations, so allow a slow boot.
     for _ in 0..120 {
         tokio::time::sleep(Duration::from_millis(500)).await;
-        if probe(&base, None).await.reachable {
+        if probe(&spawn_base, None).await.reachable {
             return StartResult {
                 started: true,
                 already_running: false,
                 pid: Some(pid),
-                detail: "Started agent-platformd".to_string(),
+                detail: format!("Started agent-platformd on port {spawn_port}"),
             };
         }
     }
@@ -416,7 +448,7 @@ mod tests {
     #[test]
     fn self_pairs_only_a_local_daemon() {
         let mut h = PlatformHealth {
-            base_url: DEFAULT_PLATFORM_BASE.to_string(),
+            base_url: daemon::default_base(),
             reachable: true,
             auth_required: true,
             authenticated: false,

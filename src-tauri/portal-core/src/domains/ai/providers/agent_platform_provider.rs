@@ -3,7 +3,6 @@ use crate::domains::ai::context_usage::{
     parse_context_usage, parse_llm_usage, ContextUsage, LlmUsage,
 };
 use crate::domains::ai::message::ChatMessage;
-use crate::domains::ai::platform_config::DEFAULT_PLATFORM_BASE;
 use crate::domains::ai::providers::{
     AIError, AIProvider, ConfigurationStatus, GenerationOptions, GenerationResult, ProviderConfig,
     ProviderType,
@@ -84,12 +83,7 @@ impl AgentPlatformProvider {
     }
 
     fn base_url(&self) -> String {
-        self.config
-            .base_url
-            .clone()
-            .unwrap_or_else(|| DEFAULT_PLATFORM_BASE.to_string())
-            .trim_end_matches('/')
-            .to_string()
+        crate::domains::ai::platform_daemon::effective_base(self.config.base_url.as_deref())
     }
 
     fn api_token(&self) -> Option<String> {
@@ -660,7 +654,7 @@ impl AIProvider for AgentPlatformProvider {
         if self.config.base_url.is_none() {
             warnings.push(format!(
                 "Base URL not set, using default: {}",
-                DEFAULT_PLATFORM_BASE
+                crate::domains::ai::platform_daemon::default_base()
             ));
         }
 

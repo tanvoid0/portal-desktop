@@ -79,12 +79,21 @@ pub fn spawn(port: u16) -> Result<u32, String> {
     Ok(pid)
 }
 
-/// Kill the child we spawned. An attached (not spawned) daemon is left alone.
+/// Kill the child we spawned and drop its record, so the next portal of this
+/// channel starts one instead of trying a port nobody holds. An attached (not
+/// spawned) daemon is left alone, record and all — it is not ours to stop.
+///
+/// So the instance that spawned the daemon takes it down with it, and a sibling
+/// that had attached is left without one until something calls
+/// `platform_admin::start_platform` again — the next launch, or the UI's own
+/// "Launch Agent Platform" button, which the health check already offers when it
+/// is down. Ref-counting the attachers was not worth a cross-process lifetime.
 pub fn stop() {
     if let Some(mut child) = CHILD.lock().unwrap().take() {
         if child.kill().is_err() {
             log_warn!("agent-platformd", "could not kill pid {}", child.id());
         }
         let _ = child.wait();
+        daemon::remove_record(&daemon::data_dir());
     }
 }

@@ -24,7 +24,6 @@ use ts_rs::TS;
 use crate::domains::ai::platform_project;
 use crate::domains::disk::classify::Proposal;
 
-const DEFAULT_BASE: &str = "http://127.0.0.1:18410";
 const CLIENT_ID: &str = "portal-disk-utility";
 /// Human-facing name of the dedicated planner roster this app provisions.
 const TEAM_NAME: &str = "Deletion Verifier";
@@ -126,13 +125,7 @@ pub struct VerificationResult {
 }
 
 fn base_url(cfg: &AiConfig) -> String {
-    cfg.base_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_BASE)
-        .trim_end_matches('/')
-        .to_string()
+    crate::domains::ai::platform_daemon::effective_base(cfg.base_url.as_deref())
 }
 
 fn client() -> Result<reqwest::blocking::Client, String> {

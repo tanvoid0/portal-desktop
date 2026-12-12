@@ -449,8 +449,20 @@ Worth doing, but nothing in the core waits for them. Each gets its own go-ahead.
   that carries it is also the first that can be called with a secret. Until then any program on this PC
   can use the installed port without one, as today. Hence log first, refuse later.
 - **606 against 609:** find the three names before step 2; they may be test-only or `cfg`-gated.
-- **Agent-platform service:** every instance shares the one on port 18410, so test copies aren't
-  fully separate. Should each have its own? Decide before step 3.
+- **Agent-platform service: answered — one per channel, not one per instance.** The service is a
+  shared AI platform holding a database, workspaces and gigabytes of model cache, so instances of a
+  build are meant to share it: a second dev instance attaches to the dev daemon instead of starting
+  a second writer on the dev database. What was wrong is that the two _channels_ shared it. Its data
+  dir has always split dev from release (`platform_daemon::data_dir`), but the port was the one
+  constant `18410` for both and `decide()` attaches to whatever answers `/health` — so whichever
+  build spawned first decided which database everyone used, and a debug build could end up on the
+  release AI data the `.dev` dir exists to protect. The port now follows the data dir (release
+  18410, dev 18411), which is also what makes the port a preference rather than an identity: held by
+  a foreign server, the next free one above it is used and written to `portal-daemon.json` in the
+  channel's data dir, which is the one lookup every client shares (`effective_base`). A port the
+  user typed in Settings → AI is still honoured verbatim and never moved. Nothing is ever killed to
+  free a port — and the NSIS hook, which stopped every `agent-platformd.exe` by name, now stops only
+  the one at the install path, so installing a release leaves a dev build's service alone.
 - **Installing a test copy beside the real app:** the installer is expected to replace the installed
   Portal, because both have the same product name. Check before shipping one.
 - **Path field instead of a folder picker:** is typing a path enough, or is a small folder browser

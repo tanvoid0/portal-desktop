@@ -164,7 +164,7 @@ The **installed release's** daemon on loopback port 18420 is the one shared task
 
 `pnpm release:install` builds the working tree, closes the installed Portal, runs the NSIS installer and relaunches Portal if it was running (`--build-only` stops after the build, `--dry-run` prints the plan). It handles the per-machine problems: the `I:` cargo dirs fall back to `<repo drive>:\build\cargo`, and with no updater signing key it turns `createUpdaterArtifacts` off. `pnpm release:status` shows the installed commit against HEAD.
 
-Git hooks (`.husky/post-commit`, `post-merge`, `post-rewrite`) watch `main`. By default they print a one-line notice when the installed build is behind HEAD (docs-only commits and rebases that change no code don't count). `pnpm release:auto on` makes them install in the background instead (log: `~/.portal-desktop/release-install.log`); a failed attempt is shown on the next commit. Installing restarts the shared daemon on 18420 and stops a running dev build's `agent-platformd`, which is why auto-install is off until asked for. A staged restore (`portal_desktop.db.restore-pending`) blocks the relaunch.
+Git hooks (`.husky/post-commit`, `post-merge`, `post-rewrite`) watch `main`. By default they print a one-line notice when the installed build is behind HEAD (docs-only commits and rebases that change no code don't count). `pnpm release:auto on` makes them install in the background instead (log: `~/.portal-desktop/release-install.log`); a failed attempt is shown on the next commit. Installing restarts the shared daemon on 18420, which is why auto-install is off until asked for. It no longer touches a dev build's `agent-platformd`: the installer stops only the one at the install path, and the two channels no longer share a port. A staged restore (`portal_desktop.db.restore-pending`) blocks the relaunch.
 
 ## Logs: read them before guessing
 
@@ -192,13 +192,21 @@ Mention the MCP change (or "no MCP impact") in the task's closing note.
 
 Debug builds (`pnpm tauri:dev`, `cargo build`) run as `com.tanvoid0.portal-desktop.dev` — decided by `app_paths::DEV` (`cfg!(debug_assertions)`), not by a script, so nothing can forget it:
 
-|                  | release (`pnpm tauri:build`, installed)      | dev (any debug build)                            |
-| ---------------- | -------------------------------------------- | ------------------------------------------------ |
-| data dir (DB)    | `%APPDATA%\com.tanvoid0.portal-desktop`      | `%APPDATA%\com.tanvoid0.portal-desktop.dev`      |
-| config dir       | `%APPDATA%\portal_desktop`                   | `%APPDATA%\portal_desktop-dev`                   |
-| WebView2 storage | `%LOCALAPPDATA%\com.tanvoid0.portal-desktop` | `%LOCALAPPDATA%\com.tanvoid0.portal-desktop.dev` |
-| keychain entry   | `com.tanvoid0.portal-desktop`                | `com.tanvoid0.portal-desktop.dev`                |
-| daemon port      | 18420 (the board)                            | 18421 (+N-1 for `dev-instance.mjs N`)            |
+|                  | release (`pnpm tauri:build`, installed)       | dev (any debug build)                            |
+| ---------------- | --------------------------------------------- | ------------------------------------------------ |
+| data dir (DB)    | `%APPDATA%\com.tanvoid0.portal-desktop`       | `%APPDATA%\com.tanvoid0.portal-desktop.dev`      |
+| config dir       | `%APPDATA%\portal_desktop`                    | `%APPDATA%\portal_desktop-dev`                   |
+| WebView2 storage | `%LOCALAPPDATA%\com.tanvoid0.portal-desktop`  | `%LOCALAPPDATA%\com.tanvoid0.portal-desktop.dev` |
+| keychain entry   | `com.tanvoid0.portal-desktop`                 | `com.tanvoid0.portal-desktop.dev`                |
+| daemon port      | 18420 (the board)                             | 18421 (+N-1 for `dev-instance.mjs N`)            |
+| agent-platform   | `%APPDATA%\com.tanvoid0.agentplatform`, 18410 | `…agentplatform.dev`, 18411                      |
+
+The agent-platform service is **one per channel, shared by every instance of it** — it holds a
+database, workspaces and a model cache, so a second dev instance attaches to the dev daemon rather
+than starting a second writer on the dev database. Its port is a preference: held by a foreign
+server, the next free one above it is taken and written to `portal-daemon.json` in the channel's
+data dir, which is the lookup every client uses (`platform_daemon::effective_base`). A base URL the
+user typed in Settings → AI is honoured verbatim and never moved. Nothing is killed to free a port.
 
 A dev build's first launch **copies** the release's DB, config and master key into its own — real data to work against; its migrations then run on the copy only. Reset dev data by deleting the two `.dev`/`-dev` dirs. The release only ever runs migrations it shipped with.
 
