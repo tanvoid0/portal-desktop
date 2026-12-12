@@ -7,8 +7,13 @@ const { request, collectCommandPattern, listen } = vi.hoisted(() => ({
   listen: vi.fn(),
 }));
 
-vi.mock('@tauri-apps/api/event', () => ({ listen }));
-vi.mock('$lib/utils/invokeClient', () => ({ invokeClient: { request } }));
+// Only `invoke` is replaced: other modules in this graph import `hasBackend` and
+// friends from `$lib/backend`, which a wholesale mock would remove.
+vi.mock('$lib/backend', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/backend')>()),
+  invoke: request,
+  listen,
+}));
 vi.mock('$lib/utils/toast', () => ({ toast: { error: vi.fn() } }));
 vi.mock('$lib/domains/shared/services/logger', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -349,7 +354,7 @@ describe('creating a process', () => {
  * reached the shell as `echo qa035`.
  */
 describe('input sent to a process', () => {
-  type Send = { data: { processId: string; input: string } };
+  type Send = { processId: string; input: string };
   /** How long each key takes to get to the shell, by what it types: a busy machine is uneven. */
   let transit: Record<string, number>;
   let arrived: string[];
@@ -359,7 +364,7 @@ describe('input sent to a process', () => {
     arrived = [];
     request.mockImplementation(async (command: string, config?: Send) => {
       if (command !== 'send_terminal_input' || !config) return [];
-      const { processId, input } = config.data;
+      const { processId, input } = config;
       if (input === 'bad') throw new Error('write failed');
       await new Promise<void>((resolve) => setTimeout(resolve, transit[input] ?? 0));
       arrived.push(`${processId}:${input}`);
@@ -723,16 +728,14 @@ describe('a command whose shell went away before it finished', () => {
       handlers.set(id, handler);
       return () => {};
     });
-    request.mockImplementation(
-      async (command: string, config?: { data: { processId: string } }) => {
-        const process = config ? processes[config.data.processId] : undefined;
-        if (command === 'get_terminal_process') {
-          return process ? { id: config?.data.processId, tab_id: process.tab } : null;
-        }
-        if (command === 'get_process_exit_code') return process?.code ?? null;
-        return [];
+    request.mockImplementation(async (command: string, config?: { processId: string }) => {
+      const process = config ? processes[config.processId] : undefined;
+      if (command === 'get_terminal_process') {
+        return process ? { id: config?.processId, tab_id: process.tab } : null;
       }
-    );
+      if (command === 'get_process_exit_code') return process?.code ?? null;
+      return [];
+    });
     for (const id of Object.keys(processes)) await TerminalService.subscribeToOutput(id, () => {});
     return async (id: string) => {
       handlers.get(id)?.({ process_id: id, output_type: 'exit', content: '', timestamp: 't' });

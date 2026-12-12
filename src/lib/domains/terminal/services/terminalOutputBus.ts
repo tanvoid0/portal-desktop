@@ -195,7 +195,7 @@ async function ensureListener(): Promise<void> {
       global.unsubscribe?.();
       global.unsubscribe = undefined;
 
-      const { listen } = await import('@tauri-apps/api/event');
+      const { listen } = await import('$lib/backend');
       global.unsubscribe = await listen<TerminalOutput>('terminal-output', (event) => {
         emit(normalizeOutput(event.payload as TerminalOutput & { processId?: string }));
       });

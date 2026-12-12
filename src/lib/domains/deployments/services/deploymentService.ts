@@ -2,7 +2,7 @@
  * Deployment Service - Frontend business logic for deployment management
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared';
 import type {
   Deployment,

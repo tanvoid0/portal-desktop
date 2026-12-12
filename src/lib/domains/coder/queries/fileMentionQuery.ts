@@ -1,5 +1,5 @@
 import { keepPreviousData } from '@tanstack/svelte-query';
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { queryKeys } from '$lib/domains/shared/query/keys';
 import { MENTION_LIMIT } from '../utils/fileMention';
 
@@ -10,7 +10,7 @@ import { MENTION_LIMIT } from '../utils/fileMention';
 export const fileMentionQuery = (workspaceRoot: string, query: string) => ({
   queryKey: queryKeys.coder.files(workspaceRoot, query),
   queryFn: () =>
-    invokeClient.post<string[]>('coder_find_files', {
+    invoke<string[]>('coder_find_files', {
       workspaceRoot,
       query,
       limit: MENTION_LIMIT,

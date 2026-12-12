@@ -1,4 +1,4 @@
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '$lib/backend';
 import { queryClient } from '$lib/domains/shared/query/queryClient';
 import { queryKeys } from '$lib/domains/shared/query/keys';
 import { invalidateProjectsList } from '$lib/domains/shared/query/invalidateProjects';

@@ -19,8 +19,8 @@ import {
   requestPermission,
   onAction,
   sendNotification,
-} from '@tauri-apps/plugin-notification';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+} from '$lib/backend/host';
+import { getCurrentWindow } from '$lib/backend/host';
 import { goto } from '$app/navigation';
 import * as mobileShell from '$lib/domains/mobile/shell';
 import { appSettings } from '$lib/domains/settings/stores/settingsStore';

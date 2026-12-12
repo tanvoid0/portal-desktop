@@ -1,9 +1,11 @@
 // A restore outlives the Sync page: leaving it must not hide that one is running, how it
 // ended, or what the next launch did with it.
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '$lib/backend';
 import { goto } from '$app/navigation';
+import { isBrowserClient } from '$lib/domains/mobile/browserShim';
 import { warnAndUse } from '$lib/utils/failureToasts';
 import { restartApp } from '$lib/utils/restartApp';
+import { isTauriEnvironment } from '$lib/utils/tauri';
 import { toast } from '$lib/utils/toast';
 import { pullSync, takeBootRestore } from '../api/syncApi';
 import type { PullResult, RestoreProgress } from '../types';
@@ -37,8 +39,13 @@ export async function runRestore(password: string, version?: number): Promise<Pu
   }
 }
 
-/** Once per launch: a restore that went live, or could not, is said out loud. */
+/**
+ * Once per launch: a restore that went live, or could not, is said out loud. The desktop
+ * window only: `sync_boot_restore` is `local_only` (not on the daemon's `/rpc`, so a browser
+ * tab gets "no command"), and a tab must not swallow the notice the desktop is owed.
+ */
 export async function announceBootRestore(): Promise<void> {
+  if (!isTauriEnvironment() || isBrowserClient) return;
   const boot = await takeBootRestore().catch(
     warnAndUse('Could not check on the last restore', null)
   );

@@ -1,6 +1,6 @@
-import { check } from '@tauri-apps/plugin-updater';
-import { relaunch } from '@tauri-apps/plugin-process';
-import { invoke } from '@tauri-apps/api/core';
+import { check } from '$lib/backend/host';
+import { relaunch } from '$lib/backend/host';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared';
 import type { UpdateCheckResult, UpdateErrorInfo, UpdateInstallResult } from '../types';
 

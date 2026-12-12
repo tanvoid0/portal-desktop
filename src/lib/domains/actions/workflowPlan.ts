@@ -4,7 +4,7 @@
  * `pipeline_check`: what the backend would refuse, so the rules live in Rust only.
  */
 
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import type { PipelineProblem, WorkflowPlan, WorkflowPlanNode } from './types';
 
 type Raw = Record<string, unknown>;
@@ -48,7 +48,7 @@ export function normalizeWorkflowPlan(raw: unknown): WorkflowPlan {
 
 /** Throws when the backend cannot say: the file does not load there, or no backend. */
 export async function fetchPipelineProblems(yaml: string): Promise<PipelineProblem[]> {
-  const raw = await invokeClient.post<unknown>('pipeline_check', { yaml });
+  const raw = await invoke<unknown>('pipeline_check', { yaml });
   if (!Array.isArray(raw)) throw new Error('The pipeline check is unavailable');
   return raw
     .map(asRecord)
@@ -61,7 +61,5 @@ export async function fetchWorkflowPlan(
   projectId: number,
   workflowId: string
 ): Promise<WorkflowPlan> {
-  return normalizeWorkflowPlan(
-    await invokeClient.post<unknown>('workflow_plan', { projectId, workflowId })
-  );
+  return normalizeWorkflowPlan(await invoke<unknown>('workflow_plan', { projectId, workflowId }));
 }

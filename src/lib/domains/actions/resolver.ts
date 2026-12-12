@@ -3,7 +3,7 @@
  * Highest priority wins for the same action/workflow id.
  */
 
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import type { Project } from '$lib/domains/projects/types';
 import { logger } from '$lib/domains/shared/services/logger';
 import { buildDefaultActions, buildDefaultWorkflows } from './defaults';
@@ -181,7 +181,7 @@ async function loadPackageScripts(
 ): Promise<Record<string, string> | null | undefined> {
   let raw: string;
   try {
-    raw = await invokeClient.post<string>('coder_read_file', {
+    raw = await invoke<string>('coder_read_file', {
       workspaceRoot: root,
       path: 'package.json',
     });

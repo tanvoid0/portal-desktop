@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 import { openCoderSession } from '$lib/domains/coder/utils/launch';
 import { openAgentsSession } from '$lib/domains/agents/utils/launch';
 import { toast } from '$lib/utils/toast';

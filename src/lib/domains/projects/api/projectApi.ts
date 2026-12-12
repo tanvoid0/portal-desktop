@@ -1,9 +1,9 @@
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import type { Project, ProjectStage } from '$lib/domains/projects/types';
 import { normalizeProject, normalizeProjects } from '$lib/domains/projects/utils/normalizeProject';
 
 export async function fetchAllProjects(): Promise<Project[]> {
-  const projects = await invokeClient.post<unknown>('get_all_projects');
+  const projects = await invoke<unknown>('get_all_projects');
   return normalizeProjects(projects);
 }
 
@@ -17,7 +17,7 @@ export async function fetchProjectById(id: string): Promise<Project | null> {
     throw new Error(`Invalid project ID: ${id}`);
   }
 
-  const project = await invokeClient.post<unknown>('get_project', {
+  const project = await invoke<unknown>('get_project', {
     id: projectId,
   });
 
@@ -29,7 +29,7 @@ export async function setProjectParent(
   id: number,
   parentId: number | null
 ): Promise<Project | null> {
-  const project = await invokeClient.post<unknown>('set_project_parent', {
+  const project = await invoke<unknown>('set_project_parent', {
     id,
     parentId,
   });
@@ -38,12 +38,12 @@ export async function setProjectParent(
 
 /** Opens the project in the user's default editor; resolves to the editor name used. */
 export async function openProjectInIde(id: number): Promise<string> {
-  return invokeClient.post<string>('open_project_in_ide', { id });
+  return invoke<string>('open_project_in_ide', { id });
 }
 
 /** Flips the project's star; resolves to the updated project. */
 export async function toggleProjectStar(id: number): Promise<Project | null> {
-  const project = await invokeClient.post<unknown>('toggle_project_star', { id });
+  const project = await invoke<unknown>('toggle_project_star', { id });
   return project ? normalizeProject(project as Record<string, unknown>) : null;
 }
 
@@ -52,13 +52,13 @@ export async function setProjectStage(
   id: number,
   stage: ProjectStage | null
 ): Promise<Project | null> {
-  const project = await invokeClient.post<unknown>('set_project_stage', { id, stage });
+  const project = await invoke<unknown>('set_project_stage', { id, stage });
   return project ? normalizeProject(project as Record<string, unknown>) : null;
 }
 
 /** Clears or revokes a project for Sync all's push step. */
 export async function setProjectPushOk(id: number, pushOk: boolean): Promise<Project | null> {
-  const project = await invokeClient.post<unknown>('set_project_push_ok', { id, pushOk });
+  const project = await invoke<unknown>('set_project_push_ok', { id, pushOk });
   return project ? normalizeProject(project as Record<string, unknown>) : null;
 }
 
@@ -67,7 +67,7 @@ export async function setProjectPackageManagerOverride(
   id: number,
   packageManager: string | null
 ): Promise<Project | null> {
-  const project = await invokeClient.post<unknown>('set_project_package_manager_override', {
+  const project = await invoke<unknown>('set_project_package_manager_override', {
     id,
     packageManager,
   });
@@ -76,6 +76,6 @@ export async function setProjectPackageManagerOverride(
 
 /** Flags a project archived or active. */
 export async function setProjectArchived(id: number, archived: boolean): Promise<Project | null> {
-  const project = await invokeClient.post<unknown>('set_project_archived', { id, archived });
+  const project = await invoke<unknown>('set_project_archived', { id, archived });
   return project ? normalizeProject(project as Record<string, unknown>) : null;
 }

@@ -16,7 +16,7 @@
   import RefreshCw from '~icons/fa6-solid/rotate';
   import Trash2 from '~icons/fa6-solid/trash';
   import Unlink from '~icons/fa6-solid/link-slash';
-  import { invokeClient } from '$lib/utils/invokeClient';
+  import { invoke } from '$lib/backend';
   import { confirmAction } from '$lib/utils/confirm';
   import { toast } from '$lib/utils/toast';
   import { projectService } from '$lib/domains/projects/services/projectService';
@@ -121,7 +121,7 @@
 
   async function pickFolder(r: UnavailableProject) {
     try {
-      const picked = await invokeClient.post<string | null>('select_directory');
+      const picked = await invoke<string | null>('select_directory');
       if (picked) await relink(r, picked);
     } catch (e) {
       toast.error('Could not open the folder picker', e);

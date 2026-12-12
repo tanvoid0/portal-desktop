@@ -444,7 +444,9 @@ pub async fn coder_list_slash_commands(
 /// dir, outside every workspace, and returns the absolute path the prompt names it by. It is
 /// `coder.exec` because it writes to disk and only matters as part of a send. `data_base64` is
 /// the file's bytes.
-#[portal_rpc_macro::rpc(cap = "coder.exec")]
+/// The one command whose body is big: the file's base64 plus the JSON around
+/// it. Declared here so no route has to know this command's name.
+#[portal_rpc_macro::rpc(cap = "coder.exec", max_body = agents::attachments::MAX_REQUEST_BYTES)]
 pub async fn coder_save_attachment(
     db: State<'_, Arc<DatabaseManager>>,
     name: String,

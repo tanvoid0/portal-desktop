@@ -3,7 +3,7 @@
  */
 
 import { parse as parseYaml } from 'yaml';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared/services/logger';
 import type { PipelineProblem, PortalPipelineFile } from './types';
 import { fetchPipelineProblems } from './workflowPlan';

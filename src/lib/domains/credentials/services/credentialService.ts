@@ -2,7 +2,7 @@
  * Credential Service - Frontend business logic for credential management
  */
 
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared';
 import type { Credential, CredentialCreateRequest, CredentialUpdateRequest } from '../types';
 import { normalizeCredential, normalizeCredentials } from '../utils/normalizeCredential';
@@ -24,7 +24,7 @@ export class CredentialService {
     try {
       logger.info('CredentialService', `Creating credential: ${request.name} (${request.type})`);
 
-      const credential = await invokeClient.post<unknown>('create_credential', {
+      const credential = await invoke<unknown>('create_credential', {
         name: request.name,
         credentialType: request.type,
         description: request.description,
@@ -54,7 +54,7 @@ export class CredentialService {
     try {
       logger.info('CredentialService', 'Getting credentials');
 
-      const credentials = normalizeCredentials(await invokeClient.post<unknown>('get_credentials'));
+      const credentials = normalizeCredentials(await invoke<unknown>('get_credentials'));
 
       logger.info('CredentialService', `Credentials retrieved: ${credentials.length} items`);
 
@@ -75,7 +75,7 @@ export class CredentialService {
     try {
       logger.info('CredentialService', `Getting credential: ${id}`);
 
-      const credential = await invokeClient.post<unknown>('get_credential', { id });
+      const credential = await invoke<unknown>('get_credential', { id });
 
       logger.info('CredentialService', `Credential retrieved: ${id}`);
 
@@ -96,7 +96,7 @@ export class CredentialService {
     try {
       logger.info('CredentialService', `Updating credential: ${id}`);
 
-      const credential = await invokeClient.post<unknown>('update_credential', {
+      const credential = await invoke<unknown>('update_credential', {
         id,
         name: request.name,
         description: request.description,
@@ -127,7 +127,7 @@ export class CredentialService {
     try {
       logger.info('CredentialService', `Deleting credential: ${id}`);
 
-      await invokeClient.post('delete_credential', { id });
+      await invoke('delete_credential', { id });
 
       logger.info('CredentialService', `Credential deleted successfully: ${id}`);
     } catch (error) {
@@ -146,7 +146,7 @@ export class CredentialService {
     try {
       logger.info('CredentialService', `Decrypting credential: ${id}`);
 
-      const decryptedValue = await invokeClient.post<string>('decrypt_credential', { id });
+      const decryptedValue = await invoke<string>('decrypt_credential', { id });
 
       logger.info('CredentialService', `Credential decrypted successfully: ${id}`);
 
@@ -168,7 +168,7 @@ export class CredentialService {
       logger.info('CredentialService', `Searching credentials: ${query}`);
 
       const credentials = normalizeCredentials(
-        await invokeClient.post<unknown>('search_credentials', { query })
+        await invoke<unknown>('search_credentials', { query })
       );
 
       logger.info(

@@ -2,7 +2,7 @@
  * Memory management service for learning data
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared/services/logger';
 
 const log = logger.createScoped('MemoryService');

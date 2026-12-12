@@ -4,7 +4,7 @@
  * they stay reactive.
  */
 import { onMount } from 'svelte';
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared/services/logger';
 import { isTauriEnvironment } from '$lib/utils/tauri';
 import type { CreateProjectRequest } from '$lib/domains/projects/types';
@@ -271,12 +271,9 @@ export class ProjectFormState {
       // Matching names to ids needs the lists; an early path pick must wait for them.
       await this.entitiesReady;
 
-      const analysis: ProjectAnalysis = await invokeClient.post<ProjectAnalysis>(
-        'analyze_project_directory',
-        {
-          path: projectPath,
-        }
-      );
+      const analysis: ProjectAnalysis = await invoke<ProjectAnalysis>('analyze_project_directory', {
+        path: projectPath,
+      });
 
       if (run !== this.analysisRun) return;
       log.info('Project analysis completed', analysis);

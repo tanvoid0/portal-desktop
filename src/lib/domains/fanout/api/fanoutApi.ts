@@ -1,4 +1,4 @@
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import type { FanoutGroup, FanoutMemberSpec, FanoutRepoInfo } from '../generated';
 
 export interface FanoutStartInput {
@@ -19,7 +19,7 @@ export interface FanoutStartInput {
 export const fanoutApi = {
   /** Whether the folder is a repository with a commit to copy, and what is uncommitted in it. */
   inspectRepo(repoRoot: string): Promise<FanoutRepoInfo> {
-    return invokeClient.post<FanoutRepoInfo>('fanout_inspect_repo', { repoRoot });
+    return invoke<FanoutRepoInfo>('fanout_inspect_repo', { repoRoot });
   },
 
   /**
@@ -27,7 +27,7 @@ export const fanoutApi = {
    * failure names the model that failed.
    */
   start(input: FanoutStartInput): Promise<FanoutGroup> {
-    return invokeClient.post<FanoutGroup>('fanout_start', {
+    return invoke<FanoutGroup>('fanout_start', {
       repoRoot: input.repoRoot,
       prompt: input.prompt,
       members: input.members,
@@ -38,17 +38,17 @@ export const fanoutApi = {
 
   /** Comparisons with a copy still to decide on, newest first. */
   list(): Promise<FanoutGroup[]> {
-    return invokeClient.post<FanoutGroup[]>('fanout_list', {});
+    return invoke<FanoutGroup[]>('fanout_list', {});
   },
 
   /** Rejects when the group does not exist (it was finished or deleted). */
   get(groupId: string): Promise<FanoutGroup> {
-    return invokeClient.post<FanoutGroup>('fanout_get', { groupId });
+    return invoke<FanoutGroup>('fanout_get', { groupId });
   },
 
   /** Keeps one copy; Portal never merges it. `null` back = nothing is left to decide on. */
   keep(memberId: string, discardOthers = false): Promise<FanoutGroup | null> {
-    return invokeClient.post<FanoutGroup | null>('fanout_keep', { memberId, discardOthers });
+    return invoke<FanoutGroup | null>('fanout_keep', { memberId, discardOthers });
   },
 
   /**
@@ -56,6 +56,6 @@ export const fanoutApi = {
    * that cannot be removed stays `discarding` with its `error`. `null` back = nothing is left.
    */
   discard(groupId: string, memberId: string | null = null): Promise<FanoutGroup | null> {
-    return invokeClient.post<FanoutGroup | null>('fanout_discard', { groupId, memberId });
+    return invoke<FanoutGroup | null>('fanout_discard', { groupId, memberId });
   },
 };

@@ -2,7 +2,7 @@
  * IDE Service - Frontend service for IDE configuration
  */
 
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared';
 
 export interface IdeConfig {
@@ -62,7 +62,7 @@ export class IdeService {
   async getAllIdes(): Promise<IdeConfig[]> {
     try {
       this.log.info('Getting all IDEs');
-      const ides = await invokeClient.post<IdeConfig[]>('get_all_ides');
+      const ides = await invoke<IdeConfig[]>('get_all_ides');
       const safeIdes = ides ?? [];
       this.log.info('IDEs retrieved', { count: safeIdes.length });
       return safeIdes;
@@ -78,7 +78,7 @@ export class IdeService {
   async addIde(name: string, executable: string): Promise<number> {
     try {
       this.log.info('Adding IDE', { name, executable });
-      const id = await invokeClient.post<number>('add_ide', {
+      const id = await invoke<number>('add_ide', {
         name,
         executable,
       });
@@ -96,7 +96,7 @@ export class IdeService {
   async updateIde(id: number, name: string, executable: string): Promise<number> {
     try {
       this.log.info('Updating IDE', { id, name, executable });
-      const result = await invokeClient.post<number>('update_ide', {
+      const result = await invoke<number>('update_ide', {
         id,
         name,
         executable,
@@ -115,7 +115,7 @@ export class IdeService {
   async deleteIde(id: number): Promise<number> {
     try {
       this.log.info('Deleting IDE', { id });
-      const result = await invokeClient.post<number>('delete_ide', { id });
+      const result = await invoke<number>('delete_ide', { id });
       this.log.info('IDE deleted successfully', { id });
       return result;
     } catch (error) {
@@ -130,7 +130,7 @@ export class IdeService {
   async setDefaultIde(id: number): Promise<number> {
     try {
       this.log.info('Setting default IDE', { id });
-      const result = await invokeClient.post<number>('set_default_ide', { id });
+      const result = await invoke<number>('set_default_ide', { id });
       this.log.info('Default IDE set successfully', { id });
       return result;
     } catch (error) {
@@ -145,7 +145,7 @@ export class IdeService {
   async getDefaultIde(): Promise<IdeConfig | null> {
     try {
       this.log.info('Getting default IDE');
-      const ide = await invokeClient.post<IdeConfig | null>('get_default_ide');
+      const ide = await invoke<IdeConfig | null>('get_default_ide');
       return ide ?? null;
     } catch (error) {
       this.log.error('Failed to get default IDE', { error });
@@ -159,7 +159,7 @@ export class IdeService {
   async detectInstalledIdes(): Promise<string[]> {
     try {
       this.log.info('Detecting installed IDEs');
-      const ides = await invokeClient.post<string[]>('detect_installed_ides');
+      const ides = await invoke<string[]>('detect_installed_ides');
       const safeIdes = ides ?? [];
       this.log.info('IDEs detected', { count: safeIdes.length });
       return safeIdes;
@@ -175,9 +175,7 @@ export class IdeService {
   async getAllFrameworkIdeMappings(): Promise<FrameworkIdeMapping[]> {
     try {
       this.log.info('Getting all framework IDE mappings');
-      const mappings = await invokeClient.post<FrameworkIdeMapping[]>(
-        'get_all_framework_ide_mappings'
-      );
+      const mappings = await invoke<FrameworkIdeMapping[]>('get_all_framework_ide_mappings');
       const safeMappings = mappings ?? [];
       this.log.info('Framework IDE mappings retrieved', {
         count: safeMappings.length,
@@ -195,7 +193,7 @@ export class IdeService {
   async setFrameworkIdeMapping(framework: string, ideId: number): Promise<number> {
     try {
       this.log.info('Setting framework IDE mapping', { framework, ideId });
-      const result = await invokeClient.post<number>('set_framework_ide_mapping', {
+      const result = await invoke<number>('set_framework_ide_mapping', {
         framework,
         ideId,
       });
@@ -216,7 +214,7 @@ export class IdeService {
   async getFrameworkIdeMapping(framework: string): Promise<IdeConfig | null> {
     try {
       this.log.info('Getting framework IDE mapping', { framework });
-      const ide = await invokeClient.post<IdeConfig | null>('get_framework_ide_mapping', {
+      const ide = await invoke<IdeConfig | null>('get_framework_ide_mapping', {
         framework,
       });
       return ide ?? null;
@@ -232,7 +230,7 @@ export class IdeService {
   async deleteFrameworkIdeMapping(framework: string): Promise<number> {
     try {
       this.log.info('Deleting framework IDE mapping', { framework });
-      const result = await invokeClient.post<number>('delete_framework_ide_mapping', { framework });
+      const result = await invoke<number>('delete_framework_ide_mapping', { framework });
       this.log.info('Framework IDE mapping deleted successfully', {
         framework,
       });
@@ -249,7 +247,7 @@ export class IdeService {
   async getSuggestedFrameworks(): Promise<FrameworkGroup[]> {
     try {
       this.log.info('Getting suggested frameworks');
-      const groups = await invokeClient.post<FrameworkGroup[]>('get_suggested_frameworks');
+      const groups = await invoke<FrameworkGroup[]>('get_suggested_frameworks');
       const safeGroups = groups ?? [];
       this.log.info('Suggested frameworks retrieved', {
         count: safeGroups.length,
@@ -267,7 +265,7 @@ export class IdeService {
   async getAllFrameworks(): Promise<Framework[]> {
     try {
       this.log.info('Getting all frameworks');
-      const frameworks = await invokeClient.post<Framework[]>('get_all_frameworks');
+      const frameworks = await invoke<Framework[]>('get_all_frameworks');
       const safeFrameworks = frameworks ?? [];
       this.log.info('Frameworks retrieved', { count: safeFrameworks.length });
       return safeFrameworks;
@@ -288,7 +286,7 @@ export class IdeService {
   ): Promise<Framework> {
     try {
       this.log.info('Creating framework', { name, icon, iconType, category });
-      const framework = await invokeClient.post<Framework>('create_framework', {
+      const framework = await invoke<Framework>('create_framework', {
         name,
         icon,
         iconType, // Tauri v2 converts camelCase to snake_case automatically
@@ -323,7 +321,7 @@ export class IdeService {
         iconType,
         category,
       });
-      const framework = await invokeClient.post<Framework>('update_framework', {
+      const framework = await invoke<Framework>('update_framework', {
         id,
         name,
         icon,
@@ -379,7 +377,7 @@ export class IdeService {
   async deleteFramework(id: number): Promise<void> {
     try {
       this.log.info('Deleting framework', { id });
-      await invokeClient.post('delete_framework', { id });
+      await invoke('delete_framework', { id });
       this.log.info('Framework deleted successfully', { id });
     } catch (error) {
       this.log.error('Failed to delete framework', { error });

@@ -4,7 +4,7 @@
  */
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '$lib/backend';
 import { taskActions, isLoading, error } from '../stores/taskStore';
 import { taskUi, getSubtaskCount, hasProject } from './taskUi.svelte';
 import { createTasksQuery } from '../queries/taskQueries';

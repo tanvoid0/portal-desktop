@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
   import { useQueryClient } from '@tanstack/svelte-query';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { listen, type UnlistenFn } from '$lib/backend';
   import { onDestroy } from 'svelte';
   import * as Dialog from '$lib/components/ui/dialog';
   import { queryKeys } from '$lib/domains/shared/query/keys';

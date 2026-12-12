@@ -3,7 +3,7 @@
  * High-level API for terminal operations with full Tauri backend integration
  */
 
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import type { TerminalProcess, TerminalOutput, CreateProcessRequest } from '../types';
 import { commandHistoryStore, type CommandResult } from '../stores/commandHistoryStore';
 import { commandBlockStore } from '../stores/commandBlockStore';
@@ -89,10 +89,8 @@ export class TerminalService {
       // `133;` markers still need the listener in place.
       await ensureTerminalOutputListener();
 
-      return await invokeClient.request<TerminalProcess>('create_terminal_process', {
-        data: {
-          request: defaultConfig,
-        },
+      return await invoke<TerminalProcess>('create_terminal_process', {
+        request: defaultConfig,
       });
     } catch (error) {
       console.error('Failed to create terminal process:', error);
@@ -184,9 +182,7 @@ export class TerminalService {
   private static async drainInput(processId: string, queue: InputQueue): Promise<void> {
     for (let batch = queue.waiting.shift(); batch; batch = queue.waiting.shift()) {
       try {
-        await invokeClient.request<void>('send_terminal_input', {
-          data: { processId, input: batch.input },
-        });
+        await invoke<void>('send_terminal_input', { processId, input: batch.input });
         for (const waiter of batch.waiters) waiter.resolve();
       } catch (error) {
         // The next call goes out all the same; each caller of this one gets the error.
@@ -203,9 +199,7 @@ export class TerminalService {
   static async killProcess(processId: string): Promise<void> {
     this.killing.add(processId);
     try {
-      await invokeClient.request('kill_terminal_process', {
-        data: { processId },
-      });
+      await invoke('kill_terminal_process', { processId });
       this.endProcess(processId);
     } catch (error) {
       // Not killed, so whatever it was running may still end by itself and be recorded.
@@ -220,9 +214,7 @@ export class TerminalService {
    */
   static async getProcess(processId: string): Promise<TerminalProcess | null> {
     try {
-      return await invokeClient.request<TerminalProcess | null>('get_terminal_process', {
-        data: { processId },
-      });
+      return await invoke<TerminalProcess | null>('get_terminal_process', { processId });
     } catch (error) {
       console.error('Failed to get process:', error);
       return null;
@@ -234,7 +226,7 @@ export class TerminalService {
    */
   static async getAllProcesses(): Promise<TerminalProcess[]> {
     try {
-      return await invokeClient.request<TerminalProcess[]>('get_terminal_processes');
+      return await invoke<TerminalProcess[]>('get_terminal_processes');
     } catch (error) {
       console.error('Failed to get processes:', error);
       return [];
@@ -274,7 +266,7 @@ export class TerminalService {
     terminalProfiles: unknown;
   }> {
     try {
-      return await invokeClient.request('get_system_info');
+      return await invoke('get_system_info');
     } catch (error) {
       console.error('Failed to get system info:', error);
       return {
@@ -292,9 +284,7 @@ export class TerminalService {
    */
   static async resizeTerminal(processId: string, cols: number, rows: number): Promise<void> {
     try {
-      await invokeClient.request('resize_terminal', {
-        data: { processId, cols, rows },
-      });
+      await invoke('resize_terminal', { processId, cols, rows });
     } catch (error) {
       console.error('Failed to resize terminal:', error);
       throw error;
@@ -314,9 +304,7 @@ export class TerminalService {
       const tabId = process?.tab_id;
 
       // Get the actual exit code from the backend
-      const exitCode = await invokeClient.request<number | null>('get_process_exit_code', {
-        data: { processId },
-      });
+      const exitCode = await invoke<number | null>('get_process_exit_code', { processId });
       console.log(`Process ${processId} exited with code:`, exitCode);
 
       // Complete the current command with the real exit code
@@ -484,9 +472,7 @@ export class TerminalService {
    */
   static async getProcessExitCode(processId: string): Promise<number | null> {
     try {
-      return await invokeClient.request<number | null>('get_process_exit_code', {
-        data: { processId },
-      });
+      return await invoke<number | null>('get_process_exit_code', { processId });
     } catch {
       return null;
     }

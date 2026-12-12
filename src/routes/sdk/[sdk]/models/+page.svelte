@@ -29,7 +29,7 @@
     type ProcessedSDKConfig,
   } from '$lib/domains/sdk/services/sdkConfigService';
 
-  import { invokeClient } from '$lib/utils/invokeClient';
+  import { invoke } from '$lib/backend';
   import ModelList from '$lib/components/ModelList.svelte';
   import ModelTreeList, { type LibraryModel } from '$lib/components/ModelTreeList.svelte';
   import { PageError, PageHeader, PageLoading } from '$lib/components/shell';
@@ -110,7 +110,7 @@
   }
 
   async function loadServiceStatus() {
-    const status = await invokeClient.post<{
+    const status = await invoke<{
       running: boolean;
       pid?: number;
       port?: number;
@@ -129,7 +129,7 @@
         return;
       }
 
-      const result = await invokeClient.post<{ name: string }[]>('get_runtime_models', {
+      const result = await invoke<{ name: string }[]>('get_runtime_models', {
         sdkType: sdkId,
       });
       models = result || [];
@@ -144,10 +144,9 @@
     availableModelsLoading = true;
     availableModelsError = null;
     try {
-      const result = await invokeClient.post<Record<string, LibraryModel[]>>(
-        'get_runtime_available_models',
-        { sdkType: sdkId }
-      );
+      const result = await invoke<Record<string, LibraryModel[]>>('get_runtime_available_models', {
+        sdkType: sdkId,
+      });
       availableModels = result || {};
     } catch (err) {
       availableModelsError = err instanceof Error ? err.message : 'Failed to load available models';
@@ -159,7 +158,7 @@
   async function startService() {
     if (!sdkId) return;
     try {
-      await invokeClient.post<string>('start_service', { sdkType: sdkId });
+      await invoke<string>('start_service', { sdkType: sdkId });
       // Give backend a moment to transition
       await new Promise((r) => setTimeout(r, 500));
       await loadServiceStatus();
@@ -190,7 +189,7 @@
       toastHard('Download started', modelName);
 
       // Kick off install (backend returns quickly)
-      await invokeClient.post<string>('install_runtime_model', {
+      await invoke<string>('install_runtime_model', {
         sdkType: sdkId,
         modelName,
       });
@@ -220,7 +219,7 @@
     }
 
     try {
-      await invokeClient.post<string>('remove_runtime_model', {
+      await invoke<string>('remove_runtime_model', {
         sdkType: sdkId,
         modelName,
       });

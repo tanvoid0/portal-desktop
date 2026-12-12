@@ -7,7 +7,12 @@ const { request, toastError, logError, logWarn } = vi.hoisted(() => ({
   logWarn: vi.fn(),
 }));
 
-vi.mock('$lib/utils/invokeClient', () => ({ invokeClient: { request } }));
+// Only `invoke` is replaced: other modules in this graph import `hasBackend` and
+// friends from `$lib/backend`, which a wholesale mock would remove.
+vi.mock('$lib/backend', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/backend')>()),
+  invoke: request,
+}));
 vi.mock('$lib/utils/toast', () => ({ toast: { error: toastError } }));
 vi.mock('$lib/domains/shared/services/logger', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: logWarn, error: logError }),
@@ -98,7 +103,7 @@ describe('saving (QA-304)', () => {
 
     const saves = callsTo('save_command_history');
     expect(saves).toHaveLength(1);
-    const { data } = saves[0][1];
+    const data = saves[0][1];
     expect(data.tabId).toBe('t1');
     expect(Object.keys(data.entries[0]).sort()).toEqual(
       [
@@ -133,11 +138,7 @@ describe('saving (QA-304)', () => {
     await settle();
     const saves = callsTo('save_command_history');
     expect(saves).toHaveLength(1);
-    expect(saves[0][1].data.entries.map((e: { command: string }) => e.command)).toEqual([
-      'c',
-      'b',
-      'a',
-    ]);
+    expect(saves[0][1].entries.map((e: { command: string }) => e.command)).toEqual(['c', 'b', 'a']);
   });
 
   it('flush sends the unsaved changes immediately, and the timer does not send them again', async () => {
@@ -184,7 +185,7 @@ describe('saving (QA-304)', () => {
 
     const saves = callsTo('save_command_history');
     expect(saves).toHaveLength(2);
-    expect(saves[1][1].data).toEqual({ tabId: 't1', entries: [] });
+    expect(saves[1][1]).toEqual({ tabId: 't1', entries: [] });
   });
 });
 
@@ -200,7 +201,7 @@ describe('a command ending', () => {
     expect(entries[0]).toMatchObject({ output: 'hi', exitCode: 0, duration: 5, running: false });
 
     await store.flush('t1');
-    expect(callsTo('save_command_history')[0][1].data.entries[0]).toMatchObject({
+    expect(callsTo('save_command_history')[0][1].entries[0]).toMatchObject({
       exit_code: 0,
       duration: 5,
       output: 'hi',
@@ -262,7 +263,7 @@ describe('loading (QA-304)', () => {
     expect(entries[0].id).toBe(now);
     expect(entries[1]).toMatchObject({ id: 'old', tabId: 't1', exitCode: 3, duration: 12 });
     expect(entries[1].timestamp).toEqual(new Date('2020-01-01T00:00:00.000Z'));
-    expect(request).toHaveBeenCalledWith('load_command_history', { data: { tabId: 't1' } });
+    expect(request).toHaveBeenCalledWith('load_command_history', { tabId: 't1' });
   });
 
   it('reads a tab once', async () => {
@@ -367,9 +368,10 @@ describe('a failing save', () => {
     await settle();
     const saves = callsTo('save_command_history');
     expect(saves).toHaveLength(MAX_SAVE_RETRIES + 2);
-    expect(
-      saves[saves.length - 1][1].data.entries.map((e: { command: string }) => e.command)
-    ).toEqual(['b', 'a']);
+    expect(saves[saves.length - 1][1].entries.map((e: { command: string }) => e.command)).toEqual([
+      'b',
+      'a',
+    ]);
   });
 
   it('stops retrying once a save succeeds', async () => {
@@ -401,7 +403,7 @@ describe('a failing save', () => {
     await vi.advanceTimersByTimeAsync(SAVE_RETRY_DELAY_MS);
     await settle();
     expect(callsTo('save_command_history')).toHaveLength(1);
-    expect(callsTo('save_command_history')[0][1].data.entries).toHaveLength(1);
+    expect(callsTo('save_command_history')[0][1].entries).toHaveLength(1);
   });
 });
 
@@ -581,7 +583,7 @@ describe('clearing while a load is under way', () => {
 
     expect(store.getTabHistory('t1')).toEqual([]);
     await store.flush('t1');
-    expect(callsTo('save_command_history')[0][1].data).toEqual({ tabId: 't1', entries: [] });
+    expect(callsTo('save_command_history')[0][1]).toEqual({ tabId: 't1', entries: [] });
   });
 });
 
@@ -597,7 +599,7 @@ describe('closing a tab', () => {
     expect(store.getTabHistory('t1')).toEqual([]);
     expect(store.getFilteredHistory('t1')).toEqual([]);
     expect(store.getTabHistory('t2')).toHaveLength(1); // other tabs are not touched
-    expect(request).toHaveBeenCalledWith('clear_command_history', { data: { tabId: 't1' } });
+    expect(request).toHaveBeenCalledWith('clear_command_history', { tabId: 't1' });
     expect(callsTo('clear_command_history')).toHaveLength(1);
   });
 
@@ -762,7 +764,7 @@ describe('commands sent to a shell that went away', () => {
     await vi.advanceTimersByTimeAsync(2000);
     await settle();
 
-    const saved = callsTo('save_command_history')[0][1].data.entries[0];
+    const saved = callsTo('save_command_history')[0][1].entries[0];
     expect(saved).not.toHaveProperty('processId');
     expect(saved).not.toHaveProperty('process_id');
   });
@@ -838,7 +840,7 @@ describe('why a command has no exit code', () => {
     await vi.advanceTimersByTimeAsync(2000);
     await settle();
 
-    const saved = callsTo('save_command_history')[0][1].data.entries[0];
+    const saved = callsTo('save_command_history')[0][1].entries[0];
     expect(saved).not.toHaveProperty('endedBy');
     expect(saved).not.toHaveProperty('ended_by');
   });

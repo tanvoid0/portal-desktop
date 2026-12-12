@@ -16,6 +16,7 @@
 
 import { isTauriEnvironment } from './tauri';
 import { isBrowserClient } from '$lib/domains/mobile/browserShim';
+import { deepLinkPlugin } from '$lib/backend/host';
 
 const ENTITY: Record<string, string> = {
   project: '/projects',
@@ -79,7 +80,7 @@ export function routeForDeepLink(raw: string): string | null {
 /** Listen for deep links (cold start + running app) and navigate. Desktop window only. */
 export async function initDeepLinks(go: (route: string) => unknown): Promise<() => void> {
   if (!isTauriEnvironment() || isBrowserClient) return () => {};
-  const { getCurrent, onOpenUrl } = await import('@tauri-apps/plugin-deep-link');
+  const { getCurrent, onOpenUrl } = await deepLinkPlugin();
   const handle = (urls: string[] | null) => {
     for (const u of urls ?? []) {
       const route = routeForDeepLink(u);

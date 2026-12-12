@@ -10,7 +10,7 @@
   } from '$lib/components/ui/dialog';
   import { Input } from '$lib/components/ui/input';
   import { Button } from '$lib/components/ui/button';
-  import { open } from '@tauri-apps/plugin-dialog';
+  import { open } from '$lib/backend/host';
 
   interface Props {
     projectPath?: string;

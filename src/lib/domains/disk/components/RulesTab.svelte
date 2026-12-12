@@ -5,8 +5,8 @@
 -->
 
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
-  import { open } from '@tauri-apps/plugin-dialog';
+  import { invoke } from '$lib/backend';
+  import { open } from '$lib/backend/host';
   import { AI_PROVIDER_SETTINGS_PATH } from '$lib/config/ai-nav';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';

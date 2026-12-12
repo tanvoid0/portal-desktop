@@ -19,8 +19,8 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { invoke } from '@tauri-apps/api/core';
-  import { open } from '@tauri-apps/plugin-dialog';
+  import { invoke } from '$lib/backend';
+  import { open } from '$lib/backend/host';
   import type { RelocationResult } from '../generated/RelocationResult';
   import { fmtBytes } from '../utils';
   import { confirmAction } from '$lib/utils/confirm';

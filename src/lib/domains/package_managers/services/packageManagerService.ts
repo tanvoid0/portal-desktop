@@ -2,7 +2,7 @@
  * Package Manager Service - Frontend service for package manager configuration
  */
 
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared';
 import type { PackageManager, PackageManagerGroup, SuggestedPackageManager } from '../types';
 
@@ -25,7 +25,7 @@ export class PackageManagerService {
   async getAllPackageManagers(): Promise<PackageManager[]> {
     try {
       this.log.info('Getting all package managers');
-      const packageManagers = await invokeClient.post<PackageManager[]>('get_all_package_managers');
+      const packageManagers = await invoke<PackageManager[]>('get_all_package_managers');
       const safePackageManagers = packageManagers ?? [];
       this.log.info('Package managers retrieved', {
         count: safePackageManagers.length,
@@ -43,9 +43,7 @@ export class PackageManagerService {
   async getSuggestedPackageManagers(): Promise<PackageManagerGroup[]> {
     try {
       this.log.info('Getting suggested package managers');
-      const groups = await invokeClient.post<PackageManagerGroup[]>(
-        'get_suggested_package_managers'
-      );
+      const groups = await invoke<PackageManagerGroup[]>('get_suggested_package_managers');
       const safeGroups = groups ?? [];
       this.log.info('Suggested package managers retrieved', {
         count: safeGroups.length,
@@ -68,7 +66,7 @@ export class PackageManagerService {
   ): Promise<PackageManager> {
     try {
       this.log.info('Creating package manager', { name });
-      const packageManager = await invokeClient.post<PackageManager>('create_package_manager', {
+      const packageManager = await invoke<PackageManager>('create_package_manager', {
         name,
         icon,
         iconType, // Tauri v2 converts camelCase to snake_case automatically
@@ -99,7 +97,7 @@ export class PackageManagerService {
   ): Promise<PackageManager> {
     try {
       this.log.info('Updating package manager', { id });
-      const packageManager = await invokeClient.post<PackageManager>('update_package_manager', {
+      const packageManager = await invoke<PackageManager>('update_package_manager', {
         id,
         name,
         icon,
@@ -155,7 +153,7 @@ export class PackageManagerService {
   async deletePackageManager(id: number): Promise<void> {
     try {
       this.log.info('Deleting package manager', { id });
-      await invokeClient.post('delete_package_manager', { id });
+      await invoke('delete_package_manager', { id });
       this.log.info('Package manager deleted successfully', { id });
     } catch (error) {
       this.log.error('Failed to delete package manager', { error });

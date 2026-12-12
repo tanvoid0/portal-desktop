@@ -12,7 +12,7 @@ import { generateId } from '$lib/domains/shared/utils';
 import { get, writable } from 'svelte/store';
 import { createLogger } from '$lib/domains/shared/services/logger';
 import { getErrorMessage } from '$lib/utils/errorMessage';
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { toast } from '$lib/utils/toast';
 import { cleanTerminalOutput } from '../utils/textUtils';
 import {
@@ -127,9 +127,7 @@ function createCommandHistoryStore() {
   async function readFromBackend(tabId: string): Promise<boolean> {
     const epoch = epochs.get(tabId) ?? 0;
     try {
-      const raw = await invokeClient.request<unknown>('load_command_history', {
-        data: { tabId },
-      });
+      const raw = await invoke<unknown>('load_command_history', { tabId });
       const stored = normalizeCommandHistory(raw, tabId);
       if (Array.isArray(raw) && raw.length !== stored.length) {
         log.warn(
@@ -164,8 +162,9 @@ function createCommandHistoryStore() {
     if (dropped.has(tabId)) return true;
     try {
       const entries = get(store).entries[tabId] ?? [];
-      await invokeClient.request('save_command_history', {
-        data: { tabId, entries: entries.map((entry) => toCommandHistoryWire(entry, tabId)) },
+      await invoke('save_command_history', {
+        tabId,
+        entries: entries.map((entry) => toCommandHistoryWire(entry, tabId)),
       });
       return true;
     } catch (error) {
@@ -176,7 +175,7 @@ function createCommandHistoryStore() {
 
   async function deleteStored(tabId: string): Promise<void> {
     try {
-      await invokeClient.request('clear_command_history', { data: { tabId } });
+      await invoke('clear_command_history', { tabId });
     } catch (error) {
       reportFailure('delete', error);
     }

@@ -5,7 +5,6 @@
   "packageManager": "pnpm@9.15.9",
   "type": "module",
   "scripts": {
-    "predev": "node scripts/dev-instance.mjs --kill-port",
     "dev": "vite dev",
     "build": "vite build",
     "build:client": "node scripts/build-client.mjs",
@@ -21,7 +20,7 @@
     "test:coverage": "vitest --coverage",
     "test:e2e": "playwright test",
     "tauri": "tauri",
-    "tauri:dev": "tauri dev",
+    "tauri:dev": "node scripts/dev-instance.mjs 1",
     "tauri:dev:instance": "node scripts/dev-instance.mjs",
     "tauri:build": "node scripts/fetch-agent-platformd.mjs && tauri build --config src-tauri/tauri.sidecar.conf.json",
     "fetch:agent-platformd": "node scripts/fetch-agent-platformd.mjs",

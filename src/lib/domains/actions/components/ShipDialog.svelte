@@ -10,7 +10,7 @@
 -->
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '$lib/backend';
   import {
     AlertDialog,
     AlertDialogAction,

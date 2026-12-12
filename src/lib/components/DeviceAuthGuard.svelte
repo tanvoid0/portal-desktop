@@ -13,7 +13,7 @@
   import LoadingSpinner from '$lib/components/ui/loading-spinner.svelte';
   import { onMount } from 'svelte';
   import { isTauriEnvironment } from '$lib/utils/tauri';
-  import { InvokeClient } from '$lib/utils/invokeClient';
+  import { isLocalhost } from '$lib/backend';
   import type { Snippet } from 'svelte';
 
   let { children }: { children: Snippet<[]> } = $props();
@@ -22,7 +22,7 @@
   let ready = $state(false);
 
   onMount(() => {
-    allowed = isTauriEnvironment() || InvokeClient.isLocalhost();
+    allowed = isTauriEnvironment() || isLocalhost();
     ready = true;
   });
 </script>

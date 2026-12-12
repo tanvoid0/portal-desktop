@@ -6,7 +6,7 @@
 <script lang="ts">
   import LoadingSpinner from '$lib/components/ui/loading-spinner.svelte';
   import { onMount } from 'svelte';
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '$lib/backend';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Badge } from '$lib/components/ui/badge';
   import { Progress } from '$lib/components/ui/progress';

@@ -1,85 +1,30 @@
 /**
- * Tauri API utilities
+ * What is left of the old Tauri helper: two "where am I" questions with callers
+ * all over the app.
  *
- * Provides SSR-safe access to Tauri APIs using dynamic imports.
- * This avoids build-time errors when Tauri APIs are not available.
+ * ADR-0001 Part 3 §3 retires both — `isTauriEnvironment` becomes `backend.kind`
+ * plus `host.has('feature')`, and `openExternalUrl` becomes a row in the host
+ * table — in step 6. Until then they live here, implemented on `$lib/backend` so
+ * that nothing outside `$lib/backend` imports `@tauri-apps/*`.
+ *
+ * `getInvoke`/`tauriInvoke` are gone: `invoke` from `$lib/backend` is what they
+ * were a lazy wrapper for, and it takes a name from the generated command list.
  */
-
-import type { InvokeArgs } from '@tauri-apps/api/core';
+import { hasBackend } from '$lib/backend/environment';
+import { openUrl } from '$lib/backend/host';
 
 /**
- * Check if running in a Tauri environment
+ * Whether there is a backend behind `invoke`: the desktop window, the Android
+ * shell, or a browser with `browserShim.ts`'s full shim. False for the
+ * no-backend stub behind "Look around without data".
  */
 export function isTauriEnvironment(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-
-  // A plain browser carries stand-in internals (see browserShim.ts): not Tauri.
-  if ('__PORTAL_NO_BACKEND__' in window) return false;
-
-  // Check for Tauri internals (handle both possible property names)
-  return '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
+  return hasBackend();
 }
 
-/**
- * Lazy-loaded Tauri invoke function
- * Cached after first load to avoid repeated imports
- */
-type Invoke = (cmd: string, args?: InvokeArgs) => Promise<unknown>;
-
-let invokeFn: Invoke | null = null;
-
-/**
- * Get the Tauri invoke function (SSR-safe)
- *
- * This function dynamically imports the Tauri API only when needed,
- * avoiding build-time errors when Tauri APIs are not available.
- *
- * @returns The Tauri invoke function
- * @throws Error if not in a Tauri environment
- *
- * @example
- * ```ts
- * const invoke = await getInvoke();
- * const result = await invoke('my_command', { arg: 'value' });
- * ```
- */
-export async function getInvoke(): Promise<Invoke> {
-  if (!isTauriEnvironment()) {
-    throw new Error('Tauri environment required');
-  }
-
-  if (!invokeFn) {
-    const tauriCore = await import('@tauri-apps/api/core');
-    invokeFn = tauriCore.invoke;
-  }
-
-  return invokeFn;
-}
-
-/**
- * Type-safe wrapper for Tauri invoke
- *
- * @example
- * ```ts
- * const result = await tauriInvoke<string>('my_command', { arg: 'value' });
- * ```
- */
-export async function tauriInvoke<T = unknown>(cmd: string, args?: InvokeArgs): Promise<T> {
-  if (typeof window === 'undefined') {
-    throw new Error('Tauri environment required');
-  }
-  const invoke = await getInvoke();
-  return invoke(cmd, args) as Promise<T>;
-}
-
-/**
- * Open a URL in the system browser (Tauri) or a new tab (web).
- */
+/** Open a URL in the system browser (desktop) or a new tab (web). */
 export async function openExternalUrl(url: string): Promise<void> {
   if (isTauriEnvironment()) {
-    const { openUrl } = await import('@tauri-apps/plugin-opener');
     await openUrl(url);
     return;
   }

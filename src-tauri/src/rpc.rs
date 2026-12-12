@@ -16,7 +16,22 @@ type Call = for<'a> fn(
     &'a AppHandle,
     &'a Caller,
     Value,
-) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
+) -> Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send + 'a>>;
+
+/// Largest request body a command accepts when it does not say otherwise.
+/// Matches what axum's `DefaultBodyLimit` used to impose on every route.
+pub const DEFAULT_MAX_BODY: usize = 2 * 1024 * 1024;
+
+/// Why a command's own glue failed, as the generated `call` reports it. Kept
+/// apart from the command's own error so a caller learns whether it sent the
+/// wrong thing (its bug) or the command could not do the thing (not its bug).
+#[derive(Debug)]
+pub enum CallError {
+    /// An argument was missing, or the wrong type.
+    BadArguments(String),
+    /// The command ran and returned an error, or its result would not serialize.
+    Failed(String),
+}
 
 /// Who is making this call, and what it's allowed to do.
 ///
@@ -113,12 +128,30 @@ impl<'de, R: tauri::Runtime> tauri::ipc::CommandArg<'de, R> for Caller {
 /// One command, as the daemon sees it.
 pub struct Entry {
     pub name: &'static str,
-    pub call: Call,
+    /// How to run it, or `None` for a `#[rpc(local_only)]` command. Those are
+    /// registered too, with no way to call them: a client asking for one is
+    /// told the command exists but needs the desktop window, which is a
+    /// different thing from a name that exists nowhere (a typo, or a command
+    /// this build does not have). It is also what lets `gen:types` publish one
+    /// list of every command with the desktop-only ones marked.
+    pub call: Option<Call>,
     /// Capability a remote (LAN) peer must hold to reach this command. `None`
     /// means loopback/IPC-only: registered and reachable from this machine, but
     /// never served to a remote peer, since nothing it holds can match `None`.
     /// Set by `#[rpc(cap = "...")]`; absent when the attribute carries no `cap`.
     pub cap: Option<&'static str>,
+    /// Largest request body this command accepts, from `#[rpc(max_body = "20MiB")]`.
+    /// `None` means [`DEFAULT_MAX_BODY`]. Declared at the command rather than
+    /// discovered by a route that happens to know the name.
+    pub max_body: Option<usize>,
+}
+
+impl Entry {
+    /// Whether this command only exists inside the desktop window — it takes a
+    /// `Window`, or reads a saved secret, so no transport but IPC can serve it.
+    pub fn desktop_only(&self) -> bool {
+        self.call.is_none()
+    }
 }
 
 inventory::collect!(Entry);
@@ -208,15 +241,88 @@ pub const THREAD_READ_CAP: &str = "coder";
 /// Why a call could not be made, as opposed to a call that ran and failed.
 #[derive(Debug)]
 pub enum DispatchError {
-    /// No command by that name — either it does not exist or it is
-    /// `#[rpc(local_only)]`.
+    /// No command by that name in this build.
     Unknown,
+    /// Registered, but `#[rpc(local_only)]`: it exists only in the desktop
+    /// window. A client that checked the command list first should never see
+    /// this — it is a missing `can()` check, not a missing command.
+    DesktopOnly,
+    /// An argument was missing or the wrong type.
+    BadArguments(String),
     /// The command ran and returned an error.
     Failed(String),
 }
 
+/// The machine-readable half of a failure. The text stays as it is (the Portal
+/// MCP and scripts read it); this is what a client switches on. One list for
+/// both transports, so an HTTP caller and the window see the same name for the
+/// same failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorCode {
+    UnknownCommand,
+    DesktopOnly,
+    BadArguments,
+    Unauthenticated,
+    CapabilityDenied,
+    PayloadTooLarge,
+    VaultLocked,
+    Starting,
+    CommandFailed,
+}
+
+impl ErrorCode {
+    /// The wire name. Stable: clients match on these.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UnknownCommand => "unknown_command",
+            Self::DesktopOnly => "desktop_only",
+            Self::BadArguments => "bad_arguments",
+            Self::Unauthenticated => "unauthenticated",
+            Self::CapabilityDenied => "capability_denied",
+            Self::PayloadTooLarge => "payload_too_large",
+            Self::VaultLocked => "vault_locked",
+            Self::Starting => "starting",
+            Self::CommandFailed => "command_failed",
+        }
+    }
+}
+
+/// The text `VaultSession::require_key` fails with. The UI matches on it to
+/// offer an unlock button, which is why [`ErrorCode::VaultLocked`] rides a 500
+/// rather than the 423 it deserves — see the ADR's open questions.
+pub const VAULT_LOCKED_MESSAGE: &str = "Vault is locked";
+
+impl DispatchError {
+    /// The code and HTTP status for this failure.
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            Self::Unknown => ErrorCode::UnknownCommand,
+            Self::DesktopOnly => ErrorCode::DesktopOnly,
+            Self::BadArguments(_) => ErrorCode::BadArguments,
+            Self::Failed(message) if message.contains(VAULT_LOCKED_MESSAGE) => {
+                ErrorCode::VaultLocked
+            }
+            Self::Failed(_) => ErrorCode::CommandFailed,
+        }
+    }
+}
+
+/// Whether `name` is a command this build has at all, desktop-only included.
 pub fn is_registered(name: &str) -> bool {
     lookup(name).is_some()
+}
+
+/// Whether `name` exists but only inside the desktop window.
+pub fn is_desktop_only(name: &str) -> bool {
+    lookup(name).is_some_and(Entry::desktop_only)
+}
+
+/// The largest body `name` accepts, or [`DEFAULT_MAX_BODY`]. An unknown command
+/// gets the default: its body is read only to be thrown away with a 404.
+pub fn max_body(name: &str) -> usize {
+    lookup(name)
+        .and_then(|entry| entry.max_body)
+        .unwrap_or(DEFAULT_MAX_BODY)
 }
 
 /// Every registered name, sorted. For the drift tests.
@@ -265,9 +371,11 @@ pub async fn dispatch(
     args: Value,
 ) -> Result<Value, DispatchError> {
     let entry = lookup(name).ok_or(DispatchError::Unknown)?;
-    (entry.call)(app, caller, args)
-        .await
-        .map_err(DispatchError::Failed)
+    let call = entry.call.ok_or(DispatchError::DesktopOnly)?;
+    call(app, caller, args).await.map_err(|e| match e {
+        CallError::BadArguments(message) => DispatchError::BadArguments(message),
+        CallError::Failed(message) => DispatchError::Failed(message),
+    })
 }
 
 #[cfg(test)]
@@ -293,6 +401,177 @@ mod tests {
             "only {} commands registered — a domain has probably lost its \
              `#[portal_rpc_macro::rpc]` attributes",
             names.len()
+        );
+    }
+
+    /// Writes the frontend's command list, which `$lib/backend` imports. Run by
+    /// `pnpm gen:types`, the same way ts-rs's `export_bindings` tests write the
+    /// `generated/` type files: the registry is assembled by `inventory` at link
+    /// time, so only a linked binary can read it — a build script or a standalone
+    /// generator would see an empty list.
+    ///
+    /// Three things per command, all already in the registry: the name, whether it
+    /// is `#[rpc(local_only)]` (exists, but only the desktop window can call it),
+    /// and the capability a paired device needs. `invoke` takes only a name from
+    /// this file, so a typo or a removed command fails `pnpm check`.
+    #[test]
+    fn export_the_command_list() {
+        let mut entries: Vec<&Entry> = inventory::iter::<Entry>.into_iter().collect();
+        entries.sort_unstable_by_key(|entry| entry.name);
+
+        // Two entries under one name would silently become one TypeScript key, and
+        // `dispatch` would run whichever `lookup` found first.
+        for pair in entries.windows(2) {
+            assert_ne!(
+                pair[0].name, pair[1].name,
+                "two #[rpc] commands are registered under the same name"
+            );
+        }
+
+        let mut out = String::new();
+        out.push_str(concat!(
+            "// Generated by the `export_the_command_list` test in src-tauri/src/rpc.rs,\n",
+            "// which `pnpm gen:types` runs. Do not edit.\n",
+            "//\n",
+            "// Every command this build registers, read from the same `inventory` registry\n",
+            "// `POST /rpc/{command}` dispatches on. `desktopOnly` marks `#[rpc(local_only)]`:\n",
+            "// the command exists, but only the desktop window can call it. `cap` is the\n",
+            "// capability a paired device must hold, or `null` when no remote peer may call\n",
+            "// it at all.\n",
+            "\n",
+            "export const COMMANDS = {\n",
+        ));
+        for entry in &entries {
+            let cap = match entry.cap {
+                Some(cap) => format!("'{cap}'"),
+                None => "null".to_string(),
+            };
+            out.push_str(&format!(
+                "  {}: {{ desktopOnly: {}, cap: {} }},\n",
+                entry.name,
+                entry.desktop_only(),
+                cap
+            ));
+        }
+        out.push_str(concat!(
+            "} as const satisfies Record<string, { desktopOnly: boolean; cap: string | null }>;\n",
+            "\n",
+            "/** Every command name this build has. `invoke` accepts nothing else. */\n",
+            "export type BackendCommand = keyof typeof COMMANDS;\n",
+        ));
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../src/lib/backend/generated/commands.ts");
+        std::fs::create_dir_all(path.parent().expect("the path has a parent"))
+            .expect("create src/lib/backend/generated");
+        std::fs::write(&path, out).expect("write the command list");
+    }
+
+    /// Every name inside `generate_handler!` in `lib.rs`, as written there.
+    /// Read from the source rather than the macro: `generate_handler!` expands
+    /// to a dispatcher with no list to ask, so a command present in one surface
+    /// and missing from the other is otherwise invisible until a call fails.
+    #[cfg(test)]
+    fn handler_names() -> Vec<String> {
+        let source = include_str!("lib.rs");
+        let start = source
+            .find(".invoke_handler(tauri::generate_handler![")
+            .expect("lib.rs registers an invoke handler");
+        let body = &source[start..];
+        let end = body.find("\n        ])").expect("the handler list ends");
+        let mut names: Vec<String> = body[..end]
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let line = line.trim();
+                let line = line.split("//").next().unwrap_or("").trim();
+                let line = line.strip_suffix(',').unwrap_or(line);
+                if line.is_empty() {
+                    return None;
+                }
+                Some(line.rsplit("::").next().unwrap_or(line).to_string())
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The two surfaces must hold the same commands. A command in
+    /// `generate_handler!` but not the registry is unreachable to every client
+    /// but the window (a missing `#[rpc]`); one in the registry but not the
+    /// handler cannot be called from the window at all. Both used to be silent.
+    ///
+    /// `greet` is the exception: Tauri's own starter command, IPC-only and not
+    /// worth a registry entry.
+    #[test]
+    fn the_handler_and_the_registry_hold_the_same_commands() {
+        const NOT_IN_THE_REGISTRY: &[&str] = &["greet"];
+
+        let handler = handler_names();
+        let registry = names();
+        assert!(
+            handler.len() > 300,
+            "only {} names parsed out of generate_handler! — the parsing broke, \
+             not the surface",
+            handler.len()
+        );
+
+        let missing_from_registry: Vec<_> = handler
+            .iter()
+            .filter(|name| !NOT_IN_THE_REGISTRY.contains(&name.as_str()))
+            .filter(|name| !registry.contains(&name.as_str()))
+            .collect();
+        assert!(
+            missing_from_registry.is_empty(),
+            "in generate_handler! but not the registry (needs `#[portal_rpc_macro::rpc]`, \
+             or an entry in NOT_IN_THE_REGISTRY saying why not): {missing_from_registry:?}"
+        );
+
+        let missing_from_handler: Vec<_> = registry
+            .iter()
+            .filter(|name| !handler.iter().any(|h| h == *name))
+            .collect();
+        assert!(
+            missing_from_handler.is_empty(),
+            "in the registry but not generate_handler! — the window cannot call \
+             these at all: {missing_from_handler:?}"
+        );
+    }
+
+    /// Each kind of failure keeps its own code. `vault_locked` is recognised by
+    /// the message, because the vault's error crosses the command boundary as
+    /// text — which is also why that text must not be reworded (the UI matches
+    /// on it to offer an unlock button).
+    #[test]
+    fn a_failure_keeps_its_own_code() {
+        assert_eq!(DispatchError::Unknown.code(), ErrorCode::UnknownCommand);
+        assert_eq!(DispatchError::DesktopOnly.code(), ErrorCode::DesktopOnly);
+        assert_eq!(
+            DispatchError::BadArguments("create_task: bad argument `title`".into()).code(),
+            ErrorCode::BadArguments
+        );
+        assert_eq!(
+            DispatchError::Failed("disk is full".into()).code(),
+            ErrorCode::CommandFailed
+        );
+        assert_eq!(
+            DispatchError::Failed(VAULT_LOCKED_MESSAGE.into()).code(),
+            ErrorCode::VaultLocked
+        );
+        // As the command layer actually words it, prefix and all.
+        assert_eq!(
+            DispatchError::Failed(format!("decrypt_credential: {VAULT_LOCKED_MESSAGE}")).code(),
+            ErrorCode::VaultLocked
+        );
+    }
+
+    /// The text `CredentialError::VaultLocked` is displayed as. Spelled out in
+    /// both crates; this is the line that notices if one of them changes.
+    #[test]
+    fn the_vault_locked_message_is_the_one_the_vault_produces() {
+        assert_eq!(
+            portal_core::domains::credentials::CredentialError::VaultLocked.to_string(),
+            VAULT_LOCKED_MESSAGE
         );
     }
 
@@ -323,7 +602,11 @@ mod tests {
     fn credentials_are_never_remotable() {
         assert!(
             is_registered("decrypt_credential"),
-            "decrypt_credential should still be a registered (loopback) command"
+            "decrypt_credential should still be a listed command, so a client is told it needs the desktop window, not that it does not exist"
+        );
+        assert!(
+            is_desktop_only("decrypt_credential"),
+            "reading a saved secret back must be reachable over IPC alone — no HTTP caller, loopback included"
         );
         assert!(
             capability("decrypt_credential").is_none(),
@@ -345,8 +628,9 @@ mod tests {
             "drive_sync_status",
             "drive_sync_apply",
         ] {
-            // local_only commands are not in the registry at all.
-            assert!(!is_registered(name), "{name}");
+            // Listed, so a client learns the command exists and needs the
+            // window; not callable over any transport but IPC.
+            assert!(is_desktop_only(name), "{name}");
             assert_eq!(capability(name), None, "{name}");
         }
     }

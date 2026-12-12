@@ -1,5 +1,5 @@
 /** Hand a stuck repository to the coder, with the rules it has to keep. */
-import { homeDir } from '@tauri-apps/api/path';
+import { homeDir } from '$lib/backend/host';
 import { openCoderSession } from '$lib/domains/coder/utils/launch';
 import { toast } from '$lib/utils/toast';
 import type { SyncProjectResult } from '../generated/SyncProjectResult';

@@ -1,4 +1,4 @@
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { vaultGate } from '$lib/domains/credentials/state/vault.svelte';
 import { logger } from '$lib/domains/shared/services/logger';
 import type { Project } from '$lib/domains/projects/types';
@@ -77,17 +77,17 @@ type WithUiProjects<T, K extends keyof T> = Omit<T, K> & {
 
 class GitHubService {
   async getConnectionStatus(): Promise<GitHubConnectionStatus> {
-    return invokeClient.post<GitHubConnectionStatus>('github_get_connection_status');
+    return invoke<GitHubConnectionStatus>('github_get_connection_status');
   }
 
   async startDeviceFlow(scope?: string): Promise<GitHubDeviceFlowStart> {
-    return invokeClient.post<GitHubDeviceFlowStart>('github_start_device_flow', {
+    return invoke<GitHubDeviceFlowStart>('github_start_device_flow', {
       scope,
     });
   }
 
   async pollDeviceFlow(deviceCode: string): Promise<GitHubDeviceFlowPollResult> {
-    return invokeClient.post<GitHubDeviceFlowPollResult>('github_poll_device_flow', {
+    return invoke<GitHubDeviceFlowPollResult>('github_poll_device_flow', {
       deviceCode,
     });
   }
@@ -149,13 +149,13 @@ class GitHubService {
   }
 
   async disconnect(): Promise<GitHubConnectionStatus> {
-    const status = await invokeClient.post<GitHubConnectionStatus>('github_disconnect');
+    const status = await invoke<GitHubConnectionStatus>('github_disconnect');
     await this.invalidateGitHubCaches();
     return status;
   }
 
   async listRepositories(search = '', page = 1, perPage = 50): Promise<GitHubRepository[]> {
-    return invokeClient.post<GitHubRepository[]>('github_list_repositories', {
+    return invoke<GitHubRepository[]>('github_list_repositories', {
       search,
       page,
       perPage,
@@ -163,14 +163,14 @@ class GitHubService {
   }
 
   async listLinkedRepositories(): Promise<string[]> {
-    return invokeClient.post<string[]>('github_list_linked_repos');
+    return invoke<string[]>('github_list_linked_repos');
   }
 
   async getRepository(
     owner: string,
     repo: string
   ): Promise<WithUiProjects<GitHubRepoProjects, 'linkedProjects'>> {
-    const raw = await invokeClient.post<GitHubRepoProjects>('github_get_repository', {
+    const raw = await invoke<GitHubRepoProjects>('github_get_repository', {
       owner,
       repo,
     });
@@ -183,11 +183,11 @@ class GitHubService {
   }
 
   async listIssues(request: GitHubListIssuesRequest): Promise<GitHubIssue[]> {
-    return invokeClient.post<GitHubIssue[]>('github_list_issues', { request });
+    return invoke<GitHubIssue[]>('github_list_issues', { request });
   }
 
   async getIssue(owner: string, repo: string, number: number): Promise<GitHubIssue> {
-    return invokeClient.post<GitHubIssue>('github_get_issue', {
+    return invoke<GitHubIssue>('github_get_issue', {
       owner,
       repo,
       number,
@@ -195,7 +195,7 @@ class GitHubService {
   }
 
   async createIssue(request: GitHubCreateIssueRequest): Promise<GitHubIssue> {
-    const issue = await invokeClient.post<GitHubIssue>('github_create_issue', {
+    const issue = await invoke<GitHubIssue>('github_create_issue', {
       request,
     });
     await this.invalidateGitHubCaches();
@@ -203,7 +203,7 @@ class GitHubService {
   }
 
   async updateIssue(request: GitHubUpdateIssueRequest): Promise<GitHubIssue> {
-    const issue = await invokeClient.post<GitHubIssue>('github_update_issue', {
+    const issue = await invoke<GitHubIssue>('github_update_issue', {
       request,
     });
     await this.invalidateGitHubCaches();
@@ -211,13 +211,13 @@ class GitHubService {
   }
 
   async getProjectLink(projectId: number): Promise<GitHubProjectLink | null> {
-    return invokeClient.post<GitHubProjectLink | null>('github_get_project_link', {
+    return invoke<GitHubProjectLink | null>('github_get_project_link', {
       projectId,
     });
   }
 
   async detectLocalRepository(path: string): Promise<GitHubLocalRepositoryDetection> {
-    return invokeClient.post<GitHubLocalRepositoryDetection>('github_detect_local_repository', {
+    return invoke<GitHubLocalRepositoryDetection>('github_detect_local_repository', {
       path,
     });
   }
@@ -226,7 +226,7 @@ class GitHubService {
     request: GitHubCloneRepositoryRequest
   ): Promise<WithUiProjects<GitHubProjectLinkResult, 'project'>> {
     log.info('Cloning GitHub repository', request);
-    const raw = await invokeClient.post<
+    const raw = await invoke<
       Omit<GitHubProjectLinkResult, 'project'> & { project: Record<string, unknown> }
     >('github_clone_repository', request);
     invalidateProjectsList(queryClient);
@@ -241,7 +241,7 @@ class GitHubService {
     request: GitHubLinkExistingRepositoryRequest
   ): Promise<WithUiProjects<GitHubProjectLinkResult, 'project'>> {
     log.info('Linking local repository to GitHub', request);
-    const raw = await invokeClient.post<
+    const raw = await invoke<
       Omit<GitHubProjectLinkResult, 'project'> & { project: Record<string, unknown> }
     >('github_link_existing_repository', { request });
     invalidateProjectsList(queryClient);
@@ -253,19 +253,19 @@ class GitHubService {
   }
 
   async listWorkflowRuns(request: GitHubListWorkflowRunsRequest): Promise<GitHubWorkflowRun[]> {
-    return invokeClient.post<GitHubWorkflowRun[]>('github_list_workflow_runs', {
+    return invoke<GitHubWorkflowRun[]>('github_list_workflow_runs', {
       request,
     });
   }
 
   async listWorkflows(request: GitHubListWorkflowsRequest): Promise<GitHubWorkflow[]> {
-    return invokeClient.post<GitHubWorkflow[]>('github_list_workflows', {
+    return invoke<GitHubWorkflow[]>('github_list_workflows', {
       request,
     });
   }
 
   async dispatchWorkflow(request: GitHubDispatchWorkflowRequest): Promise<void> {
-    await invokeClient.post<void>('github_dispatch_workflow', { request });
+    await invoke<void>('github_dispatch_workflow', { request });
   }
 
   async getWorkflowRun(
@@ -273,7 +273,7 @@ class GitHubService {
     repo: string,
     runId: number
   ): Promise<GitHubWorkflowRunDetail> {
-    return invokeClient.post<GitHubWorkflowRunDetail>('github_get_workflow_run', {
+    return invoke<GitHubWorkflowRunDetail>('github_get_workflow_run', {
       owner,
       repo,
       runId,
@@ -281,7 +281,7 @@ class GitHubService {
   }
 
   async getWorkflowJobLogs(owner: string, repo: string, jobId: number): Promise<string> {
-    return invokeClient.post<string>('github_get_workflow_job_logs', {
+    return invoke<string>('github_get_workflow_job_logs', {
       owner,
       repo,
       jobId,

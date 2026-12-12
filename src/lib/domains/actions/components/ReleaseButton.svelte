@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '$lib/backend';
   import { Button } from '$lib/components/ui/button';
   import { toast } from '$lib/utils/toast';
   import Rocket from '~icons/fa6-solid/rocket';

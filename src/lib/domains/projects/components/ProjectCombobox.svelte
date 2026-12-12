@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { open as openFolderDialog } from '@tauri-apps/plugin-dialog';
+  import { open as openFolderDialog } from '$lib/backend/host';
   import { cn } from '$lib/utils';
   import * as Popover from '$lib/components/ui/popover';
   import * as Command from '$lib/components/ui/command';

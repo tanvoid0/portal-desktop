@@ -17,6 +17,7 @@
   import { goto } from '$app/navigation';
   import QueryProvider from '$lib/components/providers/query-provider.svelte';
   import AppShell from '$lib/components/layout/app-shell.svelte';
+  import DevAppGate from '$lib/components/layout/dev-app-gate.svelte';
   import ToastContainer from '$lib/components/ui/toast-container.svelte';
   import { toast } from '$lib/utils/toast';
   import { initDeepLinks } from '$lib/utils/deepLink';
@@ -76,6 +77,8 @@
       <ToastContainer class="z-60" />
     {/if}
   {:else}
-    <AppShell {children} />
+    <DevAppGate>
+      <AppShell {children} />
+    </DevAppGate>
   {/if}
 </QueryProvider>

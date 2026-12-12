@@ -6,7 +6,7 @@ import type { Project } from '$lib/domains/projects/types';
 import { getProjectGitBranch } from '$lib/domains/projects/utils/display';
 import { githubService } from '$lib/domains/github/service';
 import { parseGitHubRemote } from '$lib/domains/github/utils/parseGitHubRemote';
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import type {
   GitHubDispatchWorkflowRequest,
   GitHubListWorkflowsRequest,
@@ -71,7 +71,7 @@ export async function listGitHubActions(project: Project): Promise<AdapterCatalo
   }
 
   try {
-    const workflows = await invokeClient.post<GitHubWorkflow[]>('github_list_workflows', {
+    const workflows = await invoke<GitHubWorkflow[]>('github_list_workflows', {
       request: {
         owner: repo.owner,
         repo: repo.repo,
@@ -136,7 +136,7 @@ export async function runGitHubWorkflow(
   const refName = repo.branch || 'main';
 
   try {
-    await invokeClient.post<void>('github_dispatch_workflow', {
+    await invoke<void>('github_dispatch_workflow', {
       request: {
         owner: repo.owner,
         repo: repo.repo,

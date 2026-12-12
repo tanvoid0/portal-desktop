@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 
 export interface SDKManagerInfo {
   id: string;

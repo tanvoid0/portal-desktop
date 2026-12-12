@@ -23,3 +23,15 @@ export interface RemoteConnectivityStatus {
   port: number;
   vpn_adapter: string | null;
 }
+
+/**
+ * `get_daemon_status`'s response — untyped on the wire, same as
+ * `RemoteConnectivityStatus`. `port` is null when the local HTTP/WS listener
+ * could not bind, which means phones and paired browsers cannot reach this
+ * Portal at all until the port is free again.
+ */
+export interface DaemonStatus {
+  requested_port: number;
+  port: number | null;
+  error: string | null;
+}

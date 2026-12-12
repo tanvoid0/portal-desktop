@@ -1,4 +1,4 @@
-import { relaunch } from '@tauri-apps/plugin-process';
+import { relaunch } from '$lib/backend/host';
 import { toast } from '$lib/utils/toast';
 
 /** Restart Portal. A button's `onclick` has nowhere to put a rejection, so it is reported here. */

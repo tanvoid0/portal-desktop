@@ -1,5 +1,5 @@
 import { createQuery } from '@tanstack/svelte-query';
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { queryKeys } from '$lib/domains/shared/query/keys';
 import type { DiskUsage, HostStats, SystemDetails } from '../generated';
 import { record } from '../state/history.svelte';
@@ -8,10 +8,10 @@ import { usedPct } from '../utils';
 /** CPU % is a delta between two refreshes, so the backend's first reading after it starts is a
  *  meaningless 0. Take a second one before reporting it — the page shows "Measuring…" meanwhile. */
 export async function fetchHostStats(): Promise<HostStats> {
-  const first = await invokeClient.post<HostStats>('host_stats');
+  const first = await invoke<HostStats>('host_stats');
   if (first.cpuPercent > 0) return first;
   await new Promise((resolve) => setTimeout(resolve, 500));
-  return invokeClient.post<HostStats>('host_stats');
+  return invoke<HostStats>('host_stats');
 }
 
 /** Polled every 2s; TanStack pauses it while the window is hidden. `staleTime: 0` so a revisit
@@ -35,7 +35,7 @@ export function createSystemDetailsQuery() {
   return createQuery(() => ({
     queryKey: queryKeys.disk.systemDetails,
     queryFn: async () => {
-      const d = await invokeClient.post<SystemDetails>('system_details');
+      const d = await invoke<SystemDetails>('system_details');
       if (d.measured) record('net', d.netDownBytesPerSec, d.netUpBytesPerSec);
       return d;
     },
@@ -48,7 +48,7 @@ export function createSystemDetailsQuery() {
 export function createDiskUsageQuery() {
   return createQuery(() => ({
     queryKey: queryKeys.disk.usage,
-    queryFn: () => invokeClient.post<DiskUsage[]>('disk_usage'),
+    queryFn: () => invoke<DiskUsage[]>('disk_usage'),
     staleTime: 0,
     refetchInterval: 30_000,
   }));

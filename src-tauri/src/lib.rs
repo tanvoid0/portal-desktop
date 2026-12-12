@@ -817,6 +817,10 @@ pub fn run() {
             domains::sdk::commands::manager_commands::uninstall_version_via_manager,
             domains::sdk::commands::manager_commands::uninstall_sdk_manager,
             domains::sdk::commands::manager_commands::is_manager_version_installed,
+            // Version sources
+            domains::sdk::commands::version_sources::get_version_sources,
+            domains::sdk::commands::version_sources::refresh_version_status,
+            domains::sdk::commands::version_sources::uninstall_sdk_version,
             // Package manager commands
             domains::sdk::commands::package_manager_commands::get_available_package_managers,
             domains::sdk::commands::package_manager_commands::package_manager_search,
@@ -1072,6 +1076,7 @@ pub fn run() {
             domains::network::commands::get_remote_lan_enabled,
             domains::network::commands::set_remote_lan_enabled,
             domains::network::commands::get_remote_connectivity_status,
+            domains::network::commands::get_daemon_status,
             // Script execution commands
             domains::scripts::commands::execute_script,
             domains::scripts::commands::record_interactive_execution,
@@ -1171,6 +1176,10 @@ pub fn run() {
             // Kills only a daemon we spawned; an attached one is left running.
             if let tauri::RunEvent::Exit = event {
                 domains::ai::platform_sidecar::stop();
+                // So the next client to look does not find a port this process
+                // no longer holds. A crash skips this, which is why readers
+                // check the pid and /health as well.
+                daemon::instance::remove();
             }
         });
 }

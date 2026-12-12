@@ -209,7 +209,7 @@ function createCommandBlockStore() {
   async function registerShellIntegrationListeners(startedIn: number): Promise<void> {
     const registered: (() => void)[] = [];
     try {
-      const { listen } = await import('@tauri-apps/api/event');
+      const { listen } = await import('$lib/backend');
 
       const onEvent = (event: { payload: unknown }) => {
         const normalized = normalizeShellIntegrationEvent(event.payload);

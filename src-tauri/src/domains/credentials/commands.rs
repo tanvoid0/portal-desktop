@@ -127,8 +127,12 @@ pub async fn delete_credential(
     }
 }
 
-/// Decrypt credential value
-#[portal_rpc_macro::rpc]
+/// Decrypt credential value. `local_only`, with the rest of the vault: reading
+/// a saved secret back is for the desktop window alone, so no HTTP caller —
+/// browser page, phone, script — can ask for one. It carried no capability
+/// before, which already kept a paired device out, but loopback HTTP could
+/// still reach it; now nothing but IPC can. A client sees `desktop_only`.
+#[portal_rpc_macro::rpc(local_only)]
 pub async fn decrypt_credential(
     id: String,
     db: State<'_, Arc<DatabaseManager>>,

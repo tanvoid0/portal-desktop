@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { listen, type UnlistenFn } from '$lib/backend';
   import { useQueryClient } from '@tanstack/svelte-query';
   import { Button } from '$lib/components/ui/button';
   import { Switch } from '$lib/components/ui/switch';

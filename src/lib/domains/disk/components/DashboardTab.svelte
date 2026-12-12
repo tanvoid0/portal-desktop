@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '$lib/backend';
   import { warnAndUse } from '$lib/utils/failureToasts';
   import { toast } from '$lib/utils/toast';
   import type { AuditEntry, DiskUsage, Location } from '../types';

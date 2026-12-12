@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 
 /** One readiness probe from the daemon's `/system/status`. */
 export interface ReadinessCheck {

@@ -1,5 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { invoke, listen } from '$lib/backend';
 import type { ChatMessage, ContextUsage, LlmUsage, ProviderType } from '../types/index.js';
 
 export interface ConversationTitleEvent {

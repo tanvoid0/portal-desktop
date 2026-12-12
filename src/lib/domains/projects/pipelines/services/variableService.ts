@@ -2,7 +2,7 @@
  * Variable Service - Management of pipeline variables and secrets
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared';
 import { credentialService } from '$lib/domains/credentials/services/credentialService';
 import type { PipelineVariable } from '../types';

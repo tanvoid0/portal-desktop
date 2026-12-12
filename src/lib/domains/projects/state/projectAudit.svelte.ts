@@ -2,13 +2,12 @@
  * State, derivations and handlers for the Project Audit view. Construct it
  * during component init — it registers onMount/onDestroy and an $effect.
  */
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { invoke, listen, type UnlistenFn } from '$lib/backend';
+import { save as saveDialog } from '$lib/backend/host';
 import { onDestroy, onMount } from 'svelte';
 import { goto } from '$app/navigation';
 import { logger } from '$lib/domains/shared/services/logger';
 import { confirmAction } from '$lib/utils/confirm';
-import { invokeClient } from '$lib/utils/invokeClient';
 // Per-row actions fail while the reader is deep in the list, where the scan
 // card's inline error is scrolled off. Only the scan reports inline.
 import { toast } from '$lib/utils/toast';
@@ -230,8 +229,7 @@ export class ProjectAuditState {
   /** Uses the same native picker the create-project flow uses. */
   addRoot = async () => {
     try {
-      const picked =
-        this.newRootPath.trim() || (await invokeClient.post<string | null>('select_directory'));
+      const picked = this.newRootPath.trim() || (await invoke<string | null>('select_directory'));
       if (!picked) return;
       const base =
         picked
@@ -295,7 +293,7 @@ export class ProjectAuditState {
   async loadRegistryIds() {
     try {
       const rows =
-        await invokeClient.post<
+        await invoke<
           { id: number; discovery_path?: string | null; triage_decision?: string | null }[]
         >('get_all_projects');
       const ids: Record<string, number> = {};
@@ -456,7 +454,7 @@ export class ProjectAuditState {
 
   openFolder = async (path: string) => {
     try {
-      await invokeClient.post('open_project_in_explorer', { path });
+      await invoke('open_project_in_explorer', { path });
     } catch (e) {
       toast.error('Could not open that folder', e);
     }

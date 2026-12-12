@@ -145,5 +145,19 @@ export default defineConfig(
     rules: {
       'portal/no-derived-closure': 'error',
     },
+  },
+  {
+    // One backend client: `@tauri-apps/*` belongs to `$lib/backend` alone.
+    // `ipc.ts` is the transport and `host.ts` the native features step 6 moves
+    // to `$lib/host`; every other file imports `invoke`/`listen` from
+    // `$lib/backend`. See docs/architecture/adr-0001-browser-support.md.
+    files: ['src/**/*.svelte', 'src/**/*.svelte.ts', 'src/**/*.ts', 'src/**/*.js'],
+    ignores: ['src/lib/backend/ipc.ts', 'src/lib/backend/host.ts'],
+    plugins: {
+      portal: portalPlugin,
+    },
+    rules: {
+      'portal/no-tauri-imports': 'error',
+    },
   }
 );

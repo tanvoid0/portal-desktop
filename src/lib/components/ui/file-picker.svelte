@@ -8,7 +8,7 @@
   import { Button } from './button';
   import { Input } from './input';
   import { Label } from './label';
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '$lib/backend';
   import FileUp from '~icons/fa6-solid/file-arrow-up';
 
   interface Props {

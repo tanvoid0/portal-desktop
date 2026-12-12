@@ -20,7 +20,7 @@
   import type { Project } from '$lib/domains/projects/types';
   import { quickRunPackageManager } from '../utils/quickRunPackageManager';
   import { toast } from '$lib/utils/toast';
-  import { invokeClient } from '$lib/utils/invokeClient';
+  import { invoke } from '$lib/backend';
   import { setBreadcrumbs } from '$lib/domains/shared/stores/breadcrumbStore';
   import { PageHeader } from '$lib/components/shell';
   import QuickRunPreviewCard from './QuickRunPreviewCard.svelte';
@@ -141,7 +141,7 @@
   /** Backend owns the "folder exists" check; toast + false when it fails. */
   async function cwdIsValid(): Promise<boolean> {
     try {
-      await invokeClient.post('validate_project_path', { path: cwd.trim() });
+      await invoke('validate_project_path', { path: cwd.trim() });
       return true;
     } catch (error) {
       toast.error(`Working directory: ${error instanceof Error ? error.message : String(error)}`);

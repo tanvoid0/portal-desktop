@@ -53,12 +53,15 @@ pub fn rpc(attr: TokenStream, item: TokenStream) -> TokenStream {
     let func = parse_macro_input!(item as ItemFn);
 
     if opts.local_only {
-        // IPC only, on purpose. Still tagged so a reader can see the surface was
-        // considered rather than forgotten.
-        return quote!(#[tauri::command] #func).into();
+        // IPC only, on purpose — but still in the registry, with no way to call
+        // it, so a client is told "this one needs the desktop window" instead of
+        // "no such command". No glue: the thing that makes it local-only is
+        // usually a parameter no transport but IPC can produce.
+        let glue = register_only(&func, opts.max_body.as_ref());
+        return quote!(#[tauri::command] #func #glue).into();
     }
 
-    match expand(&func, opts.cap.as_deref()) {
+    match expand(&func, opts.cap.as_deref(), opts.max_body.as_ref()) {
         Ok(glue) => quote!(#[tauri::command] #func #glue).into(),
         Err(err) => err.into(),
     }
@@ -78,6 +81,7 @@ pub fn rpc(attr: TokenStream, item: TokenStream) -> TokenStream {
 struct Options {
     local_only: bool,
     cap: Option<String>,
+    max_body: Option<proc_macro2::TokenStream>,
 }
 
 fn parse_options(attr: TokenStream) -> Result<Options, TokenStream> {
@@ -86,6 +90,7 @@ fn parse_options(attr: TokenStream) -> Result<Options, TokenStream> {
     let mut opts = Options {
         local_only: false,
         cap: None,
+        max_body: None,
     };
     if attr.is_empty() {
         return Ok(opts);
@@ -109,10 +114,30 @@ fn parse_options(attr: TokenStream) -> Result<Options, TokenStream> {
                     ))
                 }
             },
+            // Either a size written out (`max_body = "20MiB"`) or an expression
+            // in the command's own scope (`max_body = MAX_REQUEST_BYTES`), for a
+            // limit that is already computed from something else.
+            Meta::NameValue(nv) if nv.path.is_ident("max_body") => match nv.value {
+                Expr::Lit(ExprLit {
+                    lit: Lit::Str(s), ..
+                }) => match parse_size(&s.value()) {
+                    Some(bytes) => opts.max_body = Some(quote!(#bytes)),
+                    None => {
+                        return Err(compile_error(
+                            s.span(),
+                            "max_body must be a size, e.g. `max_body = \"20MiB\"`",
+                        ))
+                    }
+                },
+                Expr::Lit(ExprLit {
+                    lit: Lit::Int(n), ..
+                }) => opts.max_body = Some(quote!(#n)),
+                other => opts.max_body = Some(quote!(#other)),
+            },
             other => {
                 return Err(compile_error(
                     other.span(),
-                    "unsupported #[rpc] argument; use `local_only` or `cap = \"...\"`",
+                    "unsupported #[rpc] argument; use `local_only`, `cap = \"...\"` or                      `max_body = \"...\"`",
                 ))
             }
         }
@@ -141,7 +166,11 @@ enum Source {
     Arg { snake: String, camel: String },
 }
 
-fn expand(func: &ItemFn, cap: Option<&str>) -> Result<proc_macro2::TokenStream, TokenStream> {
+fn expand(
+    func: &ItemFn,
+    cap: Option<&str>,
+    max_body: Option<&proc_macro2::TokenStream>,
+) -> Result<proc_macro2::TokenStream, TokenStream> {
     let name = &func.sig.ident;
     let name_str = name.to_string();
     let is_async = func.sig.asyncness.is_some();
@@ -178,7 +207,9 @@ fn expand(func: &ItemFn, cap: Option<&str>) -> Result<proc_macro2::TokenStream, 
                     args.get(#snake).or_else(|| args.get(#camel)).cloned()
                         .unwrap_or(::serde_json::Value::Null),
                 )
-                .map_err(|e| format!("{}: bad argument `{}`: {}", #name_str, #snake, e))?;
+                .map_err(|e| crate::rpc::CallError::BadArguments(
+                    format!("{}: bad argument `{}`: {}", #name_str, #snake, e)
+                ))?;
             },
         });
         call_args.push(quote!(#binding));
@@ -194,7 +225,9 @@ fn expand(func: &ItemFn, cap: Option<&str>) -> Result<proc_macro2::TokenStream, 
     // infallible commands do not have to be dressed up as fallible ones.
     let produce = if returns_result(&func.sig.output) {
         quote! {
-            let value = #invoke.map_err(|e| ::std::string::ToString::to_string(&e))?;
+            let value = #invoke.map_err(|e| crate::rpc::CallError::Failed(
+                ::std::string::ToString::to_string(&e)
+            ))?;
         }
     } else {
         quote! { let value = #invoke; }
@@ -206,6 +239,7 @@ fn expand(func: &ItemFn, cap: Option<&str>) -> Result<proc_macro2::TokenStream, 
         Some(c) => quote!(::core::option::Option::Some(#c)),
         None => quote!(::core::option::Option::None),
     };
+    let max_body_tokens = size_tokens(max_body);
 
     Ok(quote! {
         #[doc(hidden)]
@@ -220,20 +254,26 @@ fn expand(func: &ItemFn, cap: Option<&str>) -> Result<proc_macro2::TokenStream, 
             ) -> ::std::pin::Pin<
                 ::std::boxed::Box<
                     dyn ::std::future::Future<
-                        Output = ::std::result::Result<::serde_json::Value, ::std::string::String>,
+                        Output = ::std::result::Result<::serde_json::Value, crate::rpc::CallError>,
                     > + ::std::marker::Send + 'a,
                 >,
             > {
                 ::std::boxed::Box::pin(async move {
                     #(#bindings)*
                     #produce
-                    ::serde_json::to_value(value)
-                        .map_err(|e| format!("{}: result did not serialize: {}", #name_str, e))
+                    ::serde_json::to_value(value).map_err(|e| crate::rpc::CallError::Failed(
+                        format!("{}: result did not serialize: {}", #name_str, e)
+                    ))
                 })
             }
 
             ::inventory::submit! {
-                crate::rpc::Entry { name: #name_str, call, cap: #cap_tokens }
+                crate::rpc::Entry {
+                    name: #name_str,
+                    call: ::core::option::Option::Some(call as _),
+                    cap: #cap_tokens,
+                    max_body: #max_body_tokens,
+                }
             }
         }
     })
@@ -328,6 +368,60 @@ fn to_camel_case(snake: &str) -> String {
 fn span_of(arg: &FnArg) -> proc_macro2::Span {
     use syn::spanned::Spanned;
     arg.span()
+}
+
+/// `"2MiB"`, `"20MB"`, `"4096"` — bytes. Written at the command so the size
+/// lives with the thing that needs it, instead of in a route that has to know
+/// the command's name. KiB/MiB are 1024-based, KB/MB 1000-based, as spelled.
+fn parse_size(text: &str) -> Option<usize> {
+    let text = text.trim();
+    let (digits, factor) = if let Some(n) = text.strip_suffix("MiB") {
+        (n, 1024 * 1024)
+    } else if let Some(n) = text.strip_suffix("KiB") {
+        (n, 1024)
+    } else if let Some(n) = text.strip_suffix("MB") {
+        (n, 1_000_000)
+    } else if let Some(n) = text.strip_suffix("KB") {
+        (n, 1000)
+    } else if let Some(n) = text.strip_suffix("B") {
+        (n, 1)
+    } else {
+        (text, 1)
+    };
+    let value: usize = digits.trim().parse().ok()?;
+    value.checked_mul(factor).filter(|bytes| *bytes > 0)
+}
+
+fn size_tokens(bytes: Option<&proc_macro2::TokenStream>) -> proc_macro2::TokenStream {
+    match bytes {
+        // Typed, so an expression that is not a byte count fails here rather
+        // than somewhere inside the registry.
+        Some(expr) => quote!(::core::option::Option::Some({ const N: usize = #expr; N })),
+        None => quote!(::core::option::Option::None),
+    }
+}
+
+/// The registry entry for a `local_only` command: it is listed, with no way to
+/// call it over any transport but IPC.
+fn register_only(func: &ItemFn, max_body: Option<&proc_macro2::TokenStream>) -> proc_macro2::TokenStream {
+    let name = &func.sig.ident;
+    let name_str = name.to_string();
+    let register = format_ident!("__rpc_register_{}", name);
+    let max_body_tokens = size_tokens(max_body);
+    quote! {
+        #[doc(hidden)]
+        #[allow(non_snake_case)]
+        mod #register {
+            ::inventory::submit! {
+                crate::rpc::Entry {
+                    name: #name_str,
+                    call: ::core::option::Option::None,
+                    cap: ::core::option::Option::None,
+                    max_body: #max_body_tokens,
+                }
+            }
+        }
+    }
 }
 
 fn compile_error(span: proc_macro2::Span, message: &str) -> TokenStream {

@@ -9,7 +9,12 @@ const mocks = vi.hoisted(() => ({
   toast: { error: vi.fn(() => 'toast-1'), dismiss: vi.fn() },
 }));
 vi.mock('svelte/reactivity', () => ({ SvelteMap: class extends Map {} }));
-vi.mock('$lib/utils/invokeClient', () => ({ invokeClient: { post: vi.fn() } }));
+// Only `invoke` is replaced: other modules in this graph import `hasBackend` and
+// friends from `$lib/backend`, which a wholesale mock would remove.
+vi.mock('$lib/backend', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/backend')>()),
+  invoke: vi.fn(),
+}));
 vi.mock('$lib/utils/toast', () => ({ toast: mocks.toast }));
 vi.mock('$lib/domains/ide', () => ({
   ideService: { getAllFrameworks: async () => [], getSuggestedFrameworks: async () => [] },

@@ -5,8 +5,10 @@
  *
  * Imports nothing of the app's own but the environment check (itself import-free),
  * so the shared logger can sit on top of it.
+ *
+ * `$lib/backend` is loaded when a batch is sent, not at the top: the client
+ * records every failed call here, so a static import would be a cycle.
  */
-import { invoke } from '@tauri-apps/api/core';
 import { isTauriEnvironment } from '$lib/utils/tauri';
 import type { LogLevelName } from '../types';
 
@@ -77,6 +79,7 @@ async function flush(): Promise<void> {
   const entries = pending.splice(0, BATCH);
   if (!entries.length) return;
   try {
+    const { invoke } = await import('$lib/backend');
     await invoke('write_app_logs', { entries });
   } catch {
     // Deliberately silent: logging this failure would feed itself.

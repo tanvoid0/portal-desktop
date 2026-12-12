@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { listen } from '@tauri-apps/api/event';
+  import { listen } from '$lib/backend';
   import { isTauriEnvironment } from '$lib/utils/tauri';
   import { queryClient } from '$lib/domains/shared/query/queryClient';
   import { queryKeys } from '$lib/domains/shared/query/keys';

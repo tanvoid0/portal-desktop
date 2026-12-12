@@ -216,3 +216,123 @@ describe('a refused command in the browser client', () => {
     expect(await refusedWith(503, '  ')).toBe('daemon answered HTTP 503');
   });
 });
+
+describe('the desktop UI in a browser, on the dev server', () => {
+  /** What the dev server answers: its own "the dev app is not running", or the app's reply. */
+  let up = false;
+  let flags: Map<string, string>;
+  const reply = (body: unknown) => ({
+    ok: up,
+    status: up ? 200 : 503,
+    headers: { get: (n: string) => (n === 'x-portal-daemon' && !up ? 'down' : null) },
+    text: async () => JSON.stringify(up ? body : { error: "Portal's dev app isn't running" }),
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.all = [];
+    flags = new Map();
+    vi.resetModules();
+    vi.stubEnv('VITE_PORTAL_MOBILE', '');
+    vi.stubEnv('MODE', 'development');
+    vi.stubGlobal('window', { location: { hostname: 'localhost', port: '1420' } });
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} });
+    vi.stubGlobal('sessionStorage', { getItem: (k: string) => flags.get(k) ?? null });
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal(
+      'XMLHttpRequest',
+      class {
+        status = up ? 200 : 503;
+        responseText = JSON.stringify({ local: true });
+        open() {}
+        send() {}
+        getResponseHeader = (n: string) => reply(null).headers.get(n);
+      }
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        reply(url.endsWith('/whoami') ? { name: 'PC', caps: [] } : { theme: 'dark' })
+      )
+    );
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  async function load() {
+    const shim = await import('./browserShim');
+    const w = window as unknown as { __TAURI_INTERNALS__: Internals };
+    const connected = async () =>
+      ((await w.__TAURI_INTERNALS__.invoke('mobile_status')) as { connected: boolean }).connected;
+    return { shim, tauri: w.__TAURI_INTERNALS__, connected };
+  }
+
+  it('loaded with no dev app, waits for it instead of refusing every call', async () => {
+    up = false;
+    const { shim, tauri, connected } = await load();
+    expect(shim.isBrowserClient).toBe(true);
+    expect(await connected()).toBe(false);
+
+    const settled = vi.fn();
+    const call = tauri.invoke('get_settings_command').finally(settled);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(settled).not.toHaveBeenCalled();
+
+    up = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    FakeSocket.all.at(-1)!.open();
+    expect(await call).toEqual({ theme: 'dark' });
+    expect(await connected()).toBe(true);
+  });
+
+  it('carries a call across a restart of the dev app', async () => {
+    up = true;
+    const { tauri, connected } = await load();
+    expect(await connected()).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    FakeSocket.all[0].open();
+
+    up = false;
+    const call = tauri.invoke('get_settings_command');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await connected()).toBe(false);
+
+    up = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    FakeSocket.all.at(-1)!.open();
+    expect(await call).toEqual({ theme: 'dark' });
+  });
+
+  it('gives up on a call after two minutes, and says why', async () => {
+    up = false;
+    const { tauri } = await load();
+    const call = tauri.invoke('get_settings_command').catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(121_000);
+    expect(await call).toBe("Portal's dev app isn't running");
+  });
+
+  it('does not send again a call the app itself failed', async () => {
+    up = true;
+    const { tauri } = await load();
+    const fetched = vi.fn(async () => ({
+      ok: false,
+      status: 502,
+      headers: { get: () => null },
+      text: async () => '',
+    }));
+    vi.stubGlobal('fetch', fetched);
+    await expect(tauri.invoke('delete_task')).rejects.toBe('daemon answered HTTP 502');
+    expect(fetched).toHaveBeenCalledTimes(1);
+  });
+
+  it('browses without data when asked to, until the dev app is up', async () => {
+    flags.set('portal-browse-without-app', '1');
+    up = false;
+    const { shim } = await load();
+    expect(shim.isBrowserClient).toBe(false);
+    expect(window).toHaveProperty('__PORTAL_NO_BACKEND__', true);
+  });
+});

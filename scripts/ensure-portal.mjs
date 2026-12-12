@@ -11,6 +11,11 @@
 // app_paths.rs — so it can never answer here or migrate the release's
 // database. `PORTAL_EXE` overrides where the release is looked for.
 //
+// Only the installed release counts as "up" here: this script used to take any
+// successful /health reply on the port as Portal, so another program listening
+// on 18420 made it report success and every later call fail. /health now names
+// the instance (daemon::health), which is what `reachedPortal` checks.
+//
 // ponytail: a lock file + PID liveness check is a simpler guard than a real
 // mutex/IPC mechanism — good enough for "don't launch two of these on one
 // machine". Upgrade to something more robust only if this races in practice.
@@ -41,13 +46,35 @@ const LOCK_DIR = join(homedir(), '.portal-desktop');
 const LOCK_PATH = join(LOCK_DIR, 'daemon.lock');
 const LOG_PATH = join(tmpdir(), 'portal-desktop-ensure.log');
 
-async function health(timeoutMs = 1500) {
+/** The identifier the installed release runs under — portal-core's app_paths.rs.
+ * A dev build answers as `.dev` on its own port and must never pass for this one. */
+const RELEASE_INSTANCE = 'com.tanvoid0.portal-desktop';
+
+/** What answered on the port, as far as we can tell:
+ * `'portal'` — the installed release; `'other'` — something else is listening;
+ * `'none'` — nothing answered. */
+async function probe(timeoutMs = 1500) {
+  let answered = false;
+  let body;
   try {
     const res = await fetch(HEALTH_URL, { signal: AbortSignal.timeout(timeoutMs) });
-    return res.ok;
+    answered = true;
+    if (!res.ok) return 'other';
+    body = await res.json();
   } catch {
-    return false;
+    // Nothing listening, or something that answered but not with JSON — a
+    // squatter either way once it answered at all.
+    return answered ? 'other' : 'none';
   }
+  if (body?.name !== 'portal-desktop') return 'other';
+  // An older release predates `instance` in /health. Its name is already proof
+  // enough that it is Portal; the instance check only has to catch a dev build.
+  if (body.instance !== undefined && body.instance !== RELEASE_INSTANCE) return 'other';
+  return 'portal';
+}
+
+async function health(timeoutMs = 1500) {
+  return (await probe(timeoutMs)) === 'portal';
 }
 
 async function pollHealth(maxMs) {
@@ -90,8 +117,17 @@ function finish(code, message) {
 }
 
 async function main() {
-  if (await health()) {
+  const first = await probe();
+  if (first === 'portal') {
     console.log(`Portal already running (shared instance) on :${PORT}`);
+    return;
+  }
+  if (first === 'other') {
+    console.error(
+      `Something other than Portal is listening on :${PORT}.
+` + 'Portal cannot be reached there. Close that program, or point PORTAL_DAEMON_PORT elsewhere.'
+    );
+    process.exitCode = 1;
     return;
   }
 

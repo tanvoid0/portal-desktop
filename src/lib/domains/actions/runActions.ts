@@ -6,7 +6,7 @@ import {
   scriptExecutionService,
   type ScriptExecutionInfo,
 } from '$lib/domains/scripts/services/scriptExecutionService';
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { confirmAction } from '$lib/utils/confirm';
 import { toast } from '$lib/utils/toast';
 import { runRequester, toTerminalText } from './runOutput';
@@ -40,7 +40,7 @@ export async function stopRun(
   }
   try {
     if (exec.kind && exec.kind !== 'action') {
-      await invokeClient.post('cancel_pipeline_execution', { executionId: exec.id });
+      await invoke('cancel_pipeline_execution', { executionId: exec.id });
     } else {
       await scriptExecutionService.cancelExecution(exec.id);
     }

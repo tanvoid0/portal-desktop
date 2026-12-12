@@ -3,7 +3,7 @@
  *
  * Remote-browser passcode auth (request/verify passcode, poll for approval) is gone along
  * with the backend commands it called — see DeviceAuthGuard.svelte for why. What's left is
- * just the access-token storage `invokeClient.ts` still reads for the (currently unreachable,
+ * just the access-token storage the remote transport will read for the (currently unreachable,
  * see its own comments) remote-browser HTTP branch.
  */
 

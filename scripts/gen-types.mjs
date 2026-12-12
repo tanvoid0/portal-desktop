@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Regenerate the TypeScript types that mirror Rust, then write the barrel.
+ * Regenerate the TypeScript types that mirror Rust, write the barrel, and write
+ * the backend command list.
  *
  * ts-rs exports one file per type and no index, so `export type { X } from
  * './generated'` has nothing to resolve without this. Kept as a script rather
@@ -30,6 +31,18 @@ execFileSync(
   {
     stdio: 'inherit',
   }
+);
+
+// The command list `$lib/backend` types `invoke` on: every `#[rpc]` name, whether
+// it is desktop-only, and the capability a paired device needs. Written by a
+// `#[test]` for the same reason ts-rs uses one — `inventory` assembles the
+// registry at link time, so only a linked binary can read it. This is the
+// src-tauri crate rather than portal-core, which is where the registry lives.
+// See docs/architecture/adr-0001-browser-support.md Part 3 §2.
+execFileSync(
+  'cargo',
+  ['test', '--manifest-path', 'src-tauri/Cargo.toml', '--lib', 'export_the_command_list'],
+  { stdio: 'inherit' }
 );
 
 for (const dir of GENERATED) {
@@ -62,6 +75,12 @@ const prettierBin = fileURLToPath(import.meta.resolve('prettier/bin/prettier.cjs
 // --check .` fails on the unformatted output and the no-op-regen CI assert breaks.
 execFileSync(
   process.execPath,
-  [prettierBin, '--write', ...GENERATED, 'src-tauri/portal-core/bindings'],
+  [
+    prettierBin,
+    '--write',
+    ...GENERATED,
+    'src/lib/backend/generated',
+    'src-tauri/portal-core/bindings',
+  ],
   { stdio: 'inherit' }
 );

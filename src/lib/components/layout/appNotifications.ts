@@ -1,4 +1,4 @@
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { listen, type UnlistenFn } from '$lib/backend';
 import { notify, initNotify } from '$lib/utils/notify';
 import { permissionFact, pipelineFacts } from '$lib/domains/notifications/utils/facts';
 import { agentRuns } from '$lib/domains/agents/state/agentRuns.svelte.js';

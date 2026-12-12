@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '$lib/backend';
   import type { AuditEntry } from '../types';
   import { fmtBytes, fmtDate } from '../utils';
   import StatTiles from './shared/StatTiles.svelte';

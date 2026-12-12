@@ -5,7 +5,7 @@
  * Executions are stored in the database with their status, output, and process info.
  */
 
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared';
 
 const log = logger.createScoped('ScriptExecutionService');
@@ -86,7 +86,7 @@ class ScriptExecutionService {
       });
 
       // Note: Tauri 2.0 uses camelCase for parameter names in JS/TS
-      const executionId = await invokeClient.post<string>('execute_script', {
+      const executionId = await invoke<string>('execute_script', {
         params: {
           blockId: params.blockId,
           command: params.command,
@@ -113,12 +113,9 @@ class ScriptExecutionService {
    */
   async getExecution(executionId: string): Promise<ScriptExecutionInfo | null> {
     try {
-      const execution = await invokeClient.post<ScriptExecutionInfo | null>(
-        'get_script_execution',
-        {
-          executionId,
-        }
-      );
+      const execution = await invoke<ScriptExecutionInfo | null>('get_script_execution', {
+        executionId,
+      });
 
       return execution ? this.mapExecutionResponse(execution) : null;
     } catch (error) {
@@ -133,7 +130,7 @@ class ScriptExecutionService {
    */
   async getLiveOutput(executionId: string): Promise<string[]> {
     try {
-      const output = await invokeClient.post<string[]>('get_script_execution_live_output', {
+      const output = await invoke<string[]>('get_script_execution_live_output', {
         executionId,
       });
       return output;
@@ -160,7 +157,7 @@ class ScriptExecutionService {
     status?: string;
     error?: string;
   }): Promise<void> {
-    await invokeClient.post('record_interactive_execution', params);
+    await invoke('record_interactive_execution', params);
   }
 
   /**
@@ -169,7 +166,7 @@ class ScriptExecutionService {
   async cancelExecution(executionId: string): Promise<void> {
     try {
       log.info('Cancelling execution', { executionId });
-      await invokeClient.post('cancel_script_execution', {
+      await invoke('cancel_script_execution', {
         executionId,
       });
       log.info('Execution cancelled', { executionId });
@@ -184,13 +181,10 @@ class ScriptExecutionService {
    */
   async getExecutionsByBlock(blockId: string, limit?: number): Promise<ScriptExecutionInfo[]> {
     try {
-      const executions = await invokeClient.post<ScriptExecutionInfo[]>(
-        'get_script_executions_by_block',
-        {
-          blockId,
-          limit,
-        }
-      );
+      const executions = await invoke<ScriptExecutionInfo[]>('get_script_executions_by_block', {
+        blockId,
+        limit,
+      });
       return executions.map((e) => this.mapExecutionResponse(e));
     } catch (error) {
       log.error('Failed to get executions by block', { blockId, error });
@@ -200,10 +194,9 @@ class ScriptExecutionService {
 
   /** Rows of one workflow run, oldest first. */
   async getByWorkflowRun(workflowRunId: string): Promise<ScriptExecutionInfo[]> {
-    const rows = await invokeClient.post<ScriptExecutionInfo[]>(
-      'get_script_executions_by_workflow_run',
-      { workflowRunId }
-    );
+    const rows = await invoke<ScriptExecutionInfo[]>('get_script_executions_by_workflow_run', {
+      workflowRunId,
+    });
     return rows.map((e) => this.mapExecutionResponse(e));
   }
 
@@ -212,9 +205,7 @@ class ScriptExecutionService {
    */
   async getRunningExecutions(): Promise<ScriptExecutionInfo[]> {
     try {
-      const executions = await invokeClient.post<ScriptExecutionInfo[]>(
-        'get_running_script_executions'
-      );
+      const executions = await invoke<ScriptExecutionInfo[]>('get_running_script_executions');
       return executions.map((e) => this.mapExecutionResponse(e));
     } catch (error) {
       log.error('Failed to get running executions', { error });
@@ -227,12 +218,9 @@ class ScriptExecutionService {
    */
   async getRecentExecutions(limit: number = 20): Promise<ScriptExecutionInfo[]> {
     try {
-      const executions = await invokeClient.post<ScriptExecutionInfo[]>(
-        'get_recent_script_executions',
-        {
-          limit,
-        }
-      );
+      const executions = await invoke<ScriptExecutionInfo[]>('get_recent_script_executions', {
+        limit,
+      });
       return executions.map((e) => this.mapExecutionResponse(e));
     } catch (error) {
       log.error('Failed to get recent executions', { error });
@@ -247,7 +235,7 @@ class ScriptExecutionService {
   async syncExecutions(): Promise<void> {
     try {
       log.info('Syncing script executions');
-      await invokeClient.post('sync_script_executions');
+      await invoke('sync_script_executions');
       log.info('Script executions synced');
     } catch (error) {
       log.error('Failed to sync executions', { error });
@@ -260,7 +248,7 @@ class ScriptExecutionService {
   async deleteExecution(executionId: string): Promise<void> {
     try {
       log.info('Deleting execution', { executionId });
-      await invokeClient.post('delete_script_execution', {
+      await invoke('delete_script_execution', {
         executionId,
       });
       log.info('Execution deleted', { executionId });

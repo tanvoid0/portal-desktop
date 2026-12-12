@@ -49,6 +49,7 @@
 
 mod control;
 mod discovery;
+pub mod instance;
 pub mod firewall;
 pub mod pairing;
 
@@ -97,14 +98,62 @@ const PAIR_REQUEST_MAX: u32 = 10;
 /// place this is decided, so `lib.rs`'s `setup` and the QR code (which must
 /// encode the port actually bound) never drift apart.
 pub fn configured_port() -> u16 {
+    requested_port().unwrap_or(if crate::app_paths::DEV {
+        DEV_PORT
+    } else {
+        DEFAULT_PORT
+    })
+}
+
+/// A port named in `PORTAL_DAEMON_PORT`. Given one, the backend does not move to
+/// another: whoever set it (the dev launcher, a test copy's wrapper) told the
+/// page and every client where to look, so quietly serving somewhere else would
+/// leave them all pointed at nothing. Without one, the default is a preference
+/// and [`bind_loopback`] will take any free port instead.
+fn requested_port() -> Option<u16> {
     std::env::var("PORTAL_DAEMON_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(if crate::app_paths::DEV {
-            DEV_PORT
-        } else {
-            DEFAULT_PORT
+}
+
+/// Whether the loopback listener got the port it asked for, for the UI to show.
+/// A bind failure used to be one line in the log and nothing on screen, so a
+/// Portal with no port looked like a Portal with a broken backend.
+#[derive(Debug, Clone)]
+pub struct DaemonStatus {
+    /// The port [`configured_port`] asked for.
+    pub requested_port: u16,
+    /// The port actually serving, or `None` when the bind failed.
+    pub port: Option<u16>,
+    /// Why the bind failed, when it did.
+    pub error: Option<String>,
+}
+
+static STATUS: OnceLock<Mutex<DaemonStatus>> = OnceLock::new();
+
+fn status_cell() -> &'static Mutex<DaemonStatus> {
+    STATUS.get_or_init(|| {
+        Mutex::new(DaemonStatus {
+            requested_port: configured_port(),
+            port: None,
+            error: None,
         })
+    })
+}
+
+/// What the loopback listener managed to bind. Read by `get_daemon_status` so
+/// the window can say a port is taken instead of failing one call at a time.
+pub fn status() -> DaemonStatus {
+    status_cell().lock().expect("daemon status mutex").clone()
+}
+
+fn set_status(requested_port: u16, port: Option<u16>, error: Option<String>) {
+    let mut guard = status_cell().lock().expect("daemon status mutex");
+    *guard = DaemonStatus {
+        requested_port,
+        port,
+        error,
+    };
 }
 
 /// One broadcast item: the serialized frame plus its event name pulled out, so a
@@ -269,7 +318,11 @@ pub fn spawn(port: u16, app: tauri::AppHandle) -> Arc<dyn EventSink> {
     let sink = WsSink::new(tx.clone());
     let state = AppState::new(tx, Some(app), port);
 
-    serve_on(state.clone(), Ipv4Addr::LOCALHOST, port, "loopback");
+    // Loopback binds here rather than inside the task, so by the time `spawn`
+    // returns the app knows whether it has a port and can say so on screen.
+    if let Some(listener) = bind_loopback(port) {
+        serve(state.clone(), listener, "loopback");
+    }
     if lan_enabled() {
         serve_on(state, Ipv4Addr::UNSPECIFIED, port, "LAN");
         discovery::spawn_responder(port);
@@ -279,19 +332,90 @@ pub fn spawn(port: u16, app: tauri::AppHandle) -> Arc<dyn EventSink> {
     Arc::new(sink)
 }
 
-fn serve_on(state: AppState, host: Ipv4Addr, port: u16, label: &'static str) {
-    tauri::async_runtime::spawn(async move {
-        let router = router(state);
-        let addr = SocketAddr::from((host, port));
-        match tokio::net::TcpListener::bind(addr).await {
-            Ok(listener) => {
-                println!("[daemon] listening on http://{addr} ({label})");
-                let service = router.into_make_service_with_connect_info::<SocketAddr>();
-                if let Err(e) = axum::serve(listener, service).await {
-                    eprintln!("[daemon] stopped ({label}): {e}");
+/// Bind the loopback listener and record the outcome in [`status`], so a taken
+/// port is something the window can say rather than only a line in the log.
+///
+/// `port` is a preference, not a requirement: held, the OS is asked for any free
+/// one — which also avoids the ranges Windows reserves for Hyper-V and WSL. The
+/// exception is a port named in `PORTAL_DAEMON_PORT` (see [`requested_port`]):
+/// that one is where clients were told to look, so it fails instead of moving.
+///
+/// Returns `None` on failure; the app goes on serving the webview.
+fn bind_loopback(port: u16) -> Option<std::net::TcpListener> {
+    let bind = |port: u16| std::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
+    let fixed = requested_port() == Some(port);
+    let listener = match bind(port) {
+        Ok(listener) => Some(listener),
+        Err(e) if fixed => {
+            eprintln!(
+                "[daemon] port {port} was asked for (PORTAL_DAEMON_PORT) and is held: {e}. \
+                 Not moving to another — clients were told this one."
+            );
+            set_status(port, None, Some(e.to_string()));
+            return None;
+        }
+        Err(e) => {
+            eprintln!("[daemon] port {port} is held ({e}); asking for any free port");
+            // Port 0: the OS picks, so this never races another instance doing
+            // the same the way scanning upwards would.
+            match bind(0) {
+                Ok(listener) => Some(listener),
+                Err(e) => {
+                    eprintln!("[daemon] could not bind any loopback port: {e}");
+                    set_status(port, None, Some(e.to_string()));
+                    None
                 }
             }
-            Err(e) => eprintln!("[daemon] could not bind {addr} ({label}): {e}"),
+        }
+    }?;
+
+    let bound = match listener.local_addr() {
+        Ok(addr) => addr.port(),
+        Err(e) => {
+            eprintln!("[daemon] bound a port but could not read which: {e}");
+            set_status(port, None, Some(e.to_string()));
+            return None;
+        }
+    };
+    set_status(port, Some(bound), None);
+    // Written only now, for the port actually bound: a file naming a port this
+    // process does not hold is worse than no file.
+    instance::write(bound);
+    Some(listener)
+}
+
+fn serve_on(state: AppState, host: Ipv4Addr, port: u16, label: &'static str) {
+    let addr = SocketAddr::from((host, port));
+    match std::net::TcpListener::bind(addr) {
+        Ok(listener) => serve(state, listener, label),
+        Err(e) => eprintln!("[daemon] could not bind {addr} ({label}): {e}"),
+    }
+}
+
+/// Serve the router on an already-bound listener. Takes the std listener so the
+/// bind, and therefore its failure, happens on the caller's thread.
+fn serve(state: AppState, listener: std::net::TcpListener, label: &'static str) {
+    let addr = listener.local_addr().ok();
+    tauri::async_runtime::spawn(async move {
+        let router = router(state);
+        if let Err(e) = listener.set_nonblocking(true) {
+            eprintln!("[daemon] could not switch listener to non-blocking ({label}): {e}");
+            return;
+        }
+        let listener = match tokio::net::TcpListener::from_std(listener) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("[daemon] could not adopt listener ({label}): {e}");
+                return;
+            }
+        };
+        match addr {
+            Some(addr) => println!("[daemon] listening on http://{addr} ({label})"),
+            None => println!("[daemon] listening ({label})"),
+        }
+        let service = router.into_make_service_with_connect_info::<SocketAddr>();
+        if let Err(e) = axum::serve(listener, service).await {
+            eprintln!("[daemon] stopped ({label}): {e}");
         }
     });
 }
@@ -302,14 +426,13 @@ fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/whoami", get(whoami))
         .route("/events", get(events))
-        .route("/rpc/{command}", post(rpc))
-        // A file attached to a message is the one body that is big (base64, 4/3 of the file, up to
-        // 20 MB), so it has its own route and limit; every other command keeps axum's 2 MiB.
+        // One route for every command. The body limit is the command's own
+        // (`#[rpc(max_body = "...")]`, else `rpc::DEFAULT_MAX_BODY`), enforced in
+        // the handler, so axum's blanket limit is off here — a route that had to
+        // know which command takes a big body is what this replaces.
         .route(
-            &format!("/rpc/{SAVE_ATTACHMENT}"),
-            post(rpc_save_attachment).layer(DefaultBodyLimit::max(
-                crate::domains::agents::attachments::MAX_REQUEST_BYTES,
-            )),
+            "/rpc/{command}",
+            post(rpc).layer(DefaultBodyLimit::disable()),
         )
         .route("/pair/request", post(pairing::pair_request))
         .route("/control", get(control::control))
@@ -384,6 +507,14 @@ fn socket_query_token(path: &str, query: Option<&str>) -> Option<String> {
 /// header. `localhost` is accepted by name since native callers here dial
 /// either that or the literal loopback IP; anything else has to parse as an
 /// IP equal to `peer`, so a missing or foreign `Host` fails closed.
+/// The secret a local program sends to prove it may use this instance. Never
+/// read from the query string: that would put it in logs and in `Referer`.
+fn secret_from(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(instance::SECRET_HEADER)
+        .and_then(|value| value.to_str().ok())
+}
+
 fn host_matches_peer(headers: &HeaderMap, peer: IpAddr) -> bool {
     let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok()) else {
         return false;
@@ -453,13 +584,26 @@ fn classify(
     headers: &HeaderMap,
     path: &str,
     query_token: Option<&str>,
+    native_pass: bool,
     resolve: impl Fn(&str) -> Option<(String, Vec<String>)>,
 ) -> Result<Trust, Box<Response>> {
-    // This machine: a native caller or, on the dev daemon, a page served from this
-    // machine on any port. Another site's page names itself in `Origin`, a
-    // DNS-rebound one in `Host`.
-    if peer.is_loopback()
-        && from_this_machine(headers, crate::app_paths::DEV)
+    // This instance's secret: a program on this PC that read `daemon.json`, or
+    // the dev server adding it to its own page's calls. This is the rule that
+    // replaced "any page on any loopback port is this machine" in a debug build,
+    // which made every web app on the machine a client of the terminal and the
+    // vault.
+    if peer.is_loopback() && secret_from(headers).is_some_and(instance::secret_matches) {
+        return Ok(Trust::Local);
+    }
+
+    // A native caller with no secret, where `native_pass` still allows it: the
+    // installed release does, because every script and the Portal MCP reach it
+    // that way today and taking that away is its own step (the ADR's L2 — log
+    // them first, refuse them once there are none). A debug build does not: its
+    // clients are ours and all of them send the secret.
+    if native_pass
+        && peer.is_loopback()
+        && from_this_machine(headers, false)
         && host_matches_peer(headers, peer)
     {
         return Ok(Trust::Local);
@@ -477,13 +621,11 @@ fn classify(
     if is_public_path(path) {
         Ok(Trust::Anon)
     } else {
-        Err(Box::new(
-            (
-                StatusCode::UNAUTHORIZED,
-                "pair this device before calling the API",
-            )
-                .into_response(),
-        ))
+        Err(Box::new(fail(
+            StatusCode::UNAUTHORIZED,
+            crate::rpc::ErrorCode::Unauthenticated,
+            "pair this device before calling the API",
+        )))
     }
 }
 
@@ -549,6 +691,9 @@ async fn guard(
         &headers,
         &path,
         query_token.as_deref(),
+        // The release still lets a native loopback caller in without a secret;
+        // a debug build does not. See `classify`.
+        !crate::app_paths::DEV,
         |t| match (&token, &identity) {
             (Some(tok), Some(id)) if tok == t => Some(id.clone()),
             _ => None,
@@ -566,6 +711,10 @@ async fn health() -> Response {
     axum::Json(json!({
         "ok": true,
         "name": "portal-desktop",
+        // Which Portal this is — installed, dev, or a numbered dev/test copy.
+        // A caller that wanted the installed app checks this rather than taking
+        // any answer on the port as Portal's; see `scripts/ensure-portal.mjs`.
+        "instance": crate::app_paths::app_identifier(),
         "version": env!("CARGO_PKG_VERSION"),
     }))
     .into_response()
@@ -609,16 +758,53 @@ async fn events(
     upgrade.on_upgrade(move |socket| pump(socket, state.tx.subscribe(), caps, cutoff))
 }
 
-/// The command `router` gives a bigger body limit than the rest (see there).
+/// The one command that declares its own `max_body` (see its `#[rpc]`).
+#[cfg(test)]
 const SAVE_ATTACHMENT: &str = "coder_save_attachment";
 
-/// `rpc` for `SAVE_ATTACHMENT`, on its own route so only it takes a large body.
-async fn rpc_save_attachment(
-    trust: Extension<Trust>,
-    state: State<AppState>,
-    body: Option<axum::Json<Value>>,
-) -> Response {
-    rpc(AxumPath(SAVE_ATTACHMENT.to_string()), trust, state, body).await
+/// How much of an over-limit body is read and thrown away so the caller can be
+/// answered properly. Past this the connection is reset instead — the caller is
+/// so far outside what any command takes that holding the socket open to be
+/// polite is the wrong trade.
+const DRAIN_LIMIT: usize = 64 * 1024 * 1024;
+
+/// The body, up to `limit` bytes. `Err(())` means it was over the limit: the
+/// bytes are dropped as they arrive rather than buffered, and reading continues
+/// so the 413 reaches the caller instead of a closed socket.
+async fn read_body(body: axum::body::Body, limit: usize) -> Result<axum::body::Bytes, ()> {
+    use futures_util::StreamExt;
+
+    let mut stream = body.into_data_stream();
+    let mut kept = Vec::new();
+    let mut total = 0usize;
+    while let Some(chunk) = stream.next().await {
+        // A read error mid-body: the caller is gone, so there is nothing to
+        // answer. Treat it as what it is — no usable body.
+        let Ok(chunk) = chunk else { return Err(()) };
+        total = total.saturating_add(chunk.len());
+        if total <= limit {
+            kept.extend_from_slice(&chunk);
+        } else {
+            kept = Vec::new();
+            if total > DRAIN_LIMIT {
+                return Err(());
+            }
+        }
+    }
+    if total > limit {
+        return Err(());
+    }
+    Ok(axum::body::Bytes::from(kept))
+}
+
+/// An error body: the text every caller already reads, plus the code they
+/// switch on. Both transports answer with this shape (see `rpc::ErrorCode`).
+fn fail(status: StatusCode, code: crate::rpc::ErrorCode, message: impl std::fmt::Display) -> Response {
+    (
+        status,
+        axum::Json(json!({ "error": message.to_string(), "code": code.as_str() })),
+    )
+        .into_response()
 }
 
 /// Run one command by name. The registry is the command's own namespace, shared
@@ -627,14 +813,42 @@ async fn rpc(
     AxumPath(command): AxumPath<String>,
     Extension(trust): Extension<Trust>,
     State(state): State<AppState>,
-    body: Option<axum::Json<Value>>,
+    body: axum::body::Body,
 ) -> Response {
-    if !crate::rpc::is_registered(&command) {
-        return (
-            StatusCode::NOT_FOUND,
-            axum::Json(json!({ "error": format!("no command `{command}`") })),
+    // The command's own limit (`#[rpc(max_body = ...)]`, else
+    // `rpc::DEFAULT_MAX_BODY`). No route knows a command's name for this.
+    let limit = crate::rpc::max_body(&command);
+    let too_large = || {
+        fail(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            crate::rpc::ErrorCode::PayloadTooLarge,
+            format_args!("{command}: body is over this command's limit of {limit} bytes"),
         )
-            .into_response();
+    };
+    // Read the body before answering anything, 413 included: a request answered
+    // while the client is still sending is a reset connection to it, not the
+    // code it should see — which is what a browser reported as "Failed to
+    // fetch". Over the limit nothing is kept, but the rest is still read so the
+    // answer can be delivered; past `DRAIN_LIMIT` even that is given up on and
+    // the connection is where it ends.
+    let bytes = match read_body(body, limit).await {
+        Ok(bytes) => bytes,
+        Err(_) => return too_large(),
+    };
+
+    if !crate::rpc::is_registered(&command) {
+        return fail(
+            StatusCode::NOT_FOUND,
+            crate::rpc::ErrorCode::UnknownCommand,
+            format_args!("no command `{command}`"),
+        );
+    }
+    if crate::rpc::is_desktop_only(&command) {
+        return fail(
+            StatusCode::NOT_FOUND,
+            crate::rpc::ErrorCode::DesktopOnly,
+            format_args!("`{command}` only runs in the desktop window"),
+        );
     }
 
     // Local (the machine itself) is unrestricted; a remote peer must hold the
@@ -647,6 +861,7 @@ async fn rpc(
                 StatusCode::FORBIDDEN,
                 axum::Json(json!({
                     "error": "this device is not permitted to call this command",
+                    "code": crate::rpc::ErrorCode::CapabilityDenied.as_str(),
                     "capability": needed,
                 })),
             )
@@ -654,16 +869,32 @@ async fn rpc(
         }
     }
 
-    let Some(app) = state.app.as_ref() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(json!({ "error": "no app handle on this listener" })),
-        )
-            .into_response();
+    // No body at all is an empty argument object — plenty of commands take none.
+    // A body that is not JSON is the caller's bug, and used to be read as none.
+    let args = if bytes.is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_slice::<Value>(&bytes) {
+            Ok(Value::Null) => json!({}),
+            Ok(value) => value,
+            Err(e) => {
+                return fail(
+                    StatusCode::BAD_REQUEST,
+                    crate::rpc::ErrorCode::BadArguments,
+                    format_args!("{command}: body is not JSON: {e}"),
+                )
+            }
+        }
     };
 
-    let args = body.map(|axum::Json(v)| v).unwrap_or(Value::Null);
-    let args = if args.is_null() { json!({}) } else { args };
+    // Everything about the request checks out; only the app may not be ready.
+    let Some(app) = state.app.as_ref() else {
+        return fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            crate::rpc::ErrorCode::Starting,
+            "no app handle on this listener",
+        );
+    };
 
     let caller = caller_for(&trust);
     let dispatched = crate::rpc::dispatch(app, &caller, &command, args);
@@ -673,31 +904,44 @@ async fn rpc(
     } else {
         crate::domains::credentials::services::REMOTE_CALLER.scope((), dispatched).await
     };
-    match result {
-        Ok(value) => axum::Json(value).into_response(),
-        Err(crate::rpc::DispatchError::Unknown) => (
+    let error = match result {
+        Ok(value) => return axum::Json(value).into_response(),
+        Err(error) => error,
+    };
+    let code = error.code();
+    match error {
+        crate::rpc::DispatchError::Unknown => fail(
             StatusCode::NOT_FOUND,
-            axum::Json(json!({ "error": format!("no command `{command}`") })),
-        )
-            .into_response(),
+            code,
+            format_args!("no command `{command}`"),
+        ),
+        crate::rpc::DispatchError::DesktopOnly => fail(
+            StatusCode::NOT_FOUND,
+            code,
+            format_args!("`{command}` only runs in the desktop window"),
+        ),
+        crate::rpc::DispatchError::BadArguments(message) => {
+            crate::log_warn!("rpc", "{command} refused: {message}");
+            fail(StatusCode::BAD_REQUEST, code, message)
+        }
         // A command-level `caller.require(...)` denial looks like any other
         // `Failed` to `dispatch` — recovered here via `denied()` so it gets
         // the same 403 shape the static per-command cap check above does,
         // rather than a generic 500.
-        Err(crate::rpc::DispatchError::Failed(message)) => {
+        crate::rpc::DispatchError::Failed(message) => {
             // The one place a failure an MCP or phone caller saw is on record.
             crate::log_warn!("rpc", "{command} failed: {message}");
             match caller.denied() {
                 Some(cap) => (
                     StatusCode::FORBIDDEN,
-                    axum::Json(json!({ "error": message, "capability": cap })),
+                    axum::Json(json!({
+                        "error": message,
+                        "code": crate::rpc::ErrorCode::CapabilityDenied.as_str(),
+                        "capability": cap,
+                    })),
                 )
                     .into_response(),
-                None => (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    axum::Json(json!({ "error": message })),
-                )
-                    .into_response(),
+                None => fail(StatusCode::INTERNAL_SERVER_ERROR, code, message),
             }
         }
     }
@@ -798,6 +1042,37 @@ mod tests {
         "192.168.1.50".parse().unwrap()
     }
 
+    /// A held port used to leave Portal with no port at all and one
+    /// `eprintln!` about it: the app looked healthy while no phone, paired
+    /// browser or local tool could reach it. Now it serves somewhere else and
+    /// `get_daemon_status` says where, which is what the window shows.
+    #[test]
+    fn a_held_port_is_swapped_for_a_free_one_and_the_move_is_recorded() {
+        let squatter = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .expect("an ephemeral loopback port");
+        let port = squatter.local_addr().expect("bound address").port();
+
+        let moved = bind_loopback(port).expect("a free port instead of nothing");
+        let after = status();
+        assert_eq!(after.requested_port, port);
+        let bound = after.port.expect("serving somewhere");
+        assert_ne!(bound, port, "not the held one");
+        assert_eq!(
+            bound,
+            moved.local_addr().unwrap().port(),
+            "the status names the port actually bound"
+        );
+        assert_eq!(after.error, None);
+        drop(moved);
+
+        drop(squatter);
+        let listener = bind_loopback(port).expect("free now");
+        let ok = status();
+        assert_eq!(ok.port, Some(port), "its own port back when it is free");
+        assert_eq!(ok.error, None);
+        drop(listener);
+    }
+
     fn with_header(name: header::HeaderName, value: &str) -> HeaderMap {
         let mut h = HeaderMap::new();
         h.insert(name, value.parse().unwrap());
@@ -805,7 +1080,7 @@ mod tests {
     }
 
     #[test]
-    fn loopback_without_origin_is_local_and_unrestricted() {
+    fn a_native_loopback_caller_is_local_where_the_build_still_allows_it() {
         // A real native call always carries a `Host` naming what it dialed;
         // `host_matches_peer` requires that too, so give it one here.
         let h = with_header(header::HOST, "127.0.0.1");
@@ -814,10 +1089,24 @@ mod tests {
             &h,
             "/rpc/decrypt_credential",
             None,
+            true,
             |_| None,
         )
         .unwrap();
         assert!(matches!(t, Trust::Local));
+
+        // A debug build (`native_pass` off) refuses the same caller: everything
+        // that talks to a dev backend is ours and sends the secret.
+        let h = with_header(header::HOST, "127.0.0.1");
+        assert!(classify(
+            "127.0.0.1".parse().unwrap(),
+            &h,
+            "/rpc/decrypt_credential",
+            None,
+            false,
+            |_| None
+        )
+        .is_err());
     }
 
     /// An `Origin` header means a page made the request — the free loopback
@@ -828,12 +1117,12 @@ mod tests {
         let h = with_header(header::ORIGIN, "https://evil.example");
         let local = "127.0.0.1".parse().unwrap();
         assert!(matches!(
-            classify(local, &h, "/health", None, |_| None).unwrap(),
+            classify(local, &h, "/health", None, true, |_| None).unwrap(),
             Trust::Anon
         ));
-        assert!(classify(local, &h, "/rpc/decrypt_credential", None, |_| None).is_err());
-        assert!(classify(local, &h, "/events", None, |_| None).is_err());
-        assert!(classify(local, &h, "/control", None, |_| None).is_err());
+        assert!(classify(local, &h, "/rpc/decrypt_credential", None, true, |_| None).is_err());
+        assert!(classify(local, &h, "/events", None, true, |_| None).is_err());
+        assert!(classify(local, &h, "/control", None, true, |_| None).is_err());
     }
 
     /// A browser sends no `Origin` on some requests; `Sec-Fetch-Site` then says
@@ -844,17 +1133,17 @@ mod tests {
         h.insert("sec-fetch-site", "cross-site".parse().unwrap());
         let local = "127.0.0.1".parse().unwrap();
         assert!(matches!(
-            classify(local, &h, "/health", None, |_| None).unwrap(),
+            classify(local, &h, "/health", None, true, |_| None).unwrap(),
             Trust::Anon
         ));
-        assert!(classify(local, &h, "/rpc/decrypt_credential", None, |_| None).is_err());
-        assert!(classify(local, &h, "/whoami", None, |_| None).is_err());
-        assert!(classify(local, &h, "/control", None, |_| None).is_err());
+        assert!(classify(local, &h, "/rpc/decrypt_credential", None, true, |_| None).is_err());
+        assert!(classify(local, &h, "/whoami", None, true, |_| None).is_err());
+        assert!(classify(local, &h, "/control", None, true, |_| None).is_err());
     }
 
     /// Trust goes by the page's host, not its port.
     #[test]
-    fn pages_on_this_machine_are_local_on_any_port_and_other_sites_are_not() {
+    fn a_page_on_another_loopback_port_is_not_this_machine() {
         let is_local = |peer: &str, origin: Option<&str>, site: Option<&str>| {
             let mut h = with_header(header::HOST, "127.0.0.1:18420");
             if let Some(origin) = origin {
@@ -863,31 +1152,73 @@ mod tests {
             if let Some(site) = site {
                 h.insert("sec-fetch-site", site.parse().unwrap());
             }
-            let t = classify(peer.parse().unwrap(), &h, "/whoami", None, |_| None);
+            let t = classify(peer.parse().unwrap(), &h, "/whoami", None, true, |_| None);
             matches!(t, Ok(Trust::Local))
         };
+        // Every one of these used to be `Local` on a debug build, which handed
+        // the terminal and the vault to any web app running on this machine.
         for origin in [
             "http://localhost:1420",
             "http://localhost",
             "http://127.0.0.1:3000",
             "http://[::1]:8080",
-        ] {
-            assert!(is_local("127.0.0.1", Some(origin), Some("same-site")), "{origin}");
-        }
-        assert!(is_local("127.0.0.1", None, Some("same-origin")));
-
-        for origin in [
             "https://evil.example",
             "http://localhost.evil.example",
             "http://127.0.0.1.evil.example",
             "chrome-extension://abc",
             "null",
         ] {
-            assert!(!is_local("127.0.0.1", Some(origin), None), "{origin}");
+            assert!(!is_local("127.0.0.1", Some(origin), Some("same-site")), "{origin}");
         }
+        assert!(!is_local("127.0.0.1", None, Some("same-origin")));
         assert!(!is_local("127.0.0.1", None, Some("same-site")));
         // Another device, whatever it claims to be.
         assert!(!is_local("192.168.1.9", Some("http://localhost:1420"), None));
+    }
+
+    /// What a local program proves itself with now. A page gets in the same way
+    /// and no other — the dev server adds the header to its own page's calls,
+    /// which is why a page on any other port has nothing to send.
+    #[test]
+    fn only_this_instances_secret_makes_a_caller_this_machine() {
+        let local: IpAddr = "127.0.0.1".parse().unwrap();
+        let with_secret = |value: &str, origin: Option<&str>| {
+            let mut h = with_header(header::HOST, "127.0.0.1:18420");
+            h.insert(instance::SECRET_HEADER, value.parse().unwrap());
+            if let Some(origin) = origin {
+                h.insert(header::ORIGIN, origin.parse().unwrap());
+            }
+            // `native_pass` off: the secret alone is being tested here.
+            classify(local, &h, "/rpc/decrypt_credential", None, false, |_| None)
+        };
+
+        assert!(matches!(
+            with_secret(instance::secret(), None),
+            Ok(Trust::Local)
+        ));
+        // A page of ours, forwarded by the dev server, which added the header.
+        assert!(matches!(
+            with_secret(instance::secret(), Some("http://localhost:1420")),
+            Ok(Trust::Local)
+        ));
+        // Another instance's secret, or none: refused. Dev 1 and dev 2 each mint
+        // their own, so neither can reach the other's data.
+        let another_instance = "f".repeat(64);
+        assert!(with_secret(&another_instance, None).is_err());
+        assert!(with_secret("", None).is_err());
+
+        // Right secret, wrong machine: a LAN device still needs a pairing token.
+        let mut h = with_header(header::HOST, "192.168.1.9:18420");
+        h.insert(instance::SECRET_HEADER, instance::secret().parse().unwrap());
+        assert!(classify(
+            "192.168.1.9".parse().unwrap(),
+            &h,
+            "/rpc/coder_list_threads",
+            None,
+            false,
+            |_| None
+        )
+        .is_err());
     }
 
     /// The installed release keeps the native-client rule alone: a page on
@@ -932,12 +1263,12 @@ mod tests {
         for host in ["evil.example", "evil.example:18420"] {
             let h = with_header(header::HOST, host);
             assert!(matches!(
-                classify(local, &h, "/health", None, |_| None).unwrap(),
+                classify(local, &h, "/health", None, true, |_| None).unwrap(),
                 Trust::Anon
             ));
-            assert!(classify(local, &h, "/rpc/decrypt_credential", None, |_| None).is_err());
-            assert!(classify(local, &h, "/whoami", None, |_| None).is_err());
-            assert!(classify(local, &h, "/control", None, |_| None).is_err());
+            assert!(classify(local, &h, "/rpc/decrypt_credential", None, true, |_| None).is_err());
+            assert!(classify(local, &h, "/whoami", None, true, |_| None).is_err());
+            assert!(classify(local, &h, "/control", None, true, |_| None).is_err());
         }
     }
 
@@ -956,7 +1287,7 @@ mod tests {
         ] {
             let h = with_header(header::HOST, host);
             assert!(matches!(
-                classify(local, &h, "/rpc/decrypt_credential", None, |_| None).unwrap(),
+                classify(local, &h, "/rpc/decrypt_credential", None, true, |_| None).unwrap(),
                 Trust::Local
             ));
         }
@@ -973,7 +1304,7 @@ mod tests {
         };
         let resolve = |tok: &str| (tok == "good").then(|| ("dev-1".to_string(), vec!["coder".to_string()]));
         for peer in ["127.0.0.1".parse().unwrap(), remote()] {
-            let t = classify(peer, &h, "/rpc/coder_list_threads", None, resolve).unwrap();
+            let t = classify(peer, &h, "/rpc/coder_list_threads", None, true, resolve).unwrap();
             match t {
                 Trust::Remote { device_id, caps } => {
                     assert_eq!(device_id, "dev-1");
@@ -1015,7 +1346,7 @@ mod tests {
         let resolve = |tok: &str| (tok == "good").then(|| ("dev-1".to_string(), vec![]));
         for path in ["/events", "/control", "/rpc/coder_list_threads"] {
             let token = socket_query_token(path, query);
-            let trust = classify(remote(), &HeaderMap::new(), path, token.as_deref(), resolve);
+            let trust = classify(remote(), &HeaderMap::new(), path, token.as_deref(), true, resolve);
             assert_eq!(trust.is_ok(), path != "/rpc/coder_list_threads", "{path}");
         }
     }
@@ -1036,22 +1367,22 @@ mod tests {
             "same-origin".parse().unwrap(),
         );
         for peer in ["127.0.0.1".parse().unwrap(), remote()] {
-            match classify(peer, &page, "/control", Some("good"), resolve).unwrap() {
+            match classify(peer, &page, "/control", Some("good"), true, resolve).unwrap() {
                 Trust::Remote { device_id, caps } => {
                     assert_eq!(device_id, "dev-1");
                     assert_eq!(caps, vec!["coder".to_string()]);
                 }
                 other => panic!("expected Remote, got {other:?}"),
             }
-            assert!(classify(peer, &page, "/control", Some("stale"), resolve).is_err());
-            assert!(classify(peer, &page, "/control", None, resolve).is_err());
+            assert!(classify(peer, &page, "/control", Some("stale"), true, resolve).is_err());
+            assert!(classify(peer, &page, "/control", None, true, resolve).is_err());
         }
     }
 
     #[test]
     fn remote_with_a_live_token_is_scoped_to_its_caps() {
         let h = with_header(header::AUTHORIZATION, "Bearer good");
-        let t = classify(remote(), &h, "/rpc/coder_list_threads", None, |tok| {
+        let t = classify(remote(), &h, "/rpc/coder_list_threads", None, true, |tok| {
             (tok == "good").then(|| ("dev-1".to_string(), vec!["coder".to_string()]))
         })
         .unwrap();
@@ -1067,7 +1398,7 @@ mod tests {
     #[test]
     fn remote_without_a_token_may_pair_but_not_call() {
         assert!(matches!(
-            classify(remote(), &HeaderMap::new(), "/pair/request", None, |_| None).unwrap(),
+            classify(remote(), &HeaderMap::new(), "/pair/request", None, true, |_| None).unwrap(),
             Trust::Anon
         ));
         assert!(classify(
@@ -1075,16 +1406,17 @@ mod tests {
             &HeaderMap::new(),
             "/rpc/coder_list_threads",
             None,
+            true,
             |_| None
         )
         .is_err());
-        assert!(classify(remote(), &HeaderMap::new(), "/events", None, |_| None).is_err());
+        assert!(classify(remote(), &HeaderMap::new(), "/events", None, true, |_| None).is_err());
     }
 
     #[test]
     fn remote_with_a_bad_token_is_refused_on_protected_paths() {
         let h = with_header(header::AUTHORIZATION, "Bearer nope");
-        assert!(classify(remote(), &h, "/rpc/coder_list_threads", None, |_| None).is_err());
+        assert!(classify(remote(), &h, "/rpc/coder_list_threads", None, true, |_| None).is_err());
     }
 
     /// `/control` carries a bearer, not a public path — same 401 an
@@ -1094,7 +1426,7 @@ mod tests {
     /// either.
     #[test]
     fn control_is_not_public_and_refuses_an_unauthenticated_remote() {
-        assert!(classify(remote(), &HeaderMap::new(), "/control", None, |_| None).is_err());
+        assert!(classify(remote(), &HeaderMap::new(), "/control", None, true, |_| None).is_err());
     }
 
     #[test]
@@ -1188,12 +1520,22 @@ mod tests {
             .unwrap();
         assert!(health.status().is_success());
 
-        // A native (no-Origin) loopback client gets its upgrade.
+        // A local program holding this instance's secret gets its upgrade.
         let allowed = upgrade(client.get(format!("http://{addr}/events")))
+            .header(instance::SECRET_HEADER, instance::secret())
             .send()
             .await
             .unwrap();
         assert_eq!(allowed.status().as_u16(), 101);
+
+        // Without it, the same native request is refused on a debug build: the
+        // port alone proves nothing. (The installed release still allows it —
+        // `classify`'s `native_pass`, tested above.)
+        let no_secret = upgrade(client.get(format!("http://{addr}/events")))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(no_secret.status().as_u16(), 401);
 
         // The same request from a page, with no token, is refused before the
         // upgrade — same 401 any other unauthenticated caller gets on a
@@ -1206,9 +1548,10 @@ mod tests {
         assert_eq!(refused.status().as_u16(), 401);
 
         // `/control` sits behind the same guard, wired through the real router:
-        // the native loopback client upgrades; a page with no token, or with
-        // one the database does not know, is refused before any upgrade.
+        // a local program holding the secret upgrades; a page with no token, or
+        // with one the database does not know, is refused before any upgrade.
         let allowed = upgrade(client.get(format!("http://{addr}/control")))
+            .header(instance::SECRET_HEADER, instance::secret())
             .send()
             .await
             .unwrap();
@@ -1249,6 +1592,7 @@ mod tests {
 
         let typo = client
             .post(format!("http://{addr}/rpc/no_such_command"))
+            .header(instance::SECRET_HEADER, instance::secret())
             .json(&json!({}))
             .send()
             .await
@@ -1259,20 +1603,96 @@ mod tests {
         // which needs the app handle this bare listener does not have.
         let registered = client
             .post(format!("http://{addr}/rpc/coder_list_threads"))
+            .header(instance::SECRET_HEADER, instance::secret())
             .send()
             .await
             .unwrap();
         assert_eq!(registered.status().as_u16(), 503);
     }
 
-    /// A file attached to a message crosses as base64, which is over axum's 2 MiB default body
-    /// limit long before the 20 MB the composer allows (seen as a 413 from the browser preview).
-    /// Only that command's route takes the larger body.
+    /// Every error code a local HTTP caller can see, from a real request through
+    /// the real router. The text stays as it was (the Portal MCP and scripts read
+    /// it); `code` is what a client switches on, and this is what says the two
+    /// never drift. `capability_denied` and `unauthenticated` have tests of their
+    /// own above; `vault_locked` needs a real vault, so it is covered by the
+    /// mapping test in `rpc.rs`.
+    #[tokio::test]
+    async fn each_error_code_comes_back_from_a_real_request() {
+        let (tx, _rx) = broadcast::channel(8);
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let service = router(AppState::new(tx, None, 0))
+                .into_make_service_with_connect_info::<SocketAddr>();
+            let _ = axum::serve(listener, service).await;
+        });
+        let client = reqwest::Client::new();
+
+        let call = |command: &'static str, body: String| {
+            let client = client.clone();
+            async move {
+                let reply = client
+                    .post(format!("http://{addr}/rpc/{command}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    // What a program on this PC sends, having read daemon.json.
+                    .header(instance::SECRET_HEADER, instance::secret())
+                    .body(body)
+                    .send()
+                    .await
+                    .expect("the listener answers");
+                let status = reply.status().as_u16();
+                let body: Value = reply.json().await.expect("an error body is JSON");
+                (status, body["code"].as_str().unwrap_or_default().to_string())
+            }
+        };
+
+        // A name this build does not have: the caller's typo, or a command that
+        // was removed.
+        assert_eq!(
+            call("no_such_command", "{}".into()).await,
+            (404, "unknown_command".into())
+        );
+        // Registered, desktop-only: it exists, but not here.
+        assert_eq!(
+            call("decrypt_credential", json!({ "id": "x" }).to_string()).await,
+            (404, "desktop_only".into())
+        );
+        // A body that is not JSON at all. It used to be read as "no arguments".
+        assert_eq!(
+            call("coder_list_threads", "not json".into()).await,
+            (400, "bad_arguments".into())
+        );
+        // Over the command's own limit.
+        let big = json!({ "data": "A".repeat(3 * 1024 * 1024) }).to_string();
+        assert_eq!(
+            call("coder_list_threads", big).await,
+            (413, "payload_too_large".into())
+        );
+        // The listener is up, the app is not wired to it yet.
+        assert_eq!(
+            call("coder_list_threads", "{}".into()).await,
+            (503, "starting".into())
+        );
+    }
+
+    /// A file attached to a message crosses as base64, which is over the 2 MiB
+    /// default body limit long before the 20 MB the composer allows (seen as a
+    /// 413 from the browser preview). Only that command takes the larger body,
+    /// and it is the command that says so — `/rpc` has no route per command and
+    /// no name written into it.
     #[tokio::test]
     async fn only_the_attachment_command_takes_a_large_body() {
         use crate::domains::agents::attachments::MAX_REQUEST_BYTES;
         assert!(crate::rpc::is_registered(SAVE_ATTACHMENT));
         assert_eq!(crate::rpc::capability(SAVE_ATTACHMENT), Some("coder.exec"));
+        assert_eq!(crate::rpc::max_body(SAVE_ATTACHMENT), MAX_REQUEST_BYTES);
+        assert_eq!(
+            crate::rpc::max_body("coder_list_threads"),
+            crate::rpc::DEFAULT_MAX_BODY,
+            "a command that declares nothing keeps the default"
+        );
 
         let (tx, _rx) = broadcast::channel(8);
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
@@ -1288,12 +1708,14 @@ mod tests {
         let post = |command: &str, bytes: usize| {
             client
                 .post(format!("http://{addr}/rpc/{command}"))
+                .header(instance::SECRET_HEADER, instance::secret())
                 .json(&json!({ "data": "A".repeat(bytes) }))
                 .send()
         };
 
-        // A refused body is answered 413, or the connection is cut while it is still being sent
-        // (what a browser reports as "Failed to fetch").
+        // A refused body is answered 413 — the whole body is read (to its limit)
+        // before any answer, so the client is never cut off mid-send, which is
+        // what a browser used to report as "Failed to fetch".
         let refused = |r: Result<reqwest::Response, reqwest::Error>| match r {
             Ok(r) => r.status().as_u16() == 413,
             Err(_) => true,
@@ -1335,7 +1757,7 @@ mod tests {
         assert_eq!(v["caps"], json!(["coder"]));
 
         // `/whoami` is not public: an unauthenticated remote gets the 401.
-        assert!(classify(remote(), &HeaderMap::new(), "/whoami", None, |_| None).is_err());
+        assert!(classify(remote(), &HeaderMap::new(), "/whoami", None, true, |_| None).is_err());
     }
 
     #[test]
@@ -1543,7 +1965,7 @@ mod tests {
                 AxumPath(command.to_string()),
                 Extension(trust),
                 State(AppState::new(tx, None, 0)),
-                Some(axum::Json(args)),
+                axum::body::Body::from(args.to_string()),
             )
             .await
         };

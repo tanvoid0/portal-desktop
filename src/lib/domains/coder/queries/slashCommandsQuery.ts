@@ -1,4 +1,4 @@
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { queryKeys } from '$lib/domains/shared/query/keys';
 import { toSlashEntries } from '../utils/slashCommand';
 
@@ -9,9 +9,7 @@ import { toSlashEntries } from '../utils/slashCommand';
 export const slashCommandsQuery = (workspaceRoot: string) => ({
   queryKey: queryKeys.coder.slashCommands(workspaceRoot),
   queryFn: async () =>
-    toSlashEntries(
-      await invokeClient.post<unknown>('coder_list_slash_commands', { workspaceRoot })
-    ),
+    toSlashEntries(await invoke<unknown>('coder_list_slash_commands', { workspaceRoot })),
   staleTime: 5_000,
   // By default a component hears only of fields it has already read; the menu reads `data` first.
   notifyOnChangeProps: 'all' as const,

@@ -8,7 +8,7 @@
   import { Input } from './input';
   import { Label } from './label';
   import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from './tooltip';
-  import { invokeClient } from '$lib/utils/invokeClient';
+  import { invoke } from '$lib/backend';
   import FolderOpen from '~icons/fa6-solid/folder-open';
   import { isTauriEnvironment } from '$lib/utils/tauri';
 
@@ -40,7 +40,7 @@
 
     try {
       isSelecting = true;
-      const selectedPath = await invokeClient.post<string | null>('select_directory');
+      const selectedPath = await invoke<string | null>('select_directory');
 
       if (selectedPath) {
         value = selectedPath;

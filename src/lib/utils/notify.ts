@@ -3,13 +3,13 @@
  * into the Action Center). Click-to-action on either surface navigates. */
 import { get } from 'svelte/store';
 import { goto } from '$app/navigation';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { getCurrentWindow } from '$lib/backend/host';
 import {
   isPermissionGranted,
   requestPermission,
   onAction,
   sendNotification,
-} from '@tauri-apps/plugin-notification';
+} from '$lib/backend/host';
 import { toastActions, type Toast } from '$lib/domains/shared/stores/toastStore';
 import { appSettings } from '$lib/domains/settings/stores/settingsStore';
 import { createLogger } from '$lib/domains/shared/services/logger';

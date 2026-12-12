@@ -4,7 +4,7 @@
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import { Label } from '$lib/components/ui/label';
-  import { invokeClient } from '$lib/utils/invokeClient';
+  import { invoke } from '$lib/backend';
   import { isTauriEnvironment } from '$lib/utils/tauri';
   import { toast } from '$lib/utils/toast';
 
@@ -86,11 +86,7 @@
     isLoadingSetupOptions = true;
     setupDetectionError = null;
     try {
-      setupDetection = await invokeClient.post<KubeSetupDetectionResult>(
-        'k8s_detect_setup_tools',
-        undefined,
-        { localhostStrategy: 'error' }
-      );
+      setupDetection = await invoke<KubeSetupDetectionResult>('k8s_detect_setup_tools');
     } catch (error) {
       setupDetectionError =
         error instanceof Error ? error.message : 'Failed to detect Kubernetes setup tools';
@@ -105,7 +101,7 @@
     setupDetectionError = null;
 
     try {
-      const result = await invokeClient.post<{
+      const result = await invoke<{
         success: boolean;
         command: string;
         stdout: string;

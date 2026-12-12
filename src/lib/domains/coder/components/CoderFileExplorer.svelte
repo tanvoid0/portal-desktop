@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '$lib/backend';
   import ChevronRight from '~icons/fa6-solid/chevron-right';
   import ExternalLink from '~icons/fa6-solid/arrow-up-right-from-square';
   import File from '~icons/fa6-solid/file';

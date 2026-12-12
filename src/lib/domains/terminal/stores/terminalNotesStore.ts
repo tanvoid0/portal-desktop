@@ -1,5 +1,5 @@
 import { writable } from 'svelte/store';
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 
 type NotesByTabId = Record<string, string>;
 
@@ -22,9 +22,7 @@ function createTerminalNotesStore() {
     loadNote: async (tabId: string): Promise<void> => {
       if (loadedTabs.has(tabId)) return;
       try {
-        const markdown = await invokeClient.request<string>('load_terminal_note', {
-          data: { tabId },
-        });
+        const markdown = await invoke<string>('load_terminal_note', { tabId });
 
         update((state) => ({
           ...state,
@@ -49,9 +47,7 @@ function createTerminalNotesStore() {
       }));
 
       try {
-        await invokeClient.request('save_terminal_note', {
-          data: { tabId, markdown },
-        });
+        await invoke('save_terminal_note', { tabId, markdown });
         loadedTabs.add(tabId);
       } catch {
         // Keep local cache; user can retry on next input.

@@ -10,7 +10,7 @@
   import { goto } from '$app/navigation';
   import { onMount, untrack } from 'svelte';
   import PageContainer from '$lib/components/shell/page-container.svelte';
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '$lib/backend';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
   import {

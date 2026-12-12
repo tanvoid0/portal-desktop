@@ -2,7 +2,7 @@
  * SDK Service - Frontend business logic for SDK management
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 
 export class SDKService {
   private static instance: SDKService;

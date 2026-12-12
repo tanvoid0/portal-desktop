@@ -11,7 +11,7 @@
   import { ScrollArea } from '$lib/components/ui/scroll-area';
   import { Separator } from '$lib/components/ui/separator';
   import ArrowLeft from '~icons/fa6-solid/arrow-left';
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '$lib/backend';
   import { logger } from '$lib/domains/shared';
   import type { ProcessedSDKConfig } from '$lib/domains/sdk/services/sdkConfigService';
   import { sdkConfigsQuery, sdkManagersQuery } from '$lib/domains/sdk/queries/sdkQueries';

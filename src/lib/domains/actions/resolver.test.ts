@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const read = vi.hoisted(() => vi.fn());
-vi.mock('$lib/utils/invokeClient', () => ({ invokeClient: { post: read } }));
+// Only `invoke` is replaced: other modules in this graph import `hasBackend` and
+// friends from `$lib/backend`, which a wholesale mock would remove.
+vi.mock('$lib/backend', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/backend')>()),
+  invoke: read,
+}));
 
 import { buildDefaultActions, buildDefaultWorkflows } from './defaults';
 import { profileFromDirectory } from './profile';

@@ -346,6 +346,30 @@ pub fn get_remote_connectivity_status() -> Result<RemoteConnectivityStatus, Stri
     })
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DaemonStatusResponse {
+    /// The port this build asked for (18420 installed, 18421 dev).
+    pub requested_port: u16,
+    /// The port actually serving, or `null` when the bind failed.
+    pub port: Option<u16>,
+    /// The OS's reason for the failed bind, when there was one.
+    pub error: Option<String>,
+}
+
+/// Whether the local HTTP/WS port came up. Polled once by the window at
+/// startup rather than pushed, because the daemon binds before the webview
+/// exists to hear an event. Untyped on the wire for the same reason as
+/// `get_remote_connectivity_status`.
+#[portal_rpc_macro::rpc]
+pub fn get_daemon_status() -> Result<DaemonStatusResponse, String> {
+    let status = crate::daemon::status();
+    Ok(DaemonStatusResponse {
+        requested_port: status.requested_port,
+        port: status.port,
+        error: status.error,
+    })
+}
+
 fn is_in_range(ip: Ipv4Addr, start: Ipv4Addr, end: Ipv4Addr) -> bool {
     let ip = u32::from(ip);
     u32::from(start) <= ip && ip <= u32::from(end)

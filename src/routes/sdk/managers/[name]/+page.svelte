@@ -6,7 +6,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '$lib/backend';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import CheckCircle from '~icons/fa6-solid/circle-check';
   import XCircle from '~icons/fa6-solid/circle-xmark';

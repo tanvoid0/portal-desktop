@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { open } from '@tauri-apps/plugin-dialog';
+  import { open } from '$lib/backend/host';
   import FolderOpen from '~icons/fa6-solid/folder-open';
   import FolderPlus from '~icons/fa6-solid/folder-plus';
   import { Button } from '$lib/components/ui/button';

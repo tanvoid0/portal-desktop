@@ -3,7 +3,7 @@
  * local model serves one request well), outliving the page. Nothing is committed
  * or pushed until the user presses Apply.
  */
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { getErrorMessage } from '$lib/utils/errorMessage';
 import { logger } from '$lib/domains/shared/services/logger';
 import { backgroundJobs } from '$lib/domains/shared/jobs/backgroundJobs.svelte';
@@ -202,7 +202,7 @@ class SyncTriageState {
         item.message = 'Nothing left to commit.';
         return;
       }
-      const res = await invokeClient.post<{ content: string }>('generate_ai_text_with_system', {
+      const res = await invoke<{ content: string }>('generate_ai_text_with_system', {
         systemMessage: TRIAGE_SYSTEM,
         userMessage: triagePrompt(syncAll.project(id)?.name ?? String(id), facts, item.answered),
         // Reasoning models spend most of the budget thinking (see AiTidy).

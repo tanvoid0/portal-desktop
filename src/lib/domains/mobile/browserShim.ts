@@ -35,6 +35,16 @@ const CONTROL_ERROR_MAX = 200;
 /** How long a failed `/control` open is not retried; see `Bridge.controlSend`. */
 const CONTROL_RETRY_MS = 1000;
 
+/** How long a call made while the dev app is down waits for it to come back. Bounded, so a
+ * click cannot take effect long after it was made, nor a poll pile up calls without end. */
+const HOLD_MS = 120_000;
+
+/** How often to look for a dev app that is down. It is on this PC, so no long backoff. */
+const FOLLOW_RETRY_MS = 2000;
+
+/** Set for the tab by {@link browseWithoutApp}. */
+const NO_APP_KEY = 'portal-browse-without-app';
+
 interface StoredConn {
   host: string;
   port: number;
@@ -88,6 +98,11 @@ function rpcError(status: number, body: string): string {
     // Not JSON: a proxy's HTML or plain text. Show it as is.
   }
   return body;
+}
+
+/** The dev server's own answer while the dev app is not running (`toDevDaemon` in vite.config.ts). */
+function devAppIsDown(headers: { get(name: string): string | null }): boolean {
+  return headers.get('x-portal-daemon') === 'down';
 }
 
 /** Mirrors Rust's `pair_error()`. */
@@ -187,6 +202,8 @@ class Bridge {
   private controlQueue: string[] = [];
   /** When a `/control` socket last closed without ever opening (its handshake failed); see `controlSend`. */
   private controlFailedAt = -Infinity;
+  /** Calls held by `untilLive`. */
+  private readonly held = new Set<() => void>();
 
   /** `transformCallback(response)` → `{event, id, payload}`, same shape the real Tauri
    * webview delivers to a `listen()` handler (see `connection.svelte.ts`'s `e.payload`). */
@@ -210,7 +227,26 @@ class Bridge {
   private setLive(live: boolean): void {
     if (live === this.live) return;
     this.live = live;
+    if (live) this.releaseHeld();
     this.emit('mobile://connection', this.status());
+  }
+
+  private releaseHeld(): void {
+    for (const release of [...this.held]) release();
+  }
+
+  /** Resolves once the daemon is back, or after `ms`. */
+  private untilLive(ms: number): Promise<void> {
+    if (this.live) return Promise.resolve();
+    return new Promise((resolve) => {
+      const release = () => {
+        clearTimeout(timer);
+        this.held.delete(release);
+        resolve();
+      };
+      const timer = setTimeout(release, ms);
+      this.held.add(release);
+    });
   }
 
   /** Stop the bridge and forget the connection — mirrors Rust's `Mobile::clear`. */
@@ -222,13 +258,16 @@ class Bridge {
     this.closeControl();
     this.caps = [];
     this.live = false;
+    this.releaseHeld();
     saveConn(null);
     this.emit('mobile://connection', this.status());
   }
 
-  /** A page the daemon takes as this PC: there is no token to pair for. */
-  follow(conn: StoredConn): void {
+  /** A page the daemon takes as this PC: there is no token to pair for. `up` is whether it
+   * answered just now. */
+  follow(conn: StoredConn, up: boolean): void {
     this.fixed = conn;
+    this.live = up;
     void this.run(conn, this.generation);
   }
 
@@ -263,7 +302,7 @@ class Bridge {
         if (gen !== this.generation) return;
         if (e instanceof Revoked) return this.clear();
         this.setLive(false);
-        delay = Math.min(delay * 2, 30_000);
+        delay = Math.min(delay * 2, this.fixed ? FOLLOW_RETRY_MS : 30_000);
         await new Promise((resolve) => setTimeout(resolve, delay));
         continue;
       }
@@ -271,7 +310,7 @@ class Bridge {
       const closedCleanly = await this.runSocket(conn, gen);
       if (gen !== this.generation) return;
       this.setLive(false);
-      delay = closedCleanly ? 1000 : Math.min(delay * 2, 30_000);
+      delay = closedCleanly ? 1000 : Math.min(delay * 2, this.fixed ? FOLLOW_RETRY_MS : 30_000);
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
@@ -428,7 +467,7 @@ class Bridge {
     return this.status();
   }
 
-  async forward(cmd: string, args: unknown): Promise<unknown> {
+  async forward(cmd: string, args: unknown, holdUntil = Date.now() + HOLD_MS): Promise<unknown> {
     const conn = this.fixed ?? loadConn();
     if (!conn) throw 'not connected to a Portal Desktop';
     let res: Response;
@@ -440,6 +479,13 @@ class Bridge {
       });
     } catch (e) {
       throw `cannot reach ${conn.host}:${conn.port}: ${String(e)}`;
+    }
+    if (this.fixed && devAppIsDown(res.headers) && Date.now() < holdUntil) {
+      // Answered by the dev server: the call never reached the app, so it is safe to send again.
+      this.setLive(false);
+      this.socket?.close();
+      await this.untilLive(holdUntil - Date.now());
+      return this.forward(cmd, args, holdUntil);
     }
     const body = await res.text();
     // Only clear when this request's token is still the connection's current one.
@@ -506,21 +552,29 @@ export let isBrowserClient = false;
 /** Plugin subscriptions have nothing behind them in a browser; refusing them only throws. */
 const PLUGIN_LISTENER = /^plugin:[\w-]+\|(register|remove)_?[lL]istener/;
 
-/** Whether the daemon behind this page's own origin takes it as this PC, so there is
- * nothing to pair: only the dev daemon does, reached through the dev server's forward
- * (vite.config.ts). The release daemon answers `local: false` to any page. */
-function daemonTakesPageAsLocal(): boolean {
-  if (!isMobileShell && import.meta.env.MODE !== 'development') return false;
+/** What is behind this page's own origin: `up`, a daemon that takes the page as this PC, so
+ * there is nothing to pair (only the dev daemon does, reached through the dev server's forward
+ * in vite.config.ts; the release daemon answers `local: false` to any page); `down`, the dev
+ * server with no dev app running yet; `none`, nothing that will ever answer it. */
+function daemonAtOrigin(): 'up' | 'down' | 'none' {
+  if (!isMobileShell && import.meta.env.MODE !== 'development') return 'none';
   // Synchronous on purpose: the internals must exist before anything else runs.
   try {
     const probe = new XMLHttpRequest();
     probe.open('GET', '/whoami', false);
     probe.send();
-    if (probe.status !== 200) return false;
-    return (JSON.parse(probe.responseText) as { local?: boolean }).local === true;
+    if (devAppIsDown({ get: (name) => probe.getResponseHeader(name) })) return 'down';
+    if (probe.status !== 200) return 'none';
+    return (JSON.parse(probe.responseText) as { local?: boolean }).local ? 'up' : 'none';
   } catch {
-    return false;
+    return 'none';
   }
+}
+
+/** Load the UI with nothing behind it, for this tab, until it is next loaded with the dev app up. */
+export function browseWithoutApp(): void {
+  sessionStorage.setItem(NO_APP_KEY, '1');
+  window.location.reload();
 }
 
 /** The desktop build opened in a plain browser with no daemon: there is no Rust behind it,
@@ -545,8 +599,8 @@ function installNoBackendStub(): void {
 }
 
 /** Installs `window.__TAURI_INTERNALS__` when nothing is there already — i.e. never on a
- * real Tauri runtime: the full shim in the thin-client build and on the dev server with a
- * daemon, the no-backend stub otherwise. Call once, as early as possible (before any
+ * real Tauri runtime: the full shim in the thin-client build and on the dev server (which
+ * waits for a dev app that is not up yet), the no-backend stub otherwise. Call once, as early as possible (before any
  * `invoke()`/`listen()` can fire). */
 export function installBrowserShim(): void {
   if (typeof window === 'undefined') return;
@@ -555,7 +609,9 @@ export function installBrowserShim(): void {
     __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown;
   };
   if (w.__TAURI_INTERNALS__) return;
-  const thisPc = daemonTakesPageAsLocal();
+  const daemon = daemonAtOrigin();
+  const thisPc =
+    daemon === 'up' || (daemon === 'down' && !isMobileShell && !sessionStorage.getItem(NO_APP_KEY));
   if (!isMobileShell && !thisPc) return installNoBackendStub();
   isBrowserClient = true;
 
@@ -563,7 +619,7 @@ export function installBrowserShim(): void {
   const saved = loadConn();
   if (thisPc) {
     const { hostname: host, port } = window.location;
-    bridge.follow({ host, port: Number(port), token: '', name: 'This PC' });
+    bridge.follow({ host, port: Number(port), token: '', name: 'This PC' }, daemon === 'up');
   } else if (saved) bridge.set(saved); // mirrors Rust's setup(): read connection.json, reconnect
 
   // `@tauri-apps/api/event`'s `_unlisten` calls this directly (ahead of the

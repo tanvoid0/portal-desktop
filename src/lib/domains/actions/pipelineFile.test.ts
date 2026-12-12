@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ read: vi.fn(), post: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: h.read }));
-vi.mock('$lib/utils/invokeClient', () => ({ invokeClient: { post: h.post } }));
+// One `invoke` now serves both the file read and the check, so the mock splits
+// them by command name.
+vi.mock('$lib/backend', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/backend')>()),
+  invoke: (command: string, args?: unknown) =>
+    command === 'coder_read_file' ? h.read(command, args) : h.post(command, args),
+}));
 
 import { loadPortalPipelineFile, reloadAndValidatePortalPipelineFile } from './pipelineFile';
 import { profileFromDirectory } from './profile';

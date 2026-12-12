@@ -1,7 +1,8 @@
 // GCP Provider implementation
 // Maps GCP/GKE (Kubernetes) backend to abstract cloud provider interface
 
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
+import { liveStream } from '$lib/backend/stream';
 import { BaseProvider } from '../base/BaseProvider';
 import type { ICluster, ICloudResource, ResourceEvent } from '../../core/types';
 import { ResourceType, CloudProviderType, ClusterStatus, ResourceStatus } from '../../core/types';
@@ -72,7 +73,7 @@ export class GCPProvider extends BaseProvider {
 
   async initialize(): Promise<void> {
     try {
-      await invokeClient.post('k8s_initialize_manager');
+      await invoke('k8s_initialize_manager');
     } catch (error) {
       console.error('Failed to initialize GCP provider:', error);
       throw error;
@@ -81,7 +82,7 @@ export class GCPProvider extends BaseProvider {
 
   async connect(clusterId: string): Promise<void> {
     try {
-      await invokeClient.post('k8s_connect_cluster', {
+      await invoke('k8s_connect_cluster', {
         clusterName: clusterId,
       });
       this.connected = true;
@@ -103,7 +104,7 @@ export class GCPProvider extends BaseProvider {
 
   async listClusters(): Promise<ICluster[]> {
     try {
-      const clusters = await invokeClient.post<KubernetesCluster[]>('k8s_load_clusters');
+      const clusters = await invoke<KubernetesCluster[]>('k8s_load_clusters');
       // Handle null/undefined response (can happen with localhost strategy or errors)
       if (!clusters || !Array.isArray(clusters)) {
         // In browser/localhost mode, this might be expected
@@ -135,77 +136,77 @@ export class GCPProvider extends BaseProvider {
     try {
       switch (type) {
         case ResourceType.POD:
-          const pods = await invokeClient.post<PodInfo[]>('k8s_list_pods', {
+          const pods = await invoke<PodInfo[]>('k8s_list_pods', {
             namespace,
           });
           if (!pods || !Array.isArray(pods)) return [];
           return pods.map((p) => this.mapToPod(p));
 
         case ResourceType.SERVICE:
-          const services = await invokeClient.post<ServiceInfo[]>('k8s_list_services', {
+          const services = await invoke<ServiceInfo[]>('k8s_list_services', {
             namespace,
           });
           if (!services || !Array.isArray(services)) return [];
           return services.map((s) => this.mapToService(s));
 
         case ResourceType.DEPLOYMENT:
-          const deployments = await invokeClient.post<DeploymentInfo[]>('k8s_list_deployments', {
+          const deployments = await invoke<DeploymentInfo[]>('k8s_list_deployments', {
             namespace,
           });
           if (!deployments || !Array.isArray(deployments)) return [];
           return deployments.map((d) => this.mapToDeployment(d));
 
         case ResourceType.STATEFULSET:
-          const statefulsets = await invokeClient.post<StatefulSetRow[]>('k8s_list_statefulsets', {
+          const statefulsets = await invoke<StatefulSetRow[]>('k8s_list_statefulsets', {
             namespace,
           });
           if (!statefulsets || !Array.isArray(statefulsets)) return [];
           return statefulsets.map((ss) => this.mapToStatefulSet(ss));
 
         case ResourceType.DAEMONSET:
-          const daemonsets = await invokeClient.post<DaemonSetRow[]>('k8s_list_daemonsets', {
+          const daemonsets = await invoke<DaemonSetRow[]>('k8s_list_daemonsets', {
             namespace,
           });
           if (!daemonsets || !Array.isArray(daemonsets)) return [];
           return daemonsets.map((ds) => this.mapToDaemonSet(ds));
 
         case ResourceType.JOB:
-          const jobs = await invokeClient.post<JobRow[]>('k8s_list_jobs', {
+          const jobs = await invoke<JobRow[]>('k8s_list_jobs', {
             namespace,
           });
           if (!jobs || !Array.isArray(jobs)) return [];
           return jobs.map((j) => this.mapToJob(j));
 
         case ResourceType.CRONJOB:
-          const cronjobs = await invokeClient.post<CronJobRow[]>('k8s_list_cronjobs', {
+          const cronjobs = await invoke<CronJobRow[]>('k8s_list_cronjobs', {
             namespace,
           });
           if (!cronjobs || !Array.isArray(cronjobs)) return [];
           return cronjobs.map((cj) => this.mapToCronJob(cj));
 
         case ResourceType.CONFIGMAP:
-          const configmaps = await invokeClient.post<ConfigMapRow[]>('k8s_list_configmaps', {
+          const configmaps = await invoke<ConfigMapRow[]>('k8s_list_configmaps', {
             namespace,
           });
           if (!configmaps || !Array.isArray(configmaps)) return [];
           return configmaps.map((cm) => this.mapToConfigMap(cm));
 
         case ResourceType.SECRET:
-          const secrets = await invokeClient.post<SecretRow[]>('k8s_list_secrets', {
+          const secrets = await invoke<SecretRow[]>('k8s_list_secrets', {
             namespace,
           });
           if (!secrets || !Array.isArray(secrets)) return [];
           return secrets.map((s) => this.mapToSecret(s));
 
         case ResourceType.INGRESS:
-          const ingresses = await invokeClient.post<IngressRow[]>('k8s_list_ingresses', {
+          const ingresses = await invoke<IngressRow[]>('k8s_list_ingresses', {
             namespace,
           });
           if (!ingresses || !Array.isArray(ingresses)) return [];
           return ingresses.map((i) => this.mapToIngress(i));
 
         case ResourceType.NAMESPACE:
-          const namespaces = await invokeClient.post<NamespaceInfo[]>('k8s_list_namespaces');
+          const namespaces = await invoke<NamespaceInfo[]>('k8s_list_namespaces');
           if (!namespaces || !Array.isArray(namespaces)) return [];
           return namespaces.map((n) => this.mapToNamespace(n));
 
@@ -237,7 +238,7 @@ export class GCPProvider extends BaseProvider {
 
   async listNamespaces(): Promise<string[]> {
     try {
-      const namespaces = await invokeClient.post<NamespaceInfo[]>('k8s_list_namespaces');
+      const namespaces = await invoke<NamespaceInfo[]>('k8s_list_namespaces');
       if (!namespaces || !Array.isArray(namespaces)) return [];
       return namespaces.map((n) => n.name);
     } catch (error) {
@@ -299,7 +300,7 @@ export class GCPProvider extends BaseProvider {
       try {
         // For non-streaming logs (follow: false), use regular post
         if (!follow) {
-          return await invokeClient.post<string>('k8s_get_pod_logs', {
+          return await invoke<string>('k8s_get_pod_logs', {
             namespace: data.namespace,
             podName: data.name,
             container: container || null,
@@ -310,12 +311,12 @@ export class GCPProvider extends BaseProvider {
 
         // For streaming logs (follow: true), use live method
         // Note: Backend needs to emit events with pattern: k8s_get_pod_logs:stream:{streamId}
-        // TODO: Implement streaming logs using invokeClient.live when backend supports it
+        // TODO: Implement streaming logs using liveStream when the backend supports it
         // For now, fall back to non-streaming
         console.warn(
           'Streaming logs (follow: true) not yet implemented, falling back to non-streaming'
         );
-        return await invokeClient.post<string>('k8s_get_pod_logs', {
+        return await invoke<string>('k8s_get_pod_logs', {
           namespace: data.namespace,
           podName: data.name,
           container: container || null,
@@ -345,9 +346,9 @@ export class GCPProvider extends BaseProvider {
       container?: string,
       tailLines?: number
     ): Promise<() => void> => {
-      // Use invokeClient.live for streaming logs
+      // `liveStream` from `$lib/backend/stream` — see its note: nothing emits these events yet.
       // Backend should emit events: k8s_get_pod_logs:stream:{streamId}
-      return await invokeClient.live<string>('k8s_get_pod_logs', {
+      return await liveStream<string>('k8s_get_pod_logs', {
         data: {
           namespace: data.namespace,
           podName: data.name,
@@ -362,7 +363,7 @@ export class GCPProvider extends BaseProvider {
 
     resource.exec = async (command: string[]) => {
       try {
-        return await invokeClient.post<string>('k8s_exec_pod', {
+        return await invoke<string>('k8s_exec_pod', {
           namespace: data.namespace,
           podName: data.name,
           container: null,
@@ -376,7 +377,7 @@ export class GCPProvider extends BaseProvider {
 
     resource.delete = async () => {
       try {
-        await invokeClient.post('k8s_delete_pod', {
+        await invoke('k8s_delete_pod', {
           namespace: data.namespace,
           podName: data.name,
         });
@@ -433,7 +434,7 @@ export class GCPProvider extends BaseProvider {
     // Add optional methods
     resource.scale = async (replicas: number) => {
       try {
-        await invokeClient.post('k8s_scale_deployment', {
+        await invoke('k8s_scale_deployment', {
           namespace: data.namespace,
           deploymentName: data.name,
           replicas: replicas,

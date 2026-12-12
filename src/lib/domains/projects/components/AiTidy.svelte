@@ -13,7 +13,7 @@
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import Sparkles from '~icons/fa6-solid/wand-magic-sparkles';
   import Square from '~icons/fa6-solid/stop';
-  import { invokeClient } from '$lib/utils/invokeClient';
+  import { invoke } from '$lib/backend';
   import { confirmAction } from '$lib/utils/confirm';
   import { toast } from '$lib/utils/toast';
   import { logger } from '$lib/domains/shared/services/logger';
@@ -49,7 +49,7 @@
   let applying = $state(false);
 
   async function askBatch(rows: TidyRow[]): Promise<TidySuggestion[]> {
-    const res = await invokeClient.post<{ content: string }>('generate_ai_text_with_system', {
+    const res = await invoke<{ content: string }>('generate_ai_text_with_system', {
       systemMessage: TIDY_SYSTEM,
       userMessage: buildFacts(rows),
       // Reasoning models spend most of the budget thinking; a small cap leaves
@@ -68,7 +68,7 @@
     done = 0;
     skipped = 0;
     try {
-      const all = (await invokeClient.post<TidyRow[]>('get_all_projects')) ?? [];
+      const all = (await invoke<TidyRow[]>('get_all_projects')) ?? [];
       const todo = all.filter((r) => !r.triage_decision);
       total = todo.length;
       const names = new Map(todo.map((r) => [r.id, r.name]));

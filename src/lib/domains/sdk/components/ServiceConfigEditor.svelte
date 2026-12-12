@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '$lib/backend';
   import { Dialog, DialogContent, DialogHeader, DialogTitle } from '$lib/components/ui/dialog';
   import ServiceConfigFilesTab from './ServiceConfigFilesTab.svelte';
   import ServiceConfigEnvTab from './ServiceConfigEnvTab.svelte';

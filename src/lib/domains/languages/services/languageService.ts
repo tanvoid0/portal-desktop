@@ -2,7 +2,7 @@
  * Language Service - Frontend service for language configuration
  */
 
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared';
 import type { Language, LanguageGroup, SuggestedLanguage } from '../types';
 
@@ -25,7 +25,7 @@ export class LanguageService {
   async getAllLanguages(): Promise<Language[]> {
     try {
       this.log.info('Getting all languages');
-      const languages = await invokeClient.post<Language[]>('get_all_languages');
+      const languages = await invoke<Language[]>('get_all_languages');
       const safeLanguages = languages ?? [];
       this.log.info('Languages retrieved', { count: safeLanguages.length });
       return safeLanguages;
@@ -41,7 +41,7 @@ export class LanguageService {
   async getSuggestedLanguages(): Promise<LanguageGroup[]> {
     try {
       this.log.info('Getting suggested languages');
-      const groups = await invokeClient.post<LanguageGroup[]>('get_suggested_languages');
+      const groups = await invoke<LanguageGroup[]>('get_suggested_languages');
       const safeGroups = groups ?? [];
       this.log.info('Suggested languages retrieved', {
         count: safeGroups.length,
@@ -64,7 +64,7 @@ export class LanguageService {
   ): Promise<Language> {
     try {
       this.log.info('Creating language', { name });
-      const language = await invokeClient.post<Language>('create_language', {
+      const language = await invoke<Language>('create_language', {
         name,
         icon,
         iconType, // Tauri v2 converts camelCase to snake_case automatically
@@ -93,7 +93,7 @@ export class LanguageService {
   ): Promise<Language> {
     try {
       this.log.info('Updating language', { id });
-      const language = await invokeClient.post<Language>('update_language', {
+      const language = await invoke<Language>('update_language', {
         id,
         name,
         icon,
@@ -149,7 +149,7 @@ export class LanguageService {
   async deleteLanguage(id: number): Promise<void> {
     try {
       this.log.info('Deleting language', { id });
-      await invokeClient.post('delete_language', { id });
+      await invoke('delete_language', { id });
       this.log.info('Language deleted successfully', { id });
     } catch (error) {
       this.log.error('Failed to delete language', { error });

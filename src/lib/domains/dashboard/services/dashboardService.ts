@@ -1,4 +1,4 @@
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import { cache } from '$lib/domains/shared/services/cache';
 import type { Project } from '$lib/domains/projects/types';
 
@@ -56,7 +56,7 @@ const EMPTY_OVERVIEW: DashboardOverview = {
 /** Pure fetch for TanStack Query — no manual cache layer. */
 export async function fetchDashboardOverview(): Promise<DashboardOverview> {
   try {
-    const overview = await invokeClient.post<DashboardOverview>('get_dashboard_overview');
+    const overview = await invoke<DashboardOverview>('get_dashboard_overview');
     return overview ?? EMPTY_OVERVIEW;
   } catch {
     return EMPTY_OVERVIEW;

@@ -4,7 +4,12 @@ const registry = vi.hoisted(() => ({
   frameworks: vi.fn((): { name: string }[] => []),
   packageManagers: vi.fn((): { name: string }[] => []),
 }));
-vi.mock('$lib/utils/invokeClient', () => ({ invokeClient: { post: vi.fn() } }));
+// Only `invoke` is replaced: other modules in this graph import `hasBackend` and
+// friends from `$lib/backend`, which a wholesale mock would remove.
+vi.mock('$lib/backend', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/backend')>()),
+  invoke: vi.fn(),
+}));
 vi.mock('$lib/domains/projects/utils/iconRegistry', () => ({
   projectIconRegistry: {
     resolveFrameworks: registry.frameworks,

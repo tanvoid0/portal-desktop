@@ -2,8 +2,7 @@
 // Uses Svelte stores for reactive state
 
 import { writable, derived, get } from 'svelte/store';
-import { listen } from '@tauri-apps/api/event';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, listen } from '$lib/backend';
 import type { ICluster, ICloudResource } from '../core/types';
 import { CloudProviderType, ResourceType } from '../core/types';
 import { CloudServiceFactory } from '../services/cloudServiceFactory';

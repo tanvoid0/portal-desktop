@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { page } from '$app/state';
-  import { invokeClient } from '$lib/utils/invokeClient';
+  import { invoke } from '$lib/backend';
   import {
     sdkConfigService,
     type ProcessedSDKConfig,
@@ -95,9 +95,9 @@
       }
 
       const [installedRes, availableRes, currentRes] = await Promise.allSettled([
-        invokeClient.post<string[]>('get_manager_installed_versions', { managerName: manager.id }),
-        invokeClient.post<string[]>('get_manager_available_versions', { managerName: manager.id }),
-        invokeClient.post<string | null>('get_manager_current_version', {
+        invoke<string[]>('get_manager_installed_versions', { managerName: manager.id }),
+        invoke<string[]>('get_manager_available_versions', { managerName: manager.id }),
+        invoke<string | null>('get_manager_current_version', {
           managerName: manager.id,
         }),
       ]);
@@ -176,7 +176,7 @@
     version.error = undefined;
 
     try {
-      await invokeClient.post<string>('install_version_via_manager', {
+      await invoke<string>('install_version_via_manager', {
         managerName: manager.id,
         version: version.version,
       });
@@ -202,7 +202,7 @@
     }
 
     try {
-      await invokeClient.post<string>('switch_version_via_manager', {
+      await invoke<string>('switch_version_via_manager', {
         managerName: manager.id,
         version: version.version,
       });
@@ -231,7 +231,7 @@
     if (!confirmed) return;
 
     try {
-      await invokeClient.post<string>('uninstall_version_via_manager', {
+      await invoke<string>('uninstall_version_via_manager', {
         managerName: manager.id,
         version: version.version,
       });

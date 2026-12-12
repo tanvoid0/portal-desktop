@@ -5,7 +5,7 @@
  * Backend processes configs and returns formatted data.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 import { logger } from '../../shared';
 
 export interface ProcessedSDKConfig {

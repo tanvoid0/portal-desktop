@@ -2,7 +2,7 @@
  * Project service for managing projects
  */
 
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import type {
   Project,
   CreateProjectRequest,
@@ -37,7 +37,7 @@ function invalidateProjectCaches(id: string): void {
   invalidateDashboardOverview(queryClient);
 }
 
-// InvokeClient is used for all backend calls
+// Backend calls go through `invoke` from `$lib/backend`.
 
 /**
  * Extract context string from project information
@@ -134,10 +134,7 @@ class ProjectService {
       });
 
       const project = normalizeProject(
-        (await invokeClient.post<unknown>('create_project', invokeParams)) as Record<
-          string,
-          unknown
-        >
+        (await invoke<unknown>('create_project', invokeParams)) as Record<string, unknown>
       );
 
       invalidateProjectCaches(String(project.id));
@@ -162,7 +159,7 @@ class ProjectService {
       log.info('Updating project', { id, updates });
 
       const project = normalizeProject(
-        (await invokeClient.post<unknown>(
+        (await invoke<unknown>(
           'update_project',
           toProjectInvokePayload({
             id: parseInt(id, 10),
@@ -197,7 +194,7 @@ class ProjectService {
 
       log.info('Deleting project', { id: projectId });
 
-      await invokeClient.post('delete_project', { id: projectId });
+      await invoke('delete_project', { id: projectId });
 
       invalidateProjectCaches(id);
 
@@ -245,7 +242,7 @@ class ProjectService {
       projectUi.setActiveProject(id);
       projectStore.setActiveProject(id);
 
-      await invokeClient.post('open_project', { id: projectId });
+      await invoke('open_project', { id: projectId });
 
       log.info('Project opened successfully', { id });
     } catch (error) {
@@ -268,7 +265,7 @@ class ProjectService {
         return cached;
       }
 
-      const stats = await invokeClient.post<ProjectStats>('get_project_stats');
+      const stats = await invoke<ProjectStats>('get_project_stats');
 
       // Cache for 5 minutes
       cache.set('project_stats', stats, 5 * 60 * 1000);
@@ -288,7 +285,7 @@ class ProjectService {
       log.info('Refreshing project metadata', { id });
 
       const result = normalizeProject(
-        (await invokeClient.post<unknown>('refresh_project_metadata', {
+        (await invoke<unknown>('refresh_project_metadata', {
           id: parseInt(id, 10),
         })) as Record<string, unknown>
       );
@@ -316,7 +313,7 @@ class ProjectService {
     try {
       log.info('Opening project in explorer', { path });
 
-      await invokeClient.post('open_project_in_explorer', { path });
+      await invoke('open_project_in_explorer', { path });
 
       log.info('Project opened in explorer successfully', { path });
     } catch (error) {

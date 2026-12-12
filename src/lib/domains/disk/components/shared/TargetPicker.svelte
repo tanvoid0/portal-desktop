@@ -6,7 +6,7 @@
 -->
 
 <script lang="ts">
-  import { open } from '@tauri-apps/plugin-dialog';
+  import { open } from '$lib/backend/host';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import FolderOpen from '~icons/fa6-solid/folder-open';

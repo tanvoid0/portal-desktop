@@ -4,7 +4,7 @@
  * TypeScript service for interacting with package managers via Tauri commands
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 
 export interface Package {
   id: string;

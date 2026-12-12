@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 import { isTauriEnvironment } from '$lib/utils/tauri';
 import type { EnvApplyResult, EnvChange, EnvPermissions, EnvVariable } from '../types';
 

@@ -1,4 +1,4 @@
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 import type { MoveSummary } from '$lib/domains/projects/generated/MoveSummary';
 import type { PreflightResult } from '$lib/domains/projects/generated/PreflightResult';
 
@@ -36,7 +36,7 @@ export async function preflightProjectMove(
   dest: string,
   includeRegenerable: boolean
 ): Promise<PreflightResult> {
-  return invokeClient.post<PreflightResult>('preflight_project_move', {
+  return invoke<PreflightResult>('preflight_project_move', {
     id,
     dest,
     includeRegenerable,
@@ -49,7 +49,7 @@ export async function startProjectMove(
   includeRegenerable: boolean,
   acknowledgedWarnings: boolean
 ): Promise<MoveSummary> {
-  return invokeClient.post<MoveSummary>('start_project_move', {
+  return invoke<MoveSummary>('start_project_move', {
     id,
     dest,
     includeRegenerable,
@@ -58,26 +58,26 @@ export async function startProjectMove(
 }
 
 export async function cancelProjectMove(id: string): Promise<void> {
-  await invokeClient.post<void>('cancel_project_move', { id });
+  await invoke<void>('cancel_project_move', { id });
 }
 
 export async function listProjectMoves(): Promise<MoveSummary[]> {
-  return invokeClient.post<MoveSummary[]>('list_project_moves');
+  return invoke<MoveSummary[]>('list_project_moves');
 }
 
 export async function resolveInterruptedMove(
   id: string,
   action: 'resume' | 'finish' | 'rollback'
 ): Promise<MoveSummary | null> {
-  return invokeClient.post<MoveSummary | null>('resolve_interrupted_move', { id, action });
+  return invoke<MoveSummary | null>('resolve_interrupted_move', { id, action });
 }
 
 export async function endPortProcess(port: number, pid: number, startTime: number): Promise<void> {
-  await invokeClient.post<void>('end_port_process', { port, pid, startTime });
+  await invoke<void>('end_port_process', { port, pid, startTime });
 }
 
 export async function removeMovedSource(id: string): Promise<void> {
-  await invokeClient.post<void>('remove_moved_source', { id });
+  await invoke<void>('remove_moved_source', { id });
 }
 
 export type { MoveSummary, PreflightResult };

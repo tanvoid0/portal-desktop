@@ -12,7 +12,7 @@ import { threadStore } from '$lib/domains/threads/state/threadStore.svelte';
 import type { AgentEvent, AgentEventSeq, AgentSessionDetail } from '../generated';
 import { queryClient } from '$lib/domains/shared/query/queryClient';
 import { queryKeys } from '$lib/domains/shared/query/keys';
-import type { UnlistenFn } from '@tauri-apps/api/event';
+import type { UnlistenFn } from '$lib/backend';
 
 type DeltaEvent = Extract<AgentEvent, { type: 'text_delta' } | { type: 'thinking_delta' }>;
 

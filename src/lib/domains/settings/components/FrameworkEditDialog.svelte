@@ -7,7 +7,7 @@
   import Upload from '~icons/fa6-solid/upload';
   import X from '~icons/fa6-solid/xmark';
   import Icon from '@iconify/svelte';
-  import { open as openFilePicker } from '@tauri-apps/plugin-dialog';
+  import { open as openFilePicker } from '$lib/backend/host';
   import { toast } from '$lib/utils/toast';
   import { ideService, type Framework } from '$lib/domains/ide';
 

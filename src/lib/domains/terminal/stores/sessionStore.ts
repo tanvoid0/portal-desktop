@@ -4,7 +4,7 @@
  */
 
 import { get, writable } from 'svelte/store';
-import { invokeClient } from '$lib/utils/invokeClient';
+import { invoke } from '$lib/backend';
 
 export interface TerminalSession {
   tab_id: string;
@@ -50,9 +50,7 @@ function createSessionStore() {
 
     saveSession: async (session: TerminalSession) => {
       try {
-        await invokeClient.request('save_terminal_session', {
-          data: { session },
-        });
+        await invoke('save_terminal_session', { session });
         update((state) => ({
           ...state,
           sessions: {
@@ -68,10 +66,9 @@ function createSessionStore() {
 
     loadSession: async (tabId: string): Promise<TerminalSession | null> => {
       try {
-        const session = await invokeClient.request<Record<string, unknown> | null>(
-          'load_terminal_session',
-          { data: { tabId } }
-        );
+        const session = await invoke<Record<string, unknown> | null>('load_terminal_session', {
+          tabId,
+        });
         if (session) {
           const normalized = fromInvokeSession(session);
           update((state) => ({
@@ -94,9 +91,7 @@ function createSessionStore() {
 
     deleteSession: async (tabId: string) => {
       try {
-        await invokeClient.request('delete_terminal_session', {
-          data: { tabId },
-        });
+        await invoke('delete_terminal_session', { tabId });
         update((state) => {
           const newSessions = { ...state.sessions };
           delete newSessions[tabId];
@@ -114,7 +109,7 @@ function createSessionStore() {
 
     listSessions: async (): Promise<string[]> => {
       try {
-        const tabIds = await invokeClient.request<string[]>('list_terminal_sessions');
+        const tabIds = await invoke<string[]>('list_terminal_sessions');
         return tabIds;
       } catch (error) {
         console.error('Failed to list sessions:', error);
@@ -124,7 +119,7 @@ function createSessionStore() {
 
     clearAllSessions: async () => {
       try {
-        await invokeClient.request('clear_all_sessions');
+        await invoke('clear_all_sessions');
         update((state) => ({
           ...state,
           sessions: {},

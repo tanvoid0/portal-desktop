@@ -2,7 +2,7 @@
  * n8n workflow catalog + trigger adapter.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 import type { Project } from '$lib/domains/projects/types';
 import { getProjectFramework, getProjectPackageManager } from '$lib/domains/projects/utils/display';
 import { resolvePackageManagerName } from '../profile';

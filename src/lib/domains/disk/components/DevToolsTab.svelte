@@ -36,9 +36,8 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { invoke } from '@tauri-apps/api/core';
-  import { listen } from '@tauri-apps/api/event';
-  import { open } from '@tauri-apps/plugin-dialog';
+  import { invoke, listen } from '$lib/backend';
+  import { open } from '$lib/backend/host';
   import type { Location } from '../types';
   import { fmtBytes } from '../utils';
   import { actionLabel, isSelectable, planClean } from '../devCleanPlan';

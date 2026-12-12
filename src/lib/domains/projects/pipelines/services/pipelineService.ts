@@ -2,7 +2,7 @@
  * Pipeline Service - Frontend business logic for pipeline management
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared';
 import type {
   Pipeline,
@@ -189,40 +189,12 @@ export class PipelineService {
     }
   }
 
-  /**
-   * Duplicate a pipeline
-   */
-  async duplicatePipeline(pipelineId: string, newName: string): Promise<Pipeline> {
-    try {
-      log.info('Duplicating pipeline', { pipelineId, newName });
-      const pipeline = await invoke<Pipeline>('duplicate_pipeline', {
-        pipelineId,
-        newName,
-      });
-      log.info('Pipeline duplicated', {
-        originalId: pipelineId,
-        newId: pipeline.id,
-      });
-      return pipeline;
-    } catch (error) {
-      log.error('Failed to duplicate pipeline', { error });
-      throw error;
-    }
-  }
-
-  /**
-   * Enable or disable a pipeline
-   */
-  async setPipelineEnabled(pipelineId: string, enabled: boolean): Promise<void> {
-    try {
-      log.info('Setting pipeline enabled state', { pipelineId, enabled });
-      await invoke('set_pipeline_enabled', { pipelineId, enabled });
-      log.info('Pipeline enabled state updated', { pipelineId, enabled });
-    } catch (error) {
-      log.error('Failed to set pipeline enabled state', { error });
-      throw error;
-    }
-  }
+  // `duplicatePipeline` and `setPipelineEnabled` were here. They called
+  // `duplicate_pipeline` and `set_pipeline_enabled`, which no build has ever
+  // registered — nor were they in `generate_handler!` — so both calls could only
+  // ever have failed. Nothing called either method. Found by typing `invoke` on
+  // the generated command list (ADR-0001 step 4); write the Rust commands first
+  // if the features are wanted.
 }
 
 export const pipelineService = PipelineService.getInstance();

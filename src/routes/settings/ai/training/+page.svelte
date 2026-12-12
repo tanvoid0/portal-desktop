@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import TrainingDataViewer from '$lib/domains/ai/components/training/TrainingDataViewer.svelte';
   import { toastActions } from '$lib/utils/toast';
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '$lib/backend';
   import type { TrainingData } from '$lib/domains/ai/types/index.js';
 
   let trainingData = $state<TrainingData[]>([]);

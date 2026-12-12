@@ -3,7 +3,7 @@
  * terminals. Only the hub's own desktop webview may: a browser or phone client sees the same
  * `host_requested` frames, but has no terminals to run in. The first answer wins in the hub.
  */
-import type { UnlistenFn } from '@tauri-apps/api/event';
+import type { UnlistenFn } from '$lib/backend';
 import { threadApi } from '$lib/domains/threads/api/threadApi';
 import type { ThreadEventFrame } from '$lib/domains/threads/generated';
 import { isBrowserClient } from '$lib/domains/mobile/browserShim';

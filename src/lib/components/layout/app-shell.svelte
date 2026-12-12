@@ -19,10 +19,11 @@
   import UpdatePrompt from '$lib/domains/updates/components/UpdatePrompt.svelte';
   import PairRequestGate from '$lib/domains/devices/components/PairRequestGate.svelte';
   import VaultGate from '$lib/domains/credentials/components/VaultGate.svelte';
+  import DaemonPortNotice from '$lib/domains/devices/components/DaemonPortNotice.svelte';
   import { vaultGate } from '$lib/domains/credentials/state/vault.svelte';
   import { runStartupUpdateCheck } from '$lib/domains/updates/services/startupUpdate';
   import { getCurrentVersion } from '$lib/domains/updates/services/updateService';
-  import { getIdentifier } from '@tauri-apps/api/app';
+  import { getIdentifier } from '$lib/backend/host';
   import DeviceAuthGuard from '$lib/components/DeviceAuthGuard.svelte';
   import AppTopBar from './app-top-bar.svelte';
   import BackgroundJobsTray from './BackgroundJobsTray.svelte';
@@ -265,6 +266,9 @@
 
     <!-- Vault setup/unlock gate -->
     <VaultGate />
+
+    <!-- Says so on screen when the daemon port was taken -->
+    <DaemonPortNotice />
 
     <!-- Phone pairing request: Allow / Deny right here -->
     <PairRequestGate />

@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { page } from '$app/state';
-  import { invokeClient } from '$lib/utils/invokeClient';
+  import { invoke } from '$lib/backend';
   import {
     sdkConfigService,
     type ProcessedSDKConfig,
@@ -83,7 +83,7 @@
 
     loadingStatus = true;
     try {
-      const status = await invokeClient.post<{
+      const status = await invoke<{
         running: boolean;
         pid?: number;
         port?: number;
@@ -135,11 +135,11 @@
 
     try {
       if (wasRunning) {
-        await invokeClient.post<string>('stop_service', {
+        await invoke<string>('stop_service', {
           sdkType: sdkConfig.id,
         });
       } else {
-        await invokeClient.post<string>('start_service', {
+        await invoke<string>('start_service', {
           sdkType: sdkConfig.id,
         });
       }

@@ -1,5 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { invoke, listen, setCapabilitySource, type UnlistenFn } from '$lib/backend';
 
 export interface MobileStatus {
   connected: boolean;
@@ -59,3 +58,18 @@ class MobileConnection {
 }
 
 export const mobileConnection = new MobileConnection();
+
+/**
+ * What `backend.can()` reads to decide whether a command is within this
+ * caller's reach: the capabilities the paired desktop granted (its `/whoami`,
+ * which `mobile_status` carries), or `null` while this is not a paired client —
+ * the desktop window and the Android shell's own commands are unrestricted,
+ * the convention Rust's `Caller::local()` uses.
+ *
+ * Registered rather than imported so `$lib/backend` depends on nothing of the
+ * app's. Reads `$state`, so a `$derived` over `can()` stays reactive.
+ */
+setCapabilitySource(() => {
+  const status = mobileConnection.status;
+  return status?.connected ? status.caps : null;
+});

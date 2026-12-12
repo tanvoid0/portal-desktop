@@ -11,6 +11,7 @@
   import { parsePairUrl } from '$lib/domains/mobile/pairUrl';
   import { getErrorMessage } from '$lib/utils/errorMessage';
   import { isBrowserClient } from '$lib/domains/mobile/browserShim';
+  import { barcodeScannerPlugin } from '$lib/backend/host';
 
   const DEFAULT_PORT = 18420;
   // How long discovery keeps re-probing before it gives up and shows the empty state,
@@ -113,7 +114,7 @@
   async function scan() {
     error = null;
     try {
-      const { scan: scanQr, Format } = await import('@tauri-apps/plugin-barcode-scanner');
+      const { scan: scanQr, Format } = await barcodeScannerPlugin();
       const res = await scanQr({ formats: [Format.QRCode] });
       const parsed = parsePairUrl(res.content);
       if (!parsed) {

@@ -1,5 +1,4 @@
-import { invokeClient } from '$lib/utils/invokeClient';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { invoke, listen, type UnlistenFn } from '$lib/backend';
 import type {
   ThreadDeltaFrame,
   ThreadEventFrame,
@@ -18,16 +17,16 @@ export interface ThreadHeartbeatFrame {
 /** Read side of the thread log (`coder_thread_*`); every provider's threads, one cap. Writes are S4. */
 export const threadApi = {
   list(): Promise<ThreadSummary[]> {
-    return invokeClient.post<ThreadSummary[]>('coder_thread_list');
+    return invoke<ThreadSummary[]>('coder_thread_list');
   },
 
   /** `null`: no such thread. */
   snapshot(threadId: string): Promise<ThreadSnapshot | null> {
-    return invokeClient.post<ThreadSnapshot | null>('coder_thread_snapshot', { threadId });
+    return invoke<ThreadSnapshot | null>('coder_thread_snapshot', { threadId });
   },
 
   eventsSince(threadId: string, seq: number): Promise<ThreadEventsPage> {
-    return invokeClient.post<ThreadEventsPage>('coder_thread_events_since', { threadId, seq });
+    return invoke<ThreadEventsPage>('coder_thread_events_since', { threadId, seq });
   },
 
   onEvent(cb: (f: ThreadEventFrame) => void): Promise<UnlistenFn> {

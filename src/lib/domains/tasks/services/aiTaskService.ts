@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 import { AI_PROVIDER_SETTINGS_PATH } from '$lib/config/ai-nav';
 
 export type ProviderType = 'AgentPlatform';

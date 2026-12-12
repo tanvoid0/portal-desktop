@@ -3,7 +3,7 @@
  * downloads). Features register what they start; `BackgroundJobsTray` renders it
  * above every page so progress stays visible while you navigate.
  */
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '$lib/backend';
 import { getRunningRuns, onRunUpdates } from '$lib/domains/actions/runsService';
 import { stopRun } from '$lib/domains/actions/runActions';
 import type { RunSummary } from '$lib/domains/actions/types';

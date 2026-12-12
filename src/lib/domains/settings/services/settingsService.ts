@@ -2,7 +2,7 @@
  * Settings Service - Frontend business logic for settings management
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared';
 import type {
   AppSettings,

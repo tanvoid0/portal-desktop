@@ -19,7 +19,7 @@ pnpm release:install  # build the release and install it over the per-user insta
 
 Rust: `cargo check` / `cargo test` / `cargo clippy` from `src-tauri/`.
 
-A browser on `localhost:1420` is the desktop UI on the dev daemon's data while that daemon is up (forwarded by `vite.config.ts`, other devices refused). The dev daemon (debug builds only; the installed release never does) takes any page served from `localhost` / `127.0.0.1`, whatever its port, as this PC, so there is no token. Tauri plugin features such as the folder picker stay desktop-only. With no dev daemon the browser shows an empty preview.
+A browser on `localhost:1420` is the desktop UI on the dev daemon's data while that daemon is up (forwarded by `vite.config.ts`, other devices refused). The dev daemon (debug builds only; the installed release never does) takes any page served from `localhost` / `127.0.0.1`, whatever its port, as this PC, so there is no token. Tauri plugin features such as the folder picker stay desktop-only. With no dev daemon the browser shows a waiting screen and opens by itself once `pnpm tauri:dev` is up (`dev-app-gate.svelte`); "Look around without data" there gives the empty preview. If the daemon restarts mid-session, calls that never reached it wait up to two minutes for it and are sent again (`browserShim.ts`), so a page never sees the gap.
 
 **Before calling frontend work done: `pnpm check && pnpm lint`.** Both must pass.
 

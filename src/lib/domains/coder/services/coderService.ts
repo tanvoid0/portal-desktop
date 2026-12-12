@@ -1,7 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, listen, type UnlistenFn } from '$lib/backend';
 import { generateId } from '$lib/domains/shared/utils';
-import { invokeClient } from '$lib/utils/invokeClient';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { ContextUsage, LlmUsage } from '$lib/domains/ai/types/index.js';
 import type { RevertResult } from '../generated';
 import type {
@@ -251,7 +249,7 @@ export class CoderService {
    * workspace) and returns the absolute path the prompt names it by.
    */
   async saveAttachment(file: File): Promise<string> {
-    return invokeClient.post<string>('coder_save_attachment', {
+    return invoke<string>('coder_save_attachment', {
       name: file.name,
       dataBase64: await readBase64(file),
     });

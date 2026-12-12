@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('$lib/utils/invokeClient', () => ({ invokeClient: { post: vi.fn() } }));
+// Only `invoke` is replaced: other modules in this graph import `hasBackend` and
+// friends from `$lib/backend`, which a wholesale mock would remove.
+vi.mock('$lib/backend', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/backend')>()),
+  invoke: vi.fn(),
+}));
 
 import { releaseRisk } from './releaseGuard';
 import { resolveCatalogFromFileContent } from './resolver';
