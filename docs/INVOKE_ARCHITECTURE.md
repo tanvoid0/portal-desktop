@@ -54,6 +54,45 @@ backend gets one waiting screen
 ([`dev-app-gate.svelte`](../src/lib/components/layout/dev-app-gate.svelte)), not
 a `[]` that looks like real data.
 
+### How a caller proves itself
+
+A port says where an instance is, never who may use it. Each running backend
+mints a secret at start and writes it, with its port, pid and identifier, to
+`daemon.json` in its own config directory —
+[`src-tauri/src/daemon/instance.rs`](../src-tauri/src/daemon/instance.rs) is the
+writer, and on Windows that is
+`%APPDATA%\com.tanvoid0.portal-desktop\daemon.json` for the installed release
+and `...-desktop.dev\` for a debug build.
+
+| Caller                          | What it sends                                                          |
+| ------------------------------- | ---------------------------------------------------------------------- |
+| A program on this PC            | `X-Portal-Secret`, read from that instance's `daemon.json`             |
+| Portal's page on the dev server | Nothing; Vite's proxy adds the secret to its own page's calls          |
+| A paired phone or browser       | Its pairing token: `Authorization: Bearer`, or a socket's first frame  |
+| Anything else                   | Only `/health` and `/pair/request` — being on localhost grants nothing |
+
+A client reads the file, checks the pid is alive and that `/health` names the
+same instance (a crash leaves the file behind, and its port may since have
+become someone else's), and then sends the secret.
+[`scripts/portal-daemon.mjs`](../scripts/portal-daemon.mjs) is that lookup for
+this repo's scripts (`pnpm portal:ensure` and the QA harness use it); the Portal
+MCP, which lives outside this repo, carries its own copy in `findPortal`.
+
+**The installed release still accepts a native caller that sends no secret**, and
+logs each one once per run (`no-secret caller, still allowed (ADR-0001 L2)` in
+the app log). That is deliberate: the Portal MCP and every script reach the
+release that way today, and a release older than `daemon.json` has no secret to
+offer at all. When a week of normal use logs none, `guard`'s `native_pass`
+argument becomes a plain `false` and the pass is gone. A debug build never had
+it: everything that talks to a dev backend is ours and sends the secret.
+
+A pairing token rides the **first WebSocket frame** on `/events` and `/control`
+— `{"t":"auth","token":"…"}` — because a URL ends up in `Referer`, in a proxy's
+log and in any request line someone records. Such a handshake upgrades as
+`Anon`, which holds no capability, and is closed with `unauthenticated` unless
+the frame names a live token within ten seconds. `?token=` is still accepted
+until the Android app has shipped the frame; nothing the UI builds uses it.
+
 ### The backend with no window (`pnpm dev:web`)
 
 The browser does not need the desktop window at all. `pnpm dev:web` passes

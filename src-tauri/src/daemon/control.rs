@@ -1,5 +1,6 @@
-//! `GET /control` — the thin clients' live socket (Android's, and a browser's
-//! over `?token=`): a `hello` frame on connect, then ping/pong, and this
+//! `GET /control` — the thin clients' live socket (Android's, and a browser's,
+//! whose token rides the first frame or, until Android has shipped that change,
+//! `?token=`): a `hello` frame on connect, then ping/pong, and this
 //! app's existing event fanout, filtered by capability exactly like `/events`.
 //! Any other client frame gets an explicit "not implemented yet" rather than
 //! silently hanging.
@@ -37,21 +38,27 @@ pub async fn control(
     headers: HeaderMap,
 ) -> Response {
     // The guard has already refused anyone with neither a loopback pass nor a
-    // live token (`/control` is not in `is_public_path`), so trust here is Local
-    // or Remote. A browser's `WebSocket` (`?token=`, see `socket_query_token`)
-    // gets in as a Remote like any paired device, scoped by `caps` below same as
-    // Android.
-    let cutoff = Cutoff::new(&trust, &state);
-    let caps = super::stream_caps(&trust);
-
-    if let (Some(name), Trust::Remote { device_id, .. }) = (device_header(&headers), &trust) {
-        if let Some(db) = state.db() {
-            let _ = pairing_service::rename_device(db.get_connection(), device_id, &name).await;
-        }
-    }
-
+    // live token, except a bare handshake: that arrives as `Anon` and has one
+    // frame to name its token (`super::authenticate_socket`, ADR-0001 L2). A
+    // browser's `WebSocket` gets in as a Remote like any paired device, scoped
+    // by `caps`, whether its token came in that frame or in `?token=`.
+    let device_name = device_header(&headers);
     let host_name = super::host_name();
-    upgrade.on_upgrade(move |socket| run(socket, state.tx.subscribe(), caps, cutoff, host_name))
+    upgrade.on_upgrade(move |mut socket| async move {
+        let Some(trust) = super::authenticate_socket(&mut socket, trust, &state).await else {
+            return;
+        };
+        // After the frame, not before it: an `Anon` handshake has no device to
+        // name yet.
+        if let (Some(name), Trust::Remote { device_id, .. }) = (device_name, &trust) {
+            if let Some(db) = state.db() {
+                let _ = pairing_service::rename_device(db.get_connection(), device_id, &name).await;
+            }
+        }
+        let cutoff = Cutoff::new(&trust, &state);
+        let caps = super::stream_caps(&trust);
+        run(socket, state.tx.subscribe(), caps, cutoff, host_name).await;
+    })
 }
 
 /// `hello`'s fixed shape. `screen`/`id`/`mac` are placeholders — mirroring and
@@ -79,6 +86,14 @@ fn hello(host_name: &str) -> Message {
 fn handle_client_frame(text: &str) -> Option<String> {
     let value: Value = serde_json::from_str(text).ok()?;
     let t = value.get("t")?.as_str()?;
+
+    // An auth frame reaching the loop means the socket was already
+    // authenticated when it arrived — a client that sends it unconditionally
+    // (ours does) over a handshake that carried `?token=` or the instance
+    // secret. It is not an error, and it is not "not implemented": drop it.
+    if t == "auth" {
+        return None;
+    }
 
     let reply = if t == "ping" {
         json!({ "t": "pong", "seq": value.get("seq") })
@@ -214,6 +229,17 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(next_json(&mut ws).await, json!({ "t": "pong", "seq": 42 }));
+    }
+
+    /// An auth frame on an already-authenticated socket is the one frame that
+    /// is neither answered nor an error: a client sends it whenever it holds a
+    /// token, and the handshake may have proved the same token already.
+    #[test]
+    fn a_late_auth_frame_is_dropped_rather_than_answered() {
+        assert_eq!(
+            handle_client_frame(&json!({ "t": "auth", "token": "tok" }).to_string()),
+            None
+        );
     }
 
     /// An unrecognized frame type gets the explicit "not implemented yet"

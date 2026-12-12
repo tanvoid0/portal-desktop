@@ -39,7 +39,14 @@
 //!   any other remote rather than exempted.
 //! - **No token → `Anon`**: may reach `/health` and `/pair/request` to pair,
 //!   nothing else — `/control` is deliberately NOT public, so an unauthenticated
-//!   peer gets the same 401 `/rpc` gives it.
+//!   peer gets the same 401 `/rpc` gives it. The one exception is a `/events` or
+//!   `/control` handshake: it upgrades as `Anon` so the token can arrive as the
+//!   socket's first frame (`{"t":"auth","token":"…"}`, ADR-0001 L2 — a token in a
+//!   URL ends up in `Referer`, in a proxy's log and in any request line someone
+//!   records). Until that frame names a live token the peer holds no capability,
+//!   so [`stream_caps`] withholds every event and no command is reachable, and
+//!   [`authenticate_socket`] closes the socket after [`SOCKET_AUTH_GRACE`].
+//!   `?token=` is still honoured, until the Android app has shipped the frame.
 //!
 //! `/rpc/{command}` refuses a remote peer whose caps do not cover the command's
 //! `cap`; `/events` and `/control` drop frames whose [`event_cap`] the peer does
@@ -53,7 +60,7 @@ pub mod instance;
 pub mod firewall;
 pub mod pairing;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -496,9 +503,16 @@ fn query_param(query: Option<&str>, key: &str) -> Option<String> {
 /// no handler or error body echoes the URI, so keep it that way — a layer that
 /// logs request URIs must redact `token` first.
 fn socket_query_token(path: &str, query: Option<&str>) -> Option<String> {
-    matches!(path, "/events" | "/control")
+    is_socket_path(path)
         .then(|| query_param(query, "token"))
         .flatten()
+}
+
+/// The two WebSocket routes. A pairing token reaches these out of the query
+/// string ([`socket_query_token`]) or as the socket's first frame
+/// ([`authenticate_socket`]); every other path takes the header alone.
+fn is_socket_path(path: &str) -> bool {
+    matches!(path, "/events" | "/control")
 }
 
 /// True if the request's `Host` header actually names `peer` — the address
@@ -513,6 +527,36 @@ fn secret_from(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(instance::SECRET_HEADER)
         .and_then(|value| value.to_str().ok())
+}
+
+/// Log a local caller that got in with no secret — ADR-0001 L2's first half.
+///
+/// The pass is still open (see [`guard`]); this is how we learn who is left
+/// before closing it, so the Portal MCP, `pnpm portal:ensure` and the scripts
+/// are fixed first rather than discovered broken. Once per run per caller
+/// shape, so a polling script leaves one line and not thousands. The path is
+/// logged because it names the command; the query never is, since that is where
+/// a pairing token would be. `true` when this call is the one that logged —
+/// only the tests read it.
+fn note_caller_without_secret(headers: &HeaderMap, path: &str) -> bool {
+    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("(no user-agent)");
+    let caller = format!("{agent} on {path}");
+    let first = SEEN
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .map(|mut seen| seen.insert(caller.clone()))
+        .unwrap_or(false);
+    if first {
+        crate::log_warn!(
+            "daemon",
+            "no-secret caller, still allowed (ADR-0001 L2): {caller}"
+        );
+    }
+    first
 }
 
 fn host_matches_peer(headers: &HeaderMap, peer: IpAddr) -> bool {
@@ -606,6 +650,16 @@ fn classify(
         }
     }
 
+    // A socket handshake with nothing to show yet: `/events` and `/control`
+    // upgrade as `Anon` so the token can arrive as the first frame (ADR-0001
+    // L2). What that costs is a handshake where an unauthenticated peer used to
+    // get a 401; it still reaches nothing — `Anon` holds no capability, so every
+    // event is withheld — and [`authenticate_socket`] closes the socket unless
+    // the frame names a live token.
+    if is_socket_path(path) {
+        return Ok(Trust::Anon);
+    }
+
     // Unauthenticated: pairing and health only.
     if is_public_path(path) {
         Ok(Trust::Anon)
@@ -681,7 +735,10 @@ async fn guard(
         &path,
         query_token.as_deref(),
         // The release still lets a native loopback caller in without a secret;
-        // a debug build does not. See `classify`.
+        // a debug build does not. See `classify`. ADR-0001 L2 ends that pass in
+        // two steps: every such caller is logged once per run (below), and once
+        // a week of normal use has logged none, this argument becomes a plain
+        // `false` and `note_caller_without_secret` goes with it.
         !crate::app_paths::DEV,
         |t| match (&token, &identity) {
             (Some(tok), Some(id)) if tok == t => Some(id.clone()),
@@ -691,6 +748,12 @@ async fn guard(
         Ok(trust) => trust,
         Err(resp) => return *resp,
     };
+
+    // ADR-0001 L2's first half: who is still getting in without the secret.
+    // `Local` with no secret header can only have come from the native pass.
+    if matches!(trust, Trust::Local) && secret_from(&headers).is_none() {
+        note_caller_without_secret(&headers, &path);
+    }
 
     req.extensions_mut().insert(trust);
     next.run(req).await
@@ -749,17 +812,91 @@ async fn whoami(Extension(trust): Extension<Trust>) -> Response {
     .into_response()
 }
 
+/// How long a socket that upgraded with no credential has to send its auth
+/// frame: long enough for a phone on a slow link, short enough that an
+/// unauthenticated connection is not a way to hold anything open.
+const SOCKET_AUTH_GRACE: Duration = Duration::from_secs(10);
+
+/// The token out of a socket's auth frame, `{"t":"auth","token":"…"}` —
+/// ADR-0001 L2's replacement for `?token=`.
+fn auth_frame_token(text: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    if value.get("t")?.as_str()? != "auth" {
+        return None;
+    }
+    let token = value.get("token")?.as_str()?.trim();
+    (!token.is_empty()).then(|| token.to_string())
+}
+
+/// The first frame's token, or `None` if the socket said something else, said
+/// nothing for [`SOCKET_AUTH_GRACE`], or went away.
+async fn first_frame_token(socket: &mut WebSocket) -> Option<String> {
+    match tokio::time::timeout(SOCKET_AUTH_GRACE, socket.recv()).await {
+        Ok(Some(Ok(Message::Text(text)))) => auth_frame_token(&text),
+        _ => None,
+    }
+}
+
+/// Tell a socket why it is not getting a stream, then close it. Separate from
+/// dropping it silently so a client knows to pair rather than retry for ever.
+async fn refuse_socket(socket: &mut WebSocket) {
+    let refusal = json!({
+        "t": "error",
+        "code": crate::rpc::ErrorCode::Unauthenticated.as_str(),
+        "message": "send {\"t\":\"auth\",\"token\":\"...\"} as the first frame, or pair this device first",
+    });
+    let _ = socket.send(Message::Text(refusal.to_string().into())).await;
+    let _ = socket.send(Message::Close(None)).await;
+}
+
+/// What an upgraded socket may do.
+///
+/// `Local` and `Remote` are already settled by [`classify`] — the secret, a
+/// bearer, or `?token=` — and pass straight through. `Anon` is a handshake that
+/// carried nothing: its token has to arrive as the first frame, or the socket is
+/// told why and closed. `None` means there is nothing to serve.
+async fn authenticate_socket(
+    socket: &mut WebSocket,
+    trust: Trust,
+    state: &AppState,
+) -> Option<Trust> {
+    if !matches!(trust, Trust::Anon) {
+        return Some(trust);
+    }
+    let identity = match (first_frame_token(socket).await, state.db()) {
+        (Some(token), Some(db)) => pairing_service::verify_token(db.get_connection(), &token)
+            .await
+            .ok()
+            .flatten(),
+        _ => None,
+    };
+    match identity {
+        Some((device_id, caps)) => Some(Trust::Remote { device_id, caps }),
+        None => {
+            refuse_socket(socket).await;
+            None
+        }
+    }
+}
+
 async fn events(
     upgrade: WebSocketUpgrade,
     Extension(trust): Extension<Trust>,
     State(state): State<AppState>,
 ) -> Response {
-    // The guard has already refused anyone without a token or a loopback-no-
-    // Origin pass, so trust here is Local (full stream) or Remote (filtered by
-    // caps) - a page-originated connection only ever arrives as the latter.
-    let cutoff = pairing::Cutoff::new(&trust, &state);
-    let caps = stream_caps(&trust);
-    upgrade.on_upgrade(move |socket| pump(socket, state.tx.subscribe(), caps, cutoff))
+    // The guard has already refused anyone with neither a secret nor a token,
+    // except a bare handshake, which arrives as `Anon` and names its token in
+    // the first frame. So past `authenticate_socket` this is Local (the whole
+    // stream) or Remote (filtered by caps) - a page-originated connection only
+    // ever arrives as the latter.
+    upgrade.on_upgrade(move |mut socket| async move {
+        let Some(trust) = authenticate_socket(&mut socket, trust, &state).await else {
+            return;
+        };
+        let cutoff = pairing::Cutoff::new(&trust, &state);
+        let caps = stream_caps(&trust);
+        pump(socket, state.tx.subscribe(), caps, cutoff).await;
+    })
 }
 
 /// The one command that declares its own `max_body` (see its `#[rpc]`).
@@ -1125,8 +1262,15 @@ mod tests {
             Trust::Anon
         ));
         assert!(classify(local, &h, "/rpc/decrypt_credential", None, true, |_| None).is_err());
-        assert!(classify(local, &h, "/events", None, true, |_| None).is_err());
-        assert!(classify(local, &h, "/control", None, true, |_| None).is_err());
+        // The two socket routes upgrade as `Anon` so a token can arrive as the
+        // first frame (ADR-0001 L2); `Anon` reaches no event and no command,
+        // and `authenticate_socket` closes it when the frame does not come.
+        for path in ["/events", "/control"] {
+            assert!(matches!(
+                classify(local, &h, path, None, true, |_| None).unwrap(),
+                Trust::Anon
+            ));
+        }
     }
 
     /// A browser sends no `Origin` on some requests; `Sec-Fetch-Site` then says
@@ -1142,7 +1286,10 @@ mod tests {
         ));
         assert!(classify(local, &h, "/rpc/decrypt_credential", None, true, |_| None).is_err());
         assert!(classify(local, &h, "/whoami", None, true, |_| None).is_err());
-        assert!(classify(local, &h, "/control", None, true, |_| None).is_err());
+        assert!(matches!(
+            classify(local, &h, "/control", None, true, |_| None).unwrap(),
+            Trust::Anon
+        ));
     }
 
     /// Trust goes by the page's host, not its port.
@@ -1272,7 +1419,13 @@ mod tests {
             ));
             assert!(classify(local, &h, "/rpc/decrypt_credential", None, true, |_| None).is_err());
             assert!(classify(local, &h, "/whoami", None, true, |_| None).is_err());
-            assert!(classify(local, &h, "/control", None, true, |_| None).is_err());
+            // `/control` upgrades as `Anon` for the first-frame token, which is
+            // worth nothing to a rebound page: it holds no capability and the
+            // socket closes unless the frame names a live pairing token.
+            assert!(matches!(
+                classify(local, &h, "/control", None, true, |_| None).unwrap(),
+                Trust::Anon
+            ));
         }
     }
 
@@ -1358,9 +1511,10 @@ mod tests {
     /// A browser's `WebSocket` handshake always carries `Origin` (and
     /// `Sec-Fetch-Site` where the browser has Fetch Metadata), so it never gets
     /// the loopback pass: `?token=` on `/control` resolves to `Remote` with
-    /// exactly the device's caps — never `Local`, loopback peer or not — and a
-    /// token the database does not vouch for (revoked, expired, never issued),
-    /// or none at all, is a 401 before any upgrade.
+    /// exactly the device's caps — never `Local`, loopback peer or not. A token
+    /// the database does not vouch for (revoked, expired, never issued), or none
+    /// at all, is `Anon`: the socket upgrades holding no capability and has one
+    /// frame to name a live token (ADR-0001 L2) before it is closed.
     #[test]
     fn a_browser_websocket_on_control_is_remote_with_its_caps_or_refused() {
         let resolve =
@@ -1378,8 +1532,12 @@ mod tests {
                 }
                 other => panic!("expected Remote, got {other:?}"),
             }
-            assert!(classify(peer, &page, "/control", Some("stale"), true, resolve).is_err());
-            assert!(classify(peer, &page, "/control", None, true, resolve).is_err());
+            for query in [Some("stale"), None] {
+                assert!(matches!(
+                    classify(peer, &page, "/control", query, true, resolve).unwrap(),
+                    Trust::Anon
+                ));
+            }
         }
     }
 
@@ -1414,7 +1572,12 @@ mod tests {
             |_| None
         )
         .is_err());
-        assert!(classify(remote(), &HeaderMap::new(), "/events", None, true, |_| None).is_err());
+        // `/events` upgrades as `Anon` for the first-frame token, and gets
+        // nothing until that frame names a live one.
+        assert!(matches!(
+            classify(remote(), &HeaderMap::new(), "/events", None, true, |_| None).unwrap(),
+            Trust::Anon
+        ));
     }
 
     #[test]
@@ -1423,14 +1586,58 @@ mod tests {
         assert!(classify(remote(), &h, "/rpc/coder_list_threads", None, true, |_| None).is_err());
     }
 
-    /// `/control` carries a bearer, not a public path — same 401 an
-    /// unauthenticated remote gets on `/rpc` today, and since `classify`
-    /// returns that `Err` before `guard` ever calls `next.run`, the request
-    /// never reaches the handler, so the WebSocket upgrade never happens
-    /// either.
+    /// `/control` is still not public: an unauthenticated remote upgrades as
+    /// `Anon` only so that ADR-0001 L2's first frame can carry its token, and
+    /// `Anon` holds no capability at all — `stream_caps` gives it an empty set,
+    /// so every event is withheld even if the socket is never closed.
     #[test]
-    fn control_is_not_public_and_refuses_an_unauthenticated_remote() {
-        assert!(classify(remote(), &HeaderMap::new(), "/control", None, true, |_| None).is_err());
+    fn control_upgrades_an_unauthenticated_remote_as_anon_and_gives_it_nothing() {
+        let trust = classify(remote(), &HeaderMap::new(), "/control", None, true, |_| None).unwrap();
+        assert!(matches!(trust, Trust::Anon));
+        assert_eq!(stream_caps(&trust), Some(vec![]));
+        assert!(!event_allowed("coder://change", &[]));
+    }
+
+    /// ADR-0001 L2's first half. Only the release reaches this (a debug build
+    /// refuses a caller with no secret outright), so what it has to get right is
+    /// that one line is logged per caller shape however often that caller calls:
+    /// `pnpm portal:ensure` polls every two seconds, and a week of that must
+    /// leave a log someone can read.
+    #[test]
+    fn a_no_secret_caller_is_logged_once_per_shape() {
+        let agent = |name: &str| with_header(header::USER_AGENT, name);
+
+        assert!(note_caller_without_secret(&agent("portal-mcp/1"), "/rpc/get_tasks"));
+        assert!(!note_caller_without_secret(&agent("portal-mcp/1"), "/rpc/get_tasks"));
+        // A different command, or a different program: worth its own line.
+        assert!(note_caller_without_secret(&agent("portal-mcp/1"), "/rpc/create_task"));
+        assert!(note_caller_without_secret(&agent("curl/8.4"), "/rpc/get_tasks"));
+        // No user-agent at all is the common case for a native caller, and must
+        // still be one line rather than none.
+        assert!(note_caller_without_secret(&HeaderMap::new(), "/whoami"));
+        assert!(!note_caller_without_secret(&HeaderMap::new(), "/whoami"));
+    }
+
+    /// The auth frame's shape. Anything else — another frame type, a missing or
+    /// empty token, not JSON — is not a token, and the socket is closed.
+    #[test]
+    fn only_an_auth_frame_with_a_token_authenticates_a_socket() {
+        assert_eq!(
+            auth_frame_token(r#"{"t":"auth","token":" tok_abc "}"#).as_deref(),
+            Some("tok_abc")
+        );
+        for text in [
+            r#"{"t":"auth"}"#,
+            r#"{"t":"auth","token":""}"#,
+            r#"{"t":"auth","token":"   "}"#,
+            r#"{"t":"auth","token":42}"#,
+            r#"{"t":"ping","token":"tok_abc"}"#,
+            r#"{"token":"tok_abc"}"#,
+            "tok_abc",
+            "",
+        ] {
+            assert_eq!(auth_frame_token(text), None, "{text}");
+        }
     }
 
     #[test]
@@ -1532,24 +1739,24 @@ mod tests {
             .unwrap();
         assert_eq!(allowed.status().as_u16(), 101);
 
-        // Without it, the same native request is refused on a debug build: the
-        // port alone proves nothing. (The installed release still allows it —
-        // `classify`'s `native_pass`, tested above.)
+        // Without it — and from a page with no token — the handshake still
+        // succeeds, because ADR-0001 L2 lets the token arrive as the first
+        // frame; what the peer gets is `Anon`, and the socket is closed with an
+        // `unauthenticated` frame (see
+        // `a_socket_with_no_credential_is_told_to_authenticate_then_closed`).
+        // `/rpc` is unchanged: no secret, no call.
         let no_secret = upgrade(client.get(format!("http://{addr}/events")))
             .send()
             .await
             .unwrap();
-        assert_eq!(no_secret.status().as_u16(), 401);
+        assert_eq!(no_secret.status().as_u16(), 101);
 
-        // The same request from a page, with no token, is refused before the
-        // upgrade — same 401 any other unauthenticated caller gets on a
-        // protected path, not a blanket Origin-based 403.
-        let refused = upgrade(client.get(format!("http://{addr}/events")))
+        let page = upgrade(client.get(format!("http://{addr}/events")))
             .header("Origin", "https://evil.example")
             .send()
             .await
             .unwrap();
-        assert_eq!(refused.status().as_u16(), 401);
+        assert_eq!(page.status().as_u16(), 101);
 
         // `/control` sits behind the same guard, wired through the real router:
         // a local program holding the secret upgrades; a page with no token, or
@@ -1561,12 +1768,60 @@ mod tests {
             .unwrap();
         assert_eq!(allowed.status().as_u16(), 101);
         for path in ["control", "control?token=nope"] {
-            let refused = upgrade(client.get(format!("http://{addr}/{path}")))
+            let upgraded = upgrade(client.get(format!("http://{addr}/{path}")))
                 .header("Origin", "https://evil.example")
                 .send()
                 .await
                 .unwrap();
-            assert_eq!(refused.status().as_u16(), 401, "/{path}");
+            assert_eq!(upgraded.status().as_u16(), 101, "/{path}");
+        }
+    }
+
+    /// ADR-0001 L2 end to end over the real router: a socket that handshakes
+    /// with no credential is given one chance to name a live token, gets the
+    /// `unauthenticated` code when it cannot, and is closed — no event frame
+    /// ever reaches it. (There is no database in this harness, so no token can
+    /// be live here; the `?token=` path's own resolution is covered by
+    /// `classify`'s tests.)
+    #[tokio::test]
+    async fn a_socket_with_no_credential_is_told_to_authenticate_then_closed() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+        let (tx, _rx) = broadcast::channel(8);
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let sink = WsSink::new(tx.clone());
+        tokio::spawn(async move {
+            let service = router(AppState::new(tx, None, 0))
+                .into_make_service_with_connect_info::<SocketAddr>();
+            let _ = axum::serve(listener, service).await;
+        });
+
+        for (path, frame) in [
+            ("/events", json!({ "t": "auth", "token": "nope" }).to_string()),
+            ("/events", json!({ "t": "ping" }).to_string()),
+            ("/control", json!({ "t": "auth", "token": "nope" }).to_string()),
+        ] {
+            let (mut ws, _resp) = tokio_tungstenite::connect_async(format!("ws://{addr}{path}"))
+                .await
+                .unwrap_or_else(|e| panic!("{path} should upgrade: {e}"));
+            ws.send(WsMessage::Text(frame.clone())).await.unwrap();
+            // An event emitted now must not reach it, authenticated or not.
+            sink.emit_json("coder://change", json!({}));
+
+            let text = loop {
+                match ws.next().await {
+                    Some(Ok(WsMessage::Text(text))) => break text.to_string(),
+                    Some(Ok(_)) => continue,
+                    other => panic!("{path} {frame}: expected a text frame, got {other:?}"),
+                }
+            };
+            let got: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(got["code"], "unauthenticated", "{path} {frame}");
+            assert_eq!(got["t"], "error", "{path} {frame}");
         }
     }
 

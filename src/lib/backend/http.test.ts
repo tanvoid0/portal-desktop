@@ -207,6 +207,47 @@ describe('a call the dev app never received (ADR test 8)', () => {
   });
 });
 
+describe('the pairing token rides the first frame (ADR-0001 L2)', () => {
+  it('is sent before anything else, and never in the URL', async () => {
+    const { httpListen } = await load(true);
+    stubFetch({});
+    await httpListen('coder://change', () => {});
+
+    const socket = await eventSocket();
+    expect(socket.url).toBe('ws://10.0.0.5:18420/events');
+    expect(socket.sent).toEqual([]); // nothing before it opened
+    socket.open();
+    expect(socket.sent).toEqual([JSON.stringify({ t: 'auth', token: CONN.token })]);
+  });
+
+  it('is not sent by a page the daemon takes as this PC: it has no token', async () => {
+    const { httpListen } = await load(false);
+    stubFetch({});
+    await httpListen('coder://change', () => {});
+
+    const socket = await eventSocket();
+    socket.open();
+    expect(socket.sent).toEqual([]);
+  });
+
+  it('backs off when the daemon refuses the frame, rather than retrying every second', async () => {
+    vi.useFakeTimers();
+    const { httpListen } = await load(true);
+    stubFetch({});
+    await httpListen('coder://change', () => {});
+
+    await vi.advanceTimersByTimeAsync(10);
+    const refused = FakeSocket.events.at(-1);
+    refused?.open();
+    refused?.receive(JSON.stringify({ t: 'error', code: 'unauthenticated', message: 'pair' }));
+    refused?.close();
+
+    // A clean close reconnects after 1 s; a refusal has to wait longer than that.
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(FakeSocket.events.length).toBe(1);
+  });
+});
+
 describe('a gap in events (ADR test 9)', () => {
   it('turns a `lagged` frame into one `backend://resynced`, after the frame itself', async () => {
     const { httpListen, RESYNCED_EVENT } = await load(false);

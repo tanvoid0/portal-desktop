@@ -14,7 +14,13 @@
 // Only the installed release counts as "up" here: this script used to take any
 // successful /health reply on the port as Portal, so another program listening
 // on 18420 made it report success and every later call fail. /health now names
-// the instance (daemon::health), which is what `reachedPortal` checks.
+// the instance (daemon::health), which is what `probe` checks.
+//
+// Where it looks: the release's own `daemon.json` (scripts/portal-daemon.mjs),
+// so a release that had to take a free port is found on that port instead of
+// waited for on 18420. It also reports whether the secret every caller needs
+// (ADR-0001 L2) is readable, since a caller that cannot read it is a caller the
+// app will refuse once the no-secret pass closes.
 //
 // ponytail: a lock file + PID liveness check is a simpler guard than a real
 // mutex/IPC mechanism — good enough for "don't launch two of these on one
@@ -33,6 +39,14 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import {
+  RELEASE_INSTANCE,
+  discoverDaemon,
+  pidAlive,
+  probePort,
+  readDaemonFile,
+} from './portal-daemon.mjs';
+
 // Where the Windows installer puts a per-user install. Elsewhere: set PORTAL_EXE.
 const EXE_PATH =
   process.env.PORTAL_EXE ??
@@ -40,33 +54,25 @@ const EXE_PATH =
     ? join(process.env.LOCALAPPDATA, 'Portal Desktop', 'portal_desktop.exe')
     : '');
 
-const PORT = process.env.PORTAL_DAEMON_PORT ?? '18420';
-const HEALTH_URL = `http://127.0.0.1:${PORT}/health`;
+const FORCED_PORT = process.env.PORTAL_DAEMON_PORT;
+const DEFAULT_PORT = '18420';
 const LOCK_DIR = join(homedir(), '.portal-desktop');
 const LOCK_PATH = join(LOCK_DIR, 'daemon.lock');
 const LOG_PATH = join(tmpdir(), 'portal-desktop-ensure.log');
 
-/** The identifier the installed release runs under — portal-core's app_paths.rs.
- * A dev build answers as `.dev` on its own port and must never pass for this one. */
-const RELEASE_INSTANCE = 'com.tanvoid0.portal-desktop';
+/** Where the release is: what the caller forced, else what the running
+ * instance's own `daemon.json` says, else the default. Read each time, because
+ * the port a launch settles on is only known once the app has written it. */
+function port() {
+  return FORCED_PORT ?? String(readDaemonFile(RELEASE_INSTANCE)?.port ?? DEFAULT_PORT);
+}
 
 /** What answered on the port, as far as we can tell:
  * `'portal'` — the installed release; `'other'` — something else is listening;
  * `'none'` — nothing answered. */
 async function probe(timeoutMs = 1500) {
-  let answered = false;
-  let body;
-  try {
-    const res = await fetch(HEALTH_URL, { signal: AbortSignal.timeout(timeoutMs) });
-    answered = true;
-    if (!res.ok) return 'other';
-    body = await res.json();
-  } catch {
-    // Nothing listening, or something that answered but not with JSON — a
-    // squatter either way once it answered at all.
-    return answered ? 'other' : 'none';
-  }
-  if (body?.name !== 'portal-desktop') return 'other';
+  const { what, body } = await probePort(port(), timeoutMs);
+  if (what !== 'portal') return what;
   // An older release predates `instance` in /health. Its name is already proof
   // enough that it is Portal; the instance check only has to catch a dev build.
   if (body.instance !== undefined && body.instance !== RELEASE_INSTANCE) return 'other';
@@ -77,6 +83,18 @@ async function health(timeoutMs = 1500) {
   return (await probe(timeoutMs)) === 'portal';
 }
 
+/** One line on whether a caller can prove itself to what is running — the
+ * `X-Portal-Secret` every client sends (ADR-0001 L2). Not a failure when it is
+ * missing: the installed release still lets a native caller in without it, and
+ * logs each one. */
+async function secretNote() {
+  const found = await discoverDaemon(
+    FORCED_PORT ? { port: port() } : { instance: RELEASE_INSTANCE }
+  );
+  if (found.ok) return found.secret ? ', secret readable' : ', no secret in daemon.json';
+  return `, no secret (${found.reason}) — callers fall back to the no-secret pass`;
+}
+
 async function pollHealth(maxMs) {
   const deadline = Date.now() + maxMs;
   while (Date.now() < deadline) {
@@ -84,15 +102,6 @@ async function pollHealth(maxMs) {
     await new Promise((r) => setTimeout(r, 2000));
   }
   return false;
-}
-
-function pidAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Last `n` lines of the spawn log, for printing inline on failure — the
@@ -119,12 +128,12 @@ function finish(code, message) {
 async function main() {
   const first = await probe();
   if (first === 'portal') {
-    console.log(`Portal already running (shared instance) on :${PORT}`);
+    console.log(`Portal already running (shared instance) on :${port()}${await secretNote()}`);
     return;
   }
   if (first === 'other') {
     console.error(
-      `Something other than Portal is listening on :${PORT}.
+      `Something other than Portal is listening on :${port()}.
 ` + 'Portal cannot be reached there. Close that program, or point PORTAL_DAEMON_PORT elsewhere.'
     );
     process.exitCode = 1;
@@ -163,7 +172,7 @@ async function main() {
     console.log('Another process is already starting Portal — waiting for it...');
     const up = await pollHealth(60_000);
     if (up) {
-      console.log(`Portal is up on :${PORT}`);
+      console.log(`Portal is up on :${port()}${await secretNote()}`);
       return;
     }
     console.error('Timed out waiting for Portal to come up.');
@@ -184,7 +193,7 @@ async function main() {
   app.unref();
 
   const up = await pollHealth(60_000);
-  if (up) return finish(0, `Portal is up on :${PORT}`);
+  if (up) return finish(0, `Portal is up on :${port()}${await secretNote()}`);
   finish(
     1,
     `Portal did not come up within 60s after launch.\n--- tail of ${LOG_PATH} ---\n${logTail() || '(empty — the process may not have started at all)'}`

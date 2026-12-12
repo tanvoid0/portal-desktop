@@ -17,7 +17,8 @@
  * - **A paired browser or the Android thin client**, which keeps
  *   `{host, port, token, name}` in `localStorage` (the Rust shell in
  *   `mobile/src-tauri/src/lib.rs` keeps the same record in a file) and sends a
- *   bearer token.
+ *   bearer token on HTTP calls. On `/events` and `/control` that token rides the
+ *   socket's first frame rather than the URL (ADR-0001 L2, see `authFrame`).
  *
  * The `mobile_*` commands are answered here, as they were in the shim and as
  * the Rust shell answers them: they are the client's own, in no `#[rpc]`
@@ -179,6 +180,15 @@ function controlError(data: string): { t: 'error'; message: string } | null {
   } catch {
     return null;
   }
+}
+
+/** The socket's first frame: ADR-0001 L2 moved the pairing token out of the URL,
+ * where it landed in `Referer`, in a proxy's log and in any request line someone
+ * records. The daemon still honours `?token=` until the Android app has shipped the
+ * frame, but nothing this client builds carries one. A page the daemon takes as this
+ * PC has no token and needs none: its secret rode the handshake's headers. */
+function authFrame(token: string): string {
+  return JSON.stringify({ t: 'auth', token });
 }
 
 /** A `/whoami` 401: the token was revoked on the desktop. */
@@ -363,8 +373,7 @@ class HttpTransport {
    * resolves `false`, so the backoff above only grows on a connection that never opened). */
   private runSocket(conn: StoredConn, gen: number): Promise<boolean> {
     return new Promise((resolve) => {
-      const query = conn.token ? `?token=${encodeURIComponent(conn.token)}` : '';
-      const url = `ws://${hostport(conn.host, conn.port)}/events${query}`;
+      const url = `ws://${hostport(conn.host, conn.port)}/events`;
       let socket: WebSocket;
       try {
         socket = new WebSocket(url);
@@ -373,15 +382,30 @@ class HttpTransport {
       }
       this.socket = socket;
       let opened = false;
+      let refused = false;
       socket.onopen = () => {
         if (gen !== this.generation) return socket.close();
+        // The token before anything else — the daemon sends no frame until it
+        // has one (see `authFrame`).
+        if (conn.token) socket.send(authFrame(conn.token));
         opened = true;
         this.setLive(true);
       };
       socket.onmessage = (ev) => {
         if (gen !== this.generation) return;
         try {
-          const frame = JSON.parse(ev.data as string) as { event?: string; payload?: unknown };
+          const frame = JSON.parse(ev.data as string) as {
+            event?: string;
+            payload?: unknown;
+            t?: string;
+          };
+          // The daemon refusing the auth frame — a revoked, expired or unknown
+          // token. A close follows; this has to back off like a handshake that
+          // never opened rather than reconnect every second for ever.
+          if (frame.t === 'error') {
+            refused = true;
+            return;
+          }
           if (typeof frame.event !== 'string') return;
           this.emit(frame.event, frame.payload);
           // The socket has no replay: a gap ends in fresh data, not in a hole.
@@ -393,7 +417,7 @@ class HttpTransport {
       };
       socket.onclose = () => {
         if (this.socket === socket) this.socket = null;
-        resolve(opened);
+        resolve(opened && !refused);
       };
       socket.onerror = () => {
         /* onclose always follows; nothing to do here. */
@@ -448,9 +472,9 @@ class HttpTransport {
   }
 
   private openControl(conn: StoredConn): WebSocket {
-    // A handshake can't carry an `Authorization` header, so the token rides the query, as on /events.
-    const query = conn.token ? `?token=${encodeURIComponent(conn.token)}` : '';
-    const url = `ws://${hostport(conn.host, conn.port)}/control${query}`;
+    // A handshake can't carry an `Authorization` header, so the token rides the
+    // socket's first frame, as on /events (see `authFrame`).
+    const url = `ws://${hostport(conn.host, conn.port)}/control`;
     let socket: WebSocket;
     try {
       socket = new WebSocket(url);
@@ -466,6 +490,7 @@ class HttpTransport {
     let opened = false;
     socket.onopen = () => {
       opened = true;
+      if (conn.token) socket.send(authFrame(conn.token));
       for (const text of this.controlQueue.splice(0)) socket.send(text);
     };
     socket.onmessage = (ev) => {

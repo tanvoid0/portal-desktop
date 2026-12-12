@@ -259,10 +259,12 @@ it isn't needed to stop the errors.
    | Dev server          | The launcher picks a free port and tells Tauri                             | Use the address it prints                                   |
    | Installed app       | Uses a free port and shows a notice with the number. Firewall rule follows | Phones: search again. Paired browsers: open the new address |
 
-7. **The token leaves the URL (later, step L2).** For `/events` and `/control`, a browser
+7. **The token leaves the URL (step L2, built).** For `/events` and `/control`, a browser
    sends the pairing token as
-   the first WebSocket frame instead of `?token=`. The backend accepts both until the Android app
-   has shipped with the change, then only the frame.
+   the first WebSocket frame (`{"t":"auth","token":"…"}`) instead of `?token=`. The backend accepts
+   both until the Android app has shipped with the change, then only the frame. A handshake with no
+   credential upgrades as `Anon` — no capability, so no event — and is closed with
+   `unauthenticated` unless the frame names a live token within ten seconds.
 
 ### Part 3: Contract
 
@@ -397,10 +399,10 @@ shows that waiting screen when it is not.
 
 Worth doing, but nothing in the core waits for them. Each gets its own go-ahead.
 
-| #   | Step                                                                                                                                                                  | Size  | Done when                                                                                                     |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------- |
-| L1  | **Backend without a window;** `pnpm dev:web` — **built** (2026-12-12)                                                                                                 | Small | The browser shows data with no Portal window open; vault reads fail at once as locked                         |
-| L2  | **Secret in the installed app.** The MCP and scripts use the file; the app logs callers without a secret, then refuses them once there are none; token as first frame | Small | A week of normal use logs no caller without it; tests 4 to 6 pass there; no `token=` in any URL the UI builds |
+| #   | Step                                                                                                                                                                                                                                              | Size  | Done when                                                                                                     |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------- |
+| L1  | **Backend without a window;** `pnpm dev:web` — **built** (2026-12-12)                                                                                                                                                                             | Small | The browser shows data with no Portal window open; vault reads fail at once as locked                         |
+| L2  | **Secret in the installed app.** _Clients, logging and the first-frame token are built; the refusal is not._ The MCP and scripts use the file; the app logs callers without a secret, then refuses them once there are none; token as first frame | Small | A week of normal use logs no caller without it; tests 4 to 6 pass there; no `token=` in any URL the UI builds |
 
 - **L1** is the riskiest step (Tauri has no official windowless mode) and the waiting screen
   already covers a dev app that is not running.
@@ -438,7 +440,13 @@ Worth doing, but nothing in the core waits for them. Each gets its own go-ahead.
   `CredentialError::VaultLocked` ("Vault is locked") the 120 s timeout used to produce. Measured
   headless: 121 ms, `vault_locked`.
 - **Step 3 may break other dev setups**, such as the phone build. Check them.
-- **Step L2 would cut off clients that don't send the secret yet.** Until then any program on this PC
+- **Step L2 would cut off clients that don't send the secret yet.** Which is why its two halves
+  shipped apart: the Portal MCP and the scripts now read `daemon.json` and send the secret, and the
+  app logs every caller that still arrives without one (once per run per caller, as
+  `no-secret caller, still allowed (ADR-0001 L2)`) while continuing to serve it. The refusal is one
+  argument — `guard`'s `native_pass` — and is flipped once a week of normal use has logged no such
+  caller. Note that a release older than `daemon.json` writes no file, so the first installed build
+  that carries it is also the first that can be called with a secret. Until then any program on this PC
   can use the installed port without one, as today. Hence log first, refuse later.
 - **606 against 609:** find the three names before step 2; they may be test-only or `cfg`-gated.
 - **Agent-platform service:** every instance shares the one on port 18410, so test copies aren't
