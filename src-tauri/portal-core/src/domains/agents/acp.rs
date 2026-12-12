@@ -16,8 +16,8 @@
 //! agent is answered "method not found".
 //!
 //! What the pickers offer (permission modes, models, efforts) is what the agent last said in a
-//! `session/new` answer, kept in memory by agent id: it is there after the agent's first run or
-//! after "Check" in settings, and a restart of Portal forgets it.
+//! `session/new` answer, kept by agent id in `acp-offers.json` in the config folder: it is there
+//! after the agent's first run or after "Check" in settings, and over a restart of Portal.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
@@ -36,7 +36,7 @@ use ts_rs::TS;
 
 use crate::process_ext::NoWindowExt;
 
-use super::acp_agents::AcpAgent;
+use super::acp_agents::{write_whole, AcpAgent};
 use super::backend::{
     AgentBackend, BackendModel, EffortOption, PermissionModeOption, ProviderCapabilities, RunControl,
     StartParams,
@@ -57,7 +57,8 @@ const AUTH_REQUIRED: i64 = -32000;
 // ---- what an agent said it offers ------------------------------------------
 
 /// How a setting is changed on a live session.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum Setter {
     /// `session/set_mode` / `session/set_model`.
     Legacy,
@@ -66,7 +67,8 @@ enum Setter {
 }
 
 /// What an agent offered in its last `session/new` answer.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 struct Learned {
     modes: Vec<PermissionModeOption>,
     mode_via: Option<Setter>,
@@ -86,14 +88,67 @@ struct Current {
     effort: Option<String>,
 }
 
-static LEARNED: LazyLock<StdMutex<HashMap<String, Learned>>> = LazyLock::new(Default::default);
+/// Agent id -> what it offers.
+type Offers = HashMap<String, Learned>;
+
+const OFFERS_FILE: &str = "acp-offers.json";
+
+static LEARNED: LazyLock<StdMutex<Offers>> =
+    LazyLock::new(|| StdMutex::new(offers_path().map(|p| load_offers(&p)).unwrap_or_default()));
+
+/// `None` in this crate's tests, which must not touch the user's file.
+fn offers_path() -> Option<PathBuf> {
+    (!cfg!(test)).then(|| crate::app_paths::config_dir().join(OFFERS_FILE))
+}
+
+/// The file only saves asking the agents again: one that is missing or damaged is no offers,
+/// and the next run or Check writes it anew.
+fn load_offers(path: &Path) -> Offers {
+    let read = match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Offers::new(),
+        Err(e) => Err(e.to_string()),
+    };
+    read.unwrap_or_else(|e| {
+        crate::log_warn!("Agents", "could not read {}: {e}", path.display());
+        Offers::new()
+    })
+}
+
+fn save_offers(path: &Path, all: &Offers) -> Result<(), String> {
+    write_whole(path, &serde_json::to_string_pretty(all).map_err(|e| e.to_string())?)
+}
+
+/// Changes what is known of the agents and keeps it on disk, if that changed anything.
+fn update_offers(change: impl FnOnce(&mut Offers)) {
+    let mut all = LEARNED.lock().unwrap_or_else(|e| e.into_inner());
+    let before = all.clone();
+    change(&mut all);
+    if *all == before {
+        return;
+    }
+    if let Some(Err(e)) = offers_path().map(|p| save_offers(&p, &all)) {
+        crate::log_warn!("Agents", "what an ACP agent offers will not survive a restart: {e}");
+    }
+}
 
 fn learned_of(id: &str) -> Learned {
     LEARNED.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned().unwrap_or_default()
 }
 
 fn remember(id: &str, learned: Learned) {
-    LEARNED.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), learned);
+    update_offers(|all| {
+        all.insert(id.to_string(), learned);
+    });
+}
+
+/// Drops what these agents offered: they are gone, or their id now starts another command.
+pub fn forget<'a>(ids: impl IntoIterator<Item = &'a str>) {
+    update_offers(|all| {
+        for id in ids {
+            all.remove(id);
+        }
+    });
 }
 
 /// What an agent offers, for the UI and for what a caller may ask. Agents are alike but for
@@ -338,6 +393,13 @@ impl AgentBackend for AcpBackend {
         capabilities_for(&self.agent.id)
     }
 
+    /// Always the mode the thread was in. What the agent offers may not be known before it is
+    /// started, and a Plan thread that came back in the agent's default could write files:
+    /// `apply_requested` sets the mode or the run does not start.
+    fn resume_mode(&self, last: String) -> String {
+        last
+    }
+
     async fn start(
         &self,
         params: StartParams,
@@ -355,11 +417,16 @@ impl AgentBackend for AcpBackend {
         };
         let session_id = opened.session_id.clone();
         rpc.state.lock().unwrap().session_id = session_id.clone();
-        if let Err(e) = apply_requested(&rpc, &session_id, &opened, &params).await {
+        if let Err(e) = apply_requested(&rpc, &self.agent.name, &opened, &params).await {
             rpc.kill().await;
             return Err(e);
         }
         let _ = events_tx.send(AgentEvent::SessionStarted { session_id: session_id.clone() });
+        // An agent does not report the mode it was started in, and the thread resumes in the one
+        // its log says.
+        if let Some(mode) = started_mode(&params, &opened.current) {
+            let _ = events_tx.send(AgentEvent::PermissionModeChanged { mode });
+        }
         let run = AcpRun(Arc::new(RunInner { rpc, session_id, learned: opened.learned, busy: AtomicBool::new(false) }));
         if !params.prompt.trim().is_empty() {
             if let Err(e) = run.send_user(params.prompt).await {
@@ -465,11 +532,28 @@ fn settle(answer: Learned, known: Learned, fresh: bool) -> (Learned, bool) {
     (learned, fresh || !known_offers)
 }
 
-/// Applies what the launcher asked for beyond the agent's own defaults.
-async fn apply_requested(rpc: &Rpc, sid: &str, o: &Opened, p: &StartParams) -> Result<(), String> {
+/// The mode to put the session in, and how; `None` if it is already in it or none was asked for.
+/// One the agent does not offer is an error: running in another could do what it was to prevent.
+fn mode_to_set<'a>(agent: &str, learned: &'a Learned, current: &Current, p: &'a StartParams) -> Result<Option<(&'a Setter, &'a str)>, String> {
     let mode = p.permission_mode.trim();
-    if !mode.is_empty() && o.current.mode.as_deref() != Some(mode) {
-        let via = o.learned.mode_via.as_ref().ok_or("this agent has no permission modes")?;
+    if mode.is_empty() || current.mode.as_deref() == Some(mode) {
+        return Ok(None);
+    }
+    match &learned.mode_via {
+        Some(via) if learned.modes.iter().any(|m| m.id == mode) => Ok(Some((via, mode))),
+        _ => Err(format!("{agent} does not offer the permission mode '{mode}' this thread is in, so it was not started. Pick another mode and send again.")),
+    }
+}
+
+/// The mode a session that just started is in, where that is known.
+fn started_mode(p: &StartParams, current: &Current) -> Option<String> {
+    Some(p.permission_mode.trim()).filter(|m| !m.is_empty()).map(str::to_string).or_else(|| current.mode.clone())
+}
+
+/// Applies what the launcher asked for beyond the agent's own defaults.
+async fn apply_requested(rpc: &Rpc, agent: &str, o: &Opened, p: &StartParams) -> Result<(), String> {
+    let sid = &o.session_id;
+    if let Some((via, mode)) = mode_to_set(agent, &o.learned, &o.current, p)? {
         rpc.set_mode(sid, via, mode).await?;
     }
     if let Some(model) = p.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
@@ -881,8 +965,7 @@ impl Rpc {
                     (events, std::mem::take(&mut st.saw_usage))
                 };
                 if usage {
-                    let mut all = LEARNED.lock().unwrap_or_else(|e| e.into_inner());
-                    all.entry(self.agent_id.clone()).or_default().usage = true;
+                    update_offers(|all| all.entry(self.agent_id.clone()).or_default().usage = true);
                 }
                 for e in events {
                     let _ = self.events_tx.send(e);
@@ -1228,6 +1311,53 @@ mod tests {
         // A `usage_update` seen later turns the context ring on.
         LEARNED.lock().unwrap().get_mut("acp-test-caps").unwrap().usage = true;
         assert!(capabilities_for("acp-test-caps").context_usage);
+        // An agent that is removed takes its offers with it.
+        forget(["acp-test-caps"]);
+        assert!(capabilities_for("acp-test-caps").permission_modes.is_empty());
+    }
+
+    #[test]
+    fn what_an_agent_offered_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config").join(OFFERS_FILE);
+        assert!(load_offers(&path).is_empty(), "no file yet");
+
+        let mut learned = learn(&handshake().1).0;
+        learned.usage = true;
+        let all = Offers::from([("acp-agy".to_string(), learned)]);
+        save_offers(&path, &all).unwrap();
+        assert_eq!(load_offers(&path), all);
+
+        // It is only a cache: a damaged file is no offers, and the next save replaces it.
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(load_offers(&path).is_empty());
+        save_offers(&path, &all).unwrap();
+        assert_eq!(load_offers(&path), all);
+    }
+
+    #[test]
+    fn a_thread_never_resumes_in_another_mode_than_its_own() {
+        let agent = AcpAgent { id: "acp-test-resume".into(), name: "Agy".into(), command: "agy".into(), args: vec!["acp".into()] };
+        let backend = AcpBackend::new(agent);
+        assert!(!backend.capabilities().offers_mode("plan"), "not asked yet, as after a restart");
+        assert_eq!(backend.resume_mode("plan".into()), "plan");
+
+        let (learned, current) = learn(&handshake().1);
+        let asked = |mode: &str| StartParams { permission_mode: mode.into(), ..Default::default() };
+        let set = |learned: &Learned, mode: &str| {
+            mode_to_set("Agy", learned, &current, &asked(mode)).map(|m| m.map(|(_, mode)| mode.to_string()))
+        };
+        assert_eq!(set(&learned, "plan"), Ok(Some("plan".into())));
+        assert_eq!(set(&learned, "default"), Ok(None), "it is already in it");
+        assert_eq!(set(&learned, ""), Ok(None));
+        // A mode it does not offer, or an agent that offers none, does not start at all.
+        assert!(set(&learned, "gone").unwrap_err().contains("'gone'"));
+        assert!(set(&Learned::default(), "plan").is_err());
+
+        // The thread's log is told the mode, asked for or the agent's own.
+        assert_eq!(started_mode(&asked("plan"), &current).as_deref(), Some("plan"));
+        assert_eq!(started_mode(&asked(""), &current).as_deref(), Some("default"));
+        assert_eq!(started_mode(&asked(""), &Current::default()), None);
     }
 
     #[test]

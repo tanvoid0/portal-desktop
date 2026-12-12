@@ -336,18 +336,19 @@ State as of 2026-12-09, read from the tree and git history (tests and the app we
     `session/set_mode`, `session/set_model` and `session/set_config_option`. It declares no `fs` and no
     `terminal` capability, so the agent uses its own tools. A tool is shown from the protocol's
     `kind`, `title`, `rawInput` and `locations`, never from one agent's tool names. Permission modes,
-    models and efforts (`thought_level`) are what the agent said in its last `session/new`, kept in
-    memory by agent id, so they appear after its first run or after "Check" (which starts the agent in
-    a temp folder, no model call) and a restart of Portal forgets them. Tested from the replayed real
+    models and efforts (`thought_level`) are what the agent said in its last `session/new`, kept by
+    agent id in `acp-offers.json` in the config folder, so they appear after its first run or after
+    "Check" (which starts the agent in a temp folder, no model call) and stay over a restart. A
+    thread resumes in the mode its log says, launch mode included, or does not start
+    (`AgentBackend::resume_mode`, `mode_to_set`): before 2026-12-11 a resume after a restart dropped
+    a mode it did not know, and a Plan thread could write files. Tested from the replayed real
     traffic in `agents/fixtures/` (26 unit tests) and by an `--ignored` live test
     (`cargo test --lib -- --ignored live_acp`): a turn through the adapter on `agy acp`, then the same
     session taken back in a fresh process, which remembered its answer and replayed nothing. The
     commands are `agents_acp_agents`, `agents_set_acp_agents`, `agents_check_acp_agent`, all
     `agents.exec` (a list of programs this app runs, and a command may carry a token), and a
     command or argument holding `& | < > ^ % " \`` or a control character is refused. Left: no
-agent other than `agy`has been run (Gemini CLI, OpenCode and Goose are not installed here);
-the settings card, the launcher picking an ACP agent, and an approval answered in the feed were
-not driven in the app; the cost is not shown (ACP reports tokens); images and attachments are
+agent other than `agy`has been run (Gemini CLI, OpenCode and Goose are not installed here); the cost is not shown (ACP reports tokens); images and attachments are
 not sent;`fs`and`terminal` client methods are not offered.
   - Left in Phase 6: nothing built is missing; see the "Left" notes above.
 

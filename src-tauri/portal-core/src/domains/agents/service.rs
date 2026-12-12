@@ -469,7 +469,11 @@ impl AgentRunService {
 
     /// Replace the registered agents. They show in the launcher from the next list on.
     pub fn set_acp_agents(&self, agents: Vec<AcpAgent>) -> Result<Vec<AcpAgent>, String> {
-        self.acp_agents.set(agents)
+        let before = self.acp_agents.all()?;
+        let saved = self.acp_agents.set(agents)?;
+        let kept = |a: &AcpAgent| saved.iter().any(|s| s.id == a.id && s.command == a.command && s.args == a.args);
+        acp::forget(before.iter().filter(|a| !kept(a)).map(|a| a.id.as_str()));
+        Ok(saved)
     }
 
     /// Starts one registered agent in a throwaway folder and reports what it offers (no model
@@ -650,13 +654,13 @@ impl AgentRunService {
             _ => (row, backend_session_id),
         };
 
-        // The mode and effort the thread was last in, where the backend still offers them.
+        // The mode and effort the thread was last in, as far as the backend still takes them.
         let (mode, effort) = thread
             .as_ref()
             .map(|t| (t.state.permission_mode.clone(), t.state.effort.clone()))
             .unwrap_or_default();
         let caps = backend.capabilities();
-        let permission_mode = mode.filter(|m| caps.offers_mode(m)).unwrap_or_default();
+        let permission_mode = mode.map(|m| backend.resume_mode(m)).unwrap_or_default();
         let effort = effort.filter(|e| caps.offers_effort(e));
 
         // With no session of its own to resume, the backend starts from what the thread says.
@@ -2660,6 +2664,8 @@ mod tests {
         sent: std::sync::Mutex<Vec<String>>,
         /// How many turns still end in an error before the CLI says which session it is.
         failing: std::sync::atomic::AtomicUsize,
+        /// They take back a mode they do not list, as an ACP agent does.
+        keeps_mode: std::sync::atomic::AtomicBool,
     }
     struct SwitchControl {
         id: &'static str,
@@ -2703,6 +2709,10 @@ mod tests {
         /// The real backend's modes and efforts: a switch resets them to the new one's.
         fn capabilities(&self) -> ProviderCapabilities {
             capabilities_for(self.id).unwrap()
+        }
+        fn resume_mode(&self, last: String) -> String {
+            let keep = self.seen.keeps_mode.load(std::sync::atomic::Ordering::SeqCst);
+            if keep || self.capabilities().offers_mode(&last) { last } else { String::new() }
         }
         async fn start(&self, p: StartParams, tx: mpsc::UnboundedSender<AgentEvent>) -> Result<Box<dyn RunControl>, String> {
             self.seen.started.lock().unwrap().push(p.clone());
@@ -2832,6 +2842,32 @@ mod tests {
 
     fn said(messages: &[ChatMessage]) -> Vec<String> {
         messages.iter().map(|m| m.content.clone().unwrap_or_default()).collect()
+    }
+
+    /// A mode the backend does not list is not dropped unseen: the backend says what becomes of it
+    /// (an ACP agent lists nothing until it was started, and a Plan thread must stay in Plan).
+    #[tokio::test]
+    async fn a_resume_leaves_a_mode_that_is_not_listed_to_the_backend() {
+        for (keeps, resumed_in) in [(false, ""), (true, "own-mode")] {
+            let s = Switching::start("build it").await;
+            s.idle_with(2).await;
+            s.seen.keeps_mode.store(keeps, std::sync::atomic::Ordering::SeqCst);
+            let mode = AgentEvent::PermissionModeChanged { mode: "own-mode".into() };
+            s.hub.submit(&s.run, ThreadCommand::Provider(mode));
+            s.svc.cancel(&s.run).await.unwrap();
+            // The pump marks the row ended a moment after the process is.
+            let mut resumed = Err(String::new());
+            for _ in 0..300 {
+                resumed = s.svc.resume_session(&s.run, "more".into(), Some(("local", None))).await;
+                if resumed.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(resumed.as_deref(), Ok(s.run.as_str()));
+            let starts = s.starts();
+            assert_eq!((starts.len(), starts[1].permission_mode.as_str()), (2, resumed_in));
+        }
     }
 
     /// The whole move: the live process of the old backend ends, the row and the log change

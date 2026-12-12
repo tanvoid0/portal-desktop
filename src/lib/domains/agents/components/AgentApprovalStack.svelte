@@ -3,18 +3,15 @@
      blocked run stays visible from any page, not just while Agents is open.
      Mounted once from `app-shell.svelte`. -->
 <script lang="ts">
-  import { page } from '$app/state';
   import { createQuery } from '@tanstack/svelte-query';
   import ApprovalBanner from '$lib/domains/coder/components/ApprovalBanner.svelte';
   import type { PendingApproval } from '$lib/domains/coder/generated';
-  import { focusedAgentSession } from '$lib/config/agents-tabs';
   import { threadStore } from '$lib/domains/threads/state/threadStore.svelte';
   import { agentRuns } from '../state/agentRuns.svelte.js';
   import { agentSessionsQuery } from '../queries/agentsQueries.js';
 
   const sessionsQuery = createQuery(agentSessionsQuery);
   const sessions = $derived(sessionsQuery.data ?? []);
-  const focusedId = $derived(focusedAgentSession(page.url));
 
   const stacks = $derived.by(() => {
     const out: {
@@ -23,7 +20,7 @@
       pending: PendingApproval[];
     }[] = [];
     for (const id of agentRuns.runningIds) {
-      if (id === focusedId) continue;
+      if (id === agentRuns.openSession) continue;
       const pending = threadStore.view(id)?.approvals ?? [];
       if (pending.length === 0) continue;
       const summary = sessions.find((s) => s.id === id);

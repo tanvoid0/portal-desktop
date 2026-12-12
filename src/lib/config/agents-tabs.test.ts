@@ -3,7 +3,6 @@ import {
   DEFAULT_AGENT_BACKEND,
   agentTabPath,
   canOpenOverview,
-  focusedAgentSession,
   isHiddenBackend,
   providerFromParams,
   providerOptionsFor,
@@ -31,10 +30,10 @@ describe('sessionPath', () => {
     expect(sessionPath('codex', 'a b')).toBe('/ai/coder?provider=codex&session=a%20b');
   });
 
-  it('is read back by providerFromParams and focusedAgentSession', () => {
+  it('is read back by providerFromParams', () => {
     const url = new URL(`http://x${sessionPath('codex', 's1')}`);
     expect(providerFromParams(url.searchParams)).toBe('codex');
-    expect(focusedAgentSession(url)).toBe('s1');
+    expect(url.searchParams.get('session')).toBe('s1');
   });
 });
 
@@ -43,14 +42,6 @@ describe('providerFromParams', () => {
     expect(providerFromParams(new URLSearchParams(''))).toBeNull();
     expect(providerFromParams(new URLSearchParams('provider=portal'))).toBeNull();
     expect(providerFromParams(new URLSearchParams('id=1'))).toBeNull();
-  });
-});
-
-describe('focusedAgentSession', () => {
-  it('reads ?session= on the coder page only', () => {
-    expect(focusedAgentSession(new URL('http://x/ai/coder?session=s'))).toBe('s');
-    expect(focusedAgentSession(new URL('http://x/ai/coder?id=s'))).toBeNull();
-    expect(focusedAgentSession(new URL('http://x/other?session=s'))).toBeNull();
   });
 });
 

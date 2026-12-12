@@ -10,7 +10,7 @@
 //! already RCE-equivalent (a paired device holding it can make an agent run any command). A
 //! device without it cannot see or change the list.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -86,17 +86,20 @@ impl AcpAgentStore {
         // A damaged file is reported, not replaced.
         self.all()?;
         let text = serde_json::to_string_pretty(&clean).map_err(|e| e.to_string())?;
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
-        }
-        // Written beside the file and renamed over it, so a crash leaves the old list whole.
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, text).map_err(|e| format!("Could not write {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path)
-            .map_err(|e| format!("Could not replace {}: {e}", self.path.display()))?;
+        write_whole(&self.path, &text)?;
         Ok(clean)
     }
+}
+
+/// Written beside the file and renamed over it, so a crash leaves the old one whole.
+pub(super) fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("Could not write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("Could not replace {}: {e}", path.display()))
 }
 
 /// A command or an argument lands on a Windows `cmd /C` line for an npm shim, so it holds

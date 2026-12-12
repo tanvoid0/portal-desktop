@@ -70,6 +70,16 @@
     return caps.context_usage && thread ? contextUsageOf(thread.usage) : null;
   });
 
+  // For the global approval stack, which leaves out the session shown here.
+  $effect(() => {
+    const id = focusedId;
+    agentRuns.openSession = id;
+    return () => {
+      // The next panel may have mounted already.
+      if (agentRuns.openSession === id) agentRuns.openSession = null;
+    };
+  });
+
   // This tab's own workspace, so Portal-tab coder runs can't touch it. Reset
   // synchronously with the focus change, before the new session renders.
   const coderWorkspaceStore = provideCoderWorkspace();

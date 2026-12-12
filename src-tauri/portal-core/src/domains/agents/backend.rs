@@ -5,7 +5,7 @@
 //! Codex or Cursor later is "write an adapter module", not a rearchitecture.
 
 use async_trait::async_trait;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 use ts_rs::TS;
 
@@ -14,7 +14,7 @@ use super::events::AgentEvent;
 
 /// What a backend can run with, for the launcher's model picker. Empty when
 /// the backend has no enumerable list (the CLI just takes whatever default).
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../../src/lib/domains/agents/generated/")]
 pub struct BackendModel {
     pub id: String,
@@ -22,7 +22,7 @@ pub struct BackendModel {
 }
 
 /// One permission mode a provider offers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../../src/lib/domains/agents/generated/")]
 pub struct PermissionModeOption {
     /// Sent back verbatim to set it.
@@ -45,7 +45,7 @@ impl PermissionModeOption {
 }
 
 /// One reasoning-effort level a provider offers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../../src/lib/domains/agents/generated/")]
 pub struct EffortOption {
     /// Sent back verbatim to set it.
@@ -159,6 +159,11 @@ pub trait AgentBackend: Send + Sync {
     /// What this CLI really supports; the default is the set every CLI has.
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities::cli()
+    }
+    /// The permission mode a thread last in `last` resumes in. One that is not offered (a mode
+    /// only the CLI itself can enter) falls back to the CLI's default.
+    fn resume_mode(&self, last: String) -> String {
+        if self.capabilities().offers_mode(&last) { last } else { String::new() }
     }
     /// Start a run. Normalized events stream out on `events_tx` as they
     /// happen — the caller (the run service) owns fanning them out and

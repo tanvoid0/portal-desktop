@@ -82,6 +82,9 @@ class AgentRunsState {
   private subscribed = new Map<string, () => void>();
   /** Session ids with a live backend process right now. */
   runningIds = $state<Set<string>>(new Set());
+  /** The session on screen in the Agents workspace. Its URL is written with `replaceState`, which
+   *  `page.url` does not reliably follow, so whoever needs to know asks here. */
+  openSession = $state<string | null>(null);
   /** True once `listRunning` answered — before that `runningIds` is empty, not authoritative. */
   private runningKnown = $state(false);
   /** Handoff slot for "open Agents and pre-fill a new run" from another page

@@ -31,14 +31,6 @@ export function providerFromParams(params: Pick<URLSearchParams, 'get'>): string
   return provider && provider !== PORTAL_PROVIDER ? provider : null;
 }
 
-/** The backend session open on this URL, if any; what the global approval stack skips. */
-export function focusedAgentSession(url: {
-  pathname: string;
-  searchParams: Pick<URLSearchParams, 'get'>;
-}): string | null {
-  return url.pathname === CODER_PATH ? url.searchParams.get('session') : null;
-}
-
 /**
  * Backends kept out of every picker and filter for now (Codex is not in use). Only the choosing
  * is hidden: the adapter stays, and a thread that already exists keeps its name and its link.
