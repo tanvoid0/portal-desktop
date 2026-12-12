@@ -75,15 +75,11 @@ runs:
         releaseBody: |
           ## Portal Desktop v__VERSION__
 
-          ### Required: Agent Platform
+          ### AI backend: agent-platform (bundled)
 
-          All AI features require [**agent-platform**](https://github.com/tanvoid0/agent-platform/) running separately.
+          All AI features run on [**agent-platform**](https://github.com/tanvoid0/agent-platform/). This release bundles the `agent-platformd` daemon: Portal Desktop starts it on launch, attaches to one that is already running, and stops it on exit. There is nothing to install or run separately.
 
-          1. Clone and start: `git clone https://github.com/tanvoid0/agent-platform.git && cd agent-platform && pnpm install && pnpm dev:server`
-          2. Configure providers in the agent-platform desktop app (`pnpm dev`), or over `POST /api/v1/llm-proxy/env`
-          3. In Portal Desktop: **AI → Providers** → set base URL and workspace token
-
-          Setup guide: [docs/getting-started/AGENT_PLATFORM.md](https://github.com/tanvoid0/portal-desktop/blob/main/docs/getting-started/AGENT_PLATFORM.md)
+          Setup notes, and how to run your own platform: [docs/getting-started/AGENT_PLATFORM.md](https://github.com/tanvoid0/portal-desktop/blob/main/docs/getting-started/AGENT_PLATFORM.md)
 
           ### Downloads
 

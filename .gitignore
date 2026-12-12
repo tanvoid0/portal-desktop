@@ -102,3 +102,6 @@ src-tauri/binaries/
 
 # Written by the release editor before it overwrites .portal/pipeline.yml
 .portal/*.bak
+
+# graphify knowledge-graph output (regenerate with /graphify)
+graphify-out/

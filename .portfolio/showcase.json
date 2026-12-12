@@ -1,7 +1,7 @@
 {
   "product": {
     "tagline": "A desktop workspace for developers: a terminal, AI chat, a coding agent and a project and disk audit, in one app for Windows, macOS and Linux.",
-    "summary": "Portal Desktop puts a terminal, an AI chat, a coding agent and tools for keeping a developer machine tidy in one window. Its AI features run through Agent Platform, which you run separately, so the app holds a server address and a token rather than your provider keys. Installers for Windows, macOS and Linux update themselves when a new release is out.",
+    "summary": "Portal Desktop puts a terminal, an AI chat, a coding agent and tools for keeping a developer machine tidy in one window. Its AI features run through Agent Platform, whose daemon the app bundles and starts for you, so your provider keys stay with the platform rather than the app. Installers for Windows, macOS and Linux update themselves when a new release is out.",
     "features": [
       {
         "title": "A terminal with an AI mode",

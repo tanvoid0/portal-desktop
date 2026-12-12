@@ -21,6 +21,12 @@ Security documentation, audits, and best practices:
 - **[Database Security](./security/DATABASE_SECURITY.md)** - Database security measures and best practices
 - **[Tauri Key Management](./security/TAURI_KEY_MANAGEMENT.md)** - Signing key management and recovery procedures
 
+### [Architecture decisions](./architecture/)
+
+Why things are built the way they are. Each says whether it is proposed or accepted:
+
+- **[ADR-0001: Browser support](./architecture/adr-0001-browser-support.md)** - How the UI runs in a browser without faking Tauri: the backend client, ports and secrets, and the call contract
+
 ### [Development](./development/)
 
 Architecture, patterns, and development guides:

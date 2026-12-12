@@ -1,6 +1,6 @@
 # Agent Platform (required)
 
-Portal Desktop routes **all AI features** through [agent-platform](https://github.com/tanvoid0/agent-platform/) — chat, tasks, documents, disk analysis, and the Coder agent. The desktop app is a client; you must run agent-platform separately.
+Portal Desktop routes **all AI features** through [agent-platform](https://github.com/tanvoid0/agent-platform/) — chat, tasks, documents, disk analysis, and the Coder agent. The desktop app is a client. Release builds bundle the `agent-platformd` daemon: Portal starts it on launch (loopback `:18410`), attaches if one is already running, and stops it on exit, so there is nothing to run separately.
 
 ## Architecture
 
@@ -24,6 +24,8 @@ Portal Desktop does **not** embed LLM providers. It connects to agent-platform f
 - Smart titles, commit messages, and other background LLM calls
 
 ## Quick start
+
+Release builds do not need this section: they start their own `agent-platformd`. Follow it only to run the platform yourself, for example in dev (see the [README](../../README.md#ai-backend-bundled-agent-platformd) for `AGENT_PLATFORM_DAEMON_EXE`).
 
 ### 1. Clone and run agent-platform
 

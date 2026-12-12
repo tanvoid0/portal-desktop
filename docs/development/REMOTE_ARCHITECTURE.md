@@ -318,6 +318,10 @@ browser access at the server level" and both of its branches returned
 imported and never called. A file claiming a control nobody has is worse than no
 file. `src/lib/utils/serverUtils.ts` was its last consumer.
 
+> **Under review:** [ADR-0001](../architecture/adr-0001-browser-support.md) proposes how the browser
+> should reach the backend, who may use its port, and what a call promises on either transport. It
+> is not accepted or built yet.
+
 **Decided against: routing the webview over HTTP.** `daemon.rs::browser_origin`
 refuses any request carrying an `Origin` header, on both `/events` and `/rpc`:
 
