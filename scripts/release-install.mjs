@@ -37,7 +37,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, parse, resolve } from 'node:path';
+import { join, parse, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -52,7 +52,6 @@ const LOG_PATH = join(STATE_DIR, 'release-install.log');
 const EXE =
   process.env.PORTAL_EXE ??
   join(process.env.LOCALAPPDATA ?? '', 'Portal Desktop', 'portal_desktop.exe');
-const INSTALL_DIR = dirname(EXE);
 const DATA_DIR = join(process.env.APPDATA ?? '', 'com.tanvoid0.portal-desktop');
 
 // Files that do not change the app. A commit touching only these is not "behind".
@@ -310,7 +309,7 @@ async function main(flags, auto) {
     say(`Cargo overrides: ${JSON.stringify(setup.env)}`);
     say(`Signing key set: ${hasSigningKey()} (off: updater artifacts disabled for the build)`);
     say(`Installer dir: ${setup.bundleDir}`);
-    say(`Installed exe: ${EXE} (running: ${portalRunning()}, dev sidecars: ${devSidecars()})`);
+    say(`Installed exe: ${EXE} (running: ${portalRunning()})`);
     say(`Behind HEAD: ${staleReason() ?? 'no'}`);
     return;
   }
