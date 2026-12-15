@@ -1,7 +1,7 @@
 ---
 id: QA-208
 title: Opening a project page starts a shell in its folder that stays after the project is deleted and keeps the folder locked
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: projects / terminal
@@ -102,3 +102,19 @@ Result: the rework holds, status left **fixed** (the live shell is not covered).
 Not covered: a real shell in the desktop window and the original symptom (folder stays locked, EBUSY after deleting the project). Terminal commands are `desktop_only` here, so I cannot see a PTY start or stop. To close it: `node .claude/qa/scripts/QA-208.mjs` against the desktop app (CDP :9222), or the owner can open a project overview, delete the project and delete its folder.
 
 After: `.claude/qa/shots/QA-208-after-r2-other-project-overview-no-terminal.png`
+
+### Round 3 (desktop window, the half that was missing), 2026-12-15
+
+Mode: the REAL desktop app, dev build and dev data, window open, CDP :9222 (dev app pid 31960, backend :18421). Throwaway projects "QA Live Shell A/B/C/D" on new folders under the session scratchpad, all deleted afterwards. A shell was detected two ways: the backend's own PTY list (`get_terminal_processes`, which carries the working directory each PTY was started in) and the process tree of the dev app (`Win32_Process`; Windows does not expose a cwd, so the folder lock was also tested by renaming the folder). Scripts: `QA-208-verify-live.mjs` (main run), `QA-208-verify-live-page-delete.mjs`, `QA-208-verify-live-return.mjs`, `QA-208-verify-live-orphan.mjs`.
+
+Result: **verified**.
+- A overview (full page load, 8 s): no PTY in A's folder, no child process under the app, no tab record, 0 xterm nodes, folder rename succeeds. `QA-208-after-live-overview-no-shell-3.png`.
+- Terminal tab: exactly one PTY in A's folder (one `powershell.exe` under the app), one tab record "QA Live Shell A Terminal 1", folder rename now fails with EBUSY (the shell holds it, as expected while it is open). Overview tab and back to Terminal: same PTY id and pid, no second shell. `QA-208-after-live-terminal-tab-one-shell-3.png`.
+- Other project's overview (client-side navigation) and back to A's overview, then browser Back/Forward: no PTY for B, no xterm nodes, no new shell for A. Leaving A's page ends A's shell (PTY status `killed`, as the Fix describes: the terminal component unmounts); coming back to the overview starts nothing.
+- Delete A from the Projects list: no PTY left, no process left, A's tab record gone, folder renamed and then deleted from disk without a lock. `QA-208-after-live-project-deleted-shell-gone.png`.
+- Delete from the project's own page (More > Delete project) while the Terminal tab shell is live: PTY `killed`, tab record gone, folder rename succeeds. `QA-208-after-live-delete-from-own-page-shell-gone.png`.
+- Neighbourhood: Terminal tab, leave the project, come back and open Terminal again: one new working shell is started (new PTY, the old one stays `killed`), no extra shell on the overview in between. `QA-208-after-live-terminal-tab-second-visit.png`.
+
+Not part of this fix (seen, not filed): a shell started on the Terminal tab and then orphaned by a full page reload (`page.goto`) stays running, and deleting the project afterwards does not end it; the folder stays EBUSY (`QA-208-after-live-orphan-after-reload-delete.png`). This is the case the Fix lists under "Not covered" and matches QA-311. I ended that own throwaway PTY through the app (`kill_terminal_process` with the PTY uuid from `get_terminal_processes`), after which the folder was free. Also, my page loads of `/terminal` each left a global "Terminal 1" shell (empty cwd) running under the dev app; those are the owner's global tab and were left alone.
+
+Fixtures cleaned: all four projects deleted, all folders removed, no QA PTY running.

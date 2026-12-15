@@ -1,0 +1,40 @@
+// QA-220 live (real window, CDP :9222, dev data): throwaway project "QA Live Backup" with a fake .env.
+// Backup tab: drive card on top, "Open drive copy" lands on /projects/sync with External drive selected, env block still there.
+// No drive copy is started.   node .claude/qa/scripts/QA-220-live.mjs
+import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { open } from './app.mjs';
+const ROOT = 'C:/Users/tanvo/AppData/Local/Temp/claude/s/176956187959/scratchpad/qa-220-live';
+const dir = `${ROOT}/qa-live-backup`;
+mkdirSync(dir, { recursive: true });
+writeFileSync(`${dir}/package.json`, '{ "name": "qa-live-backup", "version": "1.0.0" }');
+writeFileSync(`${dir}/.env`, 'QA_FAKE_VALUE=not-a-secret\n');
+const app = await open('projects');
+const { page } = app;
+const invoke = (cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+for (const p of await invoke('get_all_projects', {})) if (p.name === 'QA Live Backup') await invoke('delete_project', { id: p.id });
+const P = await invoke('create_project', { name: 'QA Live Backup', path: dir });
+await page.goto(new URL(`/projects/${P.id}`, page.url()).href);
+await page.getByText('QA Live Backup').first().waitFor({ timeout: 60000 });
+await page.waitForTimeout(3000);
+await page.getByRole('tab', { name: 'Backup' }).click();
+await page.waitForTimeout(3000);
+const panel = page.getByRole('tabpanel');
+console.log('panel text:', (await panel.innerText()).replace(/\n+/g, ' | ').slice(0, 1200));
+const card = page.getByText('Copy this project to a drive').first();
+const env = page.getByText(/Env file backup/i).first();
+const cb = await card.boundingBox();
+const eb = await env.boundingBox();
+console.log('card visible:', await card.isVisible(), '| card y', cb && Math.round(cb.y), '| env block y', eb && Math.round(eb.y), '| card above env:', cb && eb ? cb.y < eb.y : 'n/a');
+console.log('buttons in panel:', JSON.stringify(await panel.getByRole('button').evaluateAll((els) => els.map((e) => e.innerText.trim() + (e.disabled ? ' [disabled]' : '')))));
+console.log('shot', await app.shot('QA-220-after-live-backup-tab-drive-card-on-top'));
+const btn = page.getByRole('button', { name: 'Open drive copy' });
+console.log('Open drive copy: count', await btn.count(), 'enabled', await btn.isEnabled().catch(() => 'n/a'));
+await btn.click();
+await page.waitForTimeout(3000);
+console.log('url after click:', new URL(page.url()).pathname, '| selected tab:', JSON.stringify(await page.getByRole('tab', { selected: true }).allInnerTexts()));
+console.log('page text:', (await page.locator('main').innerText()).replace(/\n+/g, ' | ').slice(0, 800));
+console.log('shot', await app.shot('QA-220-after-live-open-drive-copy-lands-on-external-drive'));
+await page.goBack();
+await page.waitForTimeout(2500);
+console.log('back: url', new URL(page.url()).pathname, '| Backup tab still selected:', JSON.stringify(await page.getByRole('tab', { selected: true }).allInnerTexts()));
+await app.done();

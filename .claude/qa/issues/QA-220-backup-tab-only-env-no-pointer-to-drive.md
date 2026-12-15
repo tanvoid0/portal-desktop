@@ -1,7 +1,7 @@
 ---
 id: QA-220
 title: "The project \"Backup\" tab backs up only .env files and does not point to the external drive copy"
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: projects/[id] (Backup)
@@ -54,3 +54,16 @@ Also touches QA-228 (same page file).
 Seen: the Backup tab of `QA verify alpha` shows the drive section's own notice "Copy to an external drive is only in the Portal window / It reads and writes the drives attached to the computer Portal runs on." above the env one ("Env file backup is only in the Portal window"), so the browser message is about drives, not the vault (`.claude/qa/shots/QA-220-after-backup-tab-drive-card-browser.png`). /projects/sync has the tabs Projects, Environments, External drive and selects External drive on click (`QA-220-after-sync-external-drive-tab-browser.png`); in the code the tab is bound to `syncAll.tab`, which the button sets before `goto`.
 
 Not seen: the "Copy this project to a drive" card itself, the "Open drive copy" button, and the landing on the External drive tab. Needs the real window with CDP (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222 pnpm tauri:dev`); rerun `QA-220.mjs` there (it clicks the button and prints the selected tab).
+
+### Round 2 (desktop window), 2026-12-15
+
+Mode: the REAL desktop app, dev build and dev data, window open, CDP :9222. Fixture: project "QA Live Backup" (fake `.env` containing `QA_FAKE_VALUE=not-a-secret`) on a new folder under the session scratchpad; project and folder deleted afterwards. Scripts: `QA-220-live.mjs`, `QA-220-live-env.mjs`. No drive copy was started and no drive was chosen.
+
+Result: **verified**.
+- Backup tab: "Copy this project to a drive" is the first card, at the top (y 208 against 363 for the env block), with its one line of text ("Choose the drive and tick this project on the External drive tab of Sync.") and an enabled "Open drive copy" button. `QA-220-after-live-backup-tab-drive-card-on-top.png`.
+- "Open drive copy" goes to `/projects/sync` and the External drive tab is the selected one (empty "Choose a drive..." state, "Copy / update selected (0)" disabled). Browser Back returns to the project with the Backup tab still selected. `QA-220-after-live-open-drive-copy-lands-on-external-drive.png`.
+- The "Env file backup" block below is intact: Rescan found the fixture's `.env` ("QA Live Backup | .env | Not backed up"), "Back up new files (1)" and the row's "Back up" enabled, "Restore missing (0)" disabled. Clicking "Back up" opens the vault dialog "Set up your vault" (the dev vault has no master password; I did not set one, so the backup itself could not be completed and the vault gate is the expected path). `QA-220-after-live-env-block-back-up-works.png` shows that dialog (the file name was chosen before the vault answer was known).
+
+Not covered: a completed env backup and restore (needs a vault master password, not set in dev data); a real drive copy (not run, by instruction).
+
+Seen, not filed: nothing new on this tab.
