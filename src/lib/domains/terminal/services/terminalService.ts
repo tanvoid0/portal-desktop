@@ -9,6 +9,7 @@ import { commandHistoryStore, type CommandResult } from '../stores/commandHistor
 import { commandBlockStore } from '../stores/commandBlockStore';
 import { patternCollector } from '$lib/domains/learning';
 import { subscribeTerminalOutput, ensureTerminalOutputListener } from './terminalOutputBus';
+import { cleanTerminalOutput, dropCommandEcho } from '../utils/textUtils';
 
 export interface SendInputOptions {
   /**
@@ -243,7 +244,8 @@ export class TerminalService {
     await ensureTerminalOutputListener();
 
     return subscribeTerminalOutput(processId, (output) => {
-      if (this.currentCommand) {
+      // The exit event carries the app's own "Process exited" line, which the command did not print.
+      if (this.currentCommand && output.output_type !== 'exit') {
         this.currentCommand.output += output.content;
       }
 
@@ -453,7 +455,7 @@ export class TerminalService {
             tabId,
             {
               command: current.command,
-              output: current.output,
+              output: dropCommandEcho(cleanTerminalOutput(current.output), current.command),
               exitCode: detectedExitCode,
               duration,
               processId: current.processId,

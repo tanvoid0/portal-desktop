@@ -712,6 +712,45 @@ describe('a command whose shell went away before it finished', () => {
     ]);
   });
 
+  it('records the output of a typed exit without its echo, the shell markers or the exit banner', async () => {
+    // QA-313: the row read `exit \\ Process exited with code: 0`.
+    const env = await fresh();
+    const bus = await import('./terminalOutputBus');
+    let emit!: (output: TerminalOutput) => void;
+    vi.mocked(bus.ensureTerminalOutputListener).mockResolvedValue(undefined);
+    vi.mocked(bus.subscribeTerminalOutput).mockImplementation(async (_id, handler) => {
+      emit = handler;
+      return () => {};
+    });
+    request.mockImplementation(async (command: string) => {
+      if (command === 'get_terminal_process') return { id: 'p1', tab_id: 't1' };
+      if (command === 'get_process_exit_code') return 0;
+      return [];
+    });
+    await env.TerminalService.subscribeToOutput('p1', () => {});
+    env.TerminalService.startCommandTracking('exit', 't1', 'p1');
+
+    emit({
+      process_id: 'p1',
+      output_type: 'stdout',
+      content: 'exit\r\n\x1b]133;B;0\x1b\\\x1b]133;A;C:\\work\x1b\\',
+      timestamp: 't',
+    });
+    emit({
+      process_id: 'p1',
+      output_type: 'exit',
+      content: '\nProcess exited with code: 0\n',
+      timestamp: 't',
+    });
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(env.store.getTabHistory('t1')[0]).toMatchObject({
+      command: 'exit',
+      exitCode: 0,
+      output: '',
+    });
+  });
+
   /**
    * Processes that can report an exit: `exit(id)` is the backend's exit event for one of them,
    * handled as `TerminalService` handles it (its tab and exit code looked up from the backend).

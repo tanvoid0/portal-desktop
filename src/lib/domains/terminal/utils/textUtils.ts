@@ -13,13 +13,13 @@ export function stripAnsiCodes(text: string): string {
   let cleaned = text;
 
   // Remove OSC (Operating System Command) sequences: ]0; ... \x07 or ]0; ... \x1b\\
-  // These include window title changes, icon names, etc.
-  // Match: ESC] followed by digits, semicolon, any chars until BEL (\x07) or ESC\ or end
-  cleaned = cleaned.replace(/\x1b\]\d+;[^\x07\x1b]*[\x07\x1b\\]/g, '');
-  cleaned = cleaned.replace(/\x1b\]\d+;[^\x07\x1b]*/g, '');
+  // These include window title changes, icon names, and the shell's OSC 133 markers.
+  // Match: ESC] followed by digits, semicolon, any chars until BEL (\x07) or ESC\ (the
+  // two-character string terminator, taken whole: ESC alone would leave its `\` behind
+  // in the text, QA-313) or end
+  cleaned = cleaned.replace(/\x1b\]\d+;[^\x07\x1b]*(?:\x07|\x1b\\)?/g, '');
   // Also handle without ESC prefix (just ]digit;)
-  cleaned = cleaned.replace(/\]\d+;[^\x07\x1b]*[\x07\x1b\\]/g, '');
-  cleaned = cleaned.replace(/\]\d+;[^\x07\x1b]*/g, '');
+  cleaned = cleaned.replace(/\]\d+;[^\x07\x1b]*(?:\x07|\x1b\\)?/g, '');
 
   // Remove all ANSI escape sequences (CSI, SGR, etc.)
   // Match ESC[ or ESC( followed by parameters and final character
@@ -41,7 +41,8 @@ export function stripAnsiCodes(text: string): string {
   cleaned = cleaned.replace(/\x1b\[[0-9;]*[JK]/g, ''); // Erase in display/line
   cleaned = cleaned.replace(/\x1b\[[0-9;]*[su]/g, ''); // Save/restore cursor
 
-  // Remove any remaining escape characters
+  // A string terminator whose sequence is already gone, then any remaining escape characters
+  cleaned = cleaned.replace(/\x1b\\/g, '');
   cleaned = cleaned.replace(/\x1b/g, '');
   cleaned = cleaned.replace(/\u009b/g, '');
 
@@ -168,6 +169,18 @@ export function cleanTerminalOutput(text: string): string {
   cleaned = cleaned.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, '');
 
   return cleaned.trim();
+}
+
+/**
+ * Takes the echo of the typed command off the front of already cleaned `output`. A shell with no
+ * integration echoes what it was sent ahead of the command's own output, and that echo is not
+ * part of it: `exit` then has no output, not `exit`.
+ */
+export function dropCommandEcho(output: string, command: string): string {
+  const typed = command.trim().replace(/[ \t]+/g, ' ');
+  if (!typed) return output;
+  const [first, ...rest] = output.split('\n');
+  return first.trim() === typed ? rest.join('\n') : output;
 }
 
 /**
