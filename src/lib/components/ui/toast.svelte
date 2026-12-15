@@ -71,8 +71,11 @@
   const config = $derived(variantConfig[variant]);
   const Icon = $derived(config.icon);
 
-  // Auto-dismiss functionality
-  let timeoutId: ReturnType<typeof setTimeout>;
+  // Auto-dismiss functionality. A toast is mounted only while it is drawn (the
+  // container holds the older ones back), so its timer starts when it is drawn
+  // and is cleared when it is held back again (see onMount's cleanup).
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let removeId: ReturnType<typeof setTimeout> | undefined;
 
   function startTimer() {
     if (duration > 0) {
@@ -90,7 +93,8 @@
 
   function dismiss() {
     isRemoving = true;
-    setTimeout(() => {
+    removeId = setTimeout(() => {
+      removeId = undefined;
       onClose?.();
     }, 300);
   }
@@ -113,12 +117,23 @@
 
   onMount(() => {
     // Show toast with animation
-    setTimeout(() => {
+    const showId = setTimeout(() => {
       isVisible = true;
     }, 10);
 
     // Start auto-dismiss
     startTimer();
+
+    return () => {
+      clearTimeout(showId);
+      pauseTimer();
+      // Dismissed but held back before the exit animation finished: finish the
+      // removal now, otherwise it would reappear when the stack drains.
+      if (removeId) {
+        clearTimeout(removeId);
+        onClose?.();
+      }
+    };
   });
 </script>
 
@@ -140,7 +155,12 @@
       <div class="text-sm leading-none">{title}</div>
     {/if}
     {#if description}
-      <div class="text-sm leading-relaxed text-muted-foreground">
+      <!-- Clamped so one long error stays small; hover or focus opens the full text
+           (scrolling past 40vh), and the title carries it too. -->
+      <div
+        class="line-clamp-3 text-sm leading-relaxed break-words text-muted-foreground group-focus-within:line-clamp-none group-focus-within:max-h-[40vh] group-focus-within:overflow-y-auto group-hover:line-clamp-none group-hover:max-h-[40vh] group-hover:overflow-y-auto"
+        title={description}
+      >
         {description}
       </div>
     {/if}
@@ -156,7 +176,13 @@
     variant="ghost"
     size="sm"
     onclick={handleClose}
-    class="-mr-1 h-6 w-6 shrink-0 p-0 opacity-0 transition-opacity group-hover:opacity-100"
+    class={cn(
+      '-mr-1 h-6 w-6 shrink-0 p-0 transition-opacity',
+      // A toast that never dismisses itself (errors) must show how to dismiss it.
+      duration > 0
+        ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+        : 'opacity-70 hover:opacity-100'
+    )}
     aria-label="Close notification"
   >
     <X class="h-3.5 w-3.5" />

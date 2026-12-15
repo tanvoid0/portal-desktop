@@ -5,7 +5,9 @@
 
 <script lang="ts">
   import { toastStore, toastActions } from '$lib/domains/shared/stores/toastStore';
+  import { splitToasts } from '$lib/domains/shared/utils/toastStack';
   import { cn } from '$lib/utils';
+  import { Button } from './button';
   import Toast from './toast.svelte';
 
   interface Props {
@@ -27,15 +29,33 @@
   };
 
   const positionClasses = $derived(positionConfig[position]);
+
+  // Only the newest few are drawn so a run of failures cannot grow into a wall;
+  // the rest stay in the store and come back as these are dismissed.
+  const stack = $derived(splitToasts($toastStore.toasts));
 </script>
 
-<!-- Toast Container -->
+<!-- Toast Container: the box itself never takes a click, only the toasts do -->
 <div
-  class={cn('fixed z-50 flex w-full max-w-sm flex-col gap-2', positionClasses, className)}
+  class={cn(
+    'toast-stack pointer-events-none fixed z-50 flex w-full max-w-sm flex-col gap-2',
+    positionClasses,
+    className
+  )}
   aria-live="polite"
   aria-label="Notifications"
 >
-  {#each $toastStore.toasts as toast (toast.id)}
+  {#if stack.hidden > 0}
+    <div
+      class="pointer-events-auto flex items-center justify-between gap-2 rounded-lg border bg-card py-1 pr-1 pl-3 text-xs text-muted-foreground"
+    >
+      <span>{stack.hidden} earlier {stack.hidden === 1 ? 'notification' : 'notifications'}</span>
+      <Button variant="ghost" size="sm" onclick={() => toastActions.clear()}>
+        Dismiss all {stack.hidden + stack.visible.length}
+      </Button>
+    </div>
+  {/if}
+  {#each stack.visible as toast (toast.id)}
     <Toast
       id={toast.id}
       title={toast.title}
@@ -47,3 +67,22 @@
     />
   {/each}
 </div>
+
+<style>
+  /* While a modal dialog or sheet is open the stack stays on screen (an error is
+     never hidden) but lets every click through, so the dialog's Confirm / Cancel
+     can never sit under a toast. It is also faded so it does not read as clickable
+     or hide the dialog's buttons. Both apply only for that time. */
+  :global(body:has([role='dialog'][data-state='open'], [role='alertdialog'][data-state='open']))
+    .toast-stack {
+    opacity: 0.5;
+  }
+
+  :global(body:has([role='dialog'][data-state='open'], [role='alertdialog'][data-state='open']))
+    .toast-stack,
+  :global(body:has([role='dialog'][data-state='open'], [role='alertdialog'][data-state='open']))
+    .toast-stack
+    :global(*) {
+    pointer-events: none;
+  }
+</style>
