@@ -58,12 +58,13 @@
 
 <div class="command-history flex h-full flex-col">
   <!-- Header -->
-  <div class="divider-edge-b divider-edge-full flex items-center justify-between p-3">
-    <div class="flex items-center space-x-2">
-      <h3 class="text-sm font-medium text-foreground">Command History</h3>
+  <div class="divider-edge-b divider-edge-full flex items-center justify-between gap-2 p-3">
+    <!-- In a narrow rail the Avg badge gives way first, then the title; Clear never leaves the edge. -->
+    <div class="flex min-w-0 items-center gap-2">
+      <h3 class="min-w-0 truncate text-sm font-medium text-foreground">Command History</h3>
       {#if averageDuration > 0}
-        <Badge variant="outline" class="text-xs">
-          Avg: {formatDuration(averageDuration)}
+        <Badge variant="outline" class="min-w-0 shrink text-xs" title="Average duration">
+          <span class="truncate">Avg: {formatDuration(averageDuration)}</span>
         </Badge>
       {/if}
     </div>
@@ -71,7 +72,7 @@
       variant="ghost"
       size="sm"
       onclick={clearHistory}
-      class="text-xs text-muted-foreground hover:text-foreground"
+      class="shrink-0 text-xs text-muted-foreground hover:text-foreground"
       title="Clear history"
     >
       Clear
@@ -89,35 +90,46 @@
         onkeydown={(e) => e.key === 'Enter' && showEntryDetails(entry)}
         type="button"
       >
-        <div class="mb-2 flex items-start justify-between">
-          <div class="flex items-center space-x-2">
-            <span
-              class="text-xs {status.color}"
-              role="img"
-              aria-label={status.label}
-              title={status.detail ? `${status.label}: ${status.detail}` : status.label}
-            >
-              {status.icon}
-            </span>
-            <code class="rounded bg-muted px-2 py-1 font-mono text-sm text-foreground">
-              {entry.command}
-            </code>
-            {#if entry.duration}
-              <Badge
-                variant={getDurationBadgeVariant(entry.duration)}
-                class="text-xs {getDurationColor(entry.duration)}"
+        {@const preview = formatCommandOutput(entry.output, 80)}
+        <!-- Button is a nowrap flex row: one column child keeps the output under the command, not beside it. -->
+        <div class="flex w-full min-w-0 flex-col gap-2">
+          <div class="flex w-full min-w-0 items-start gap-3">
+            <div class="flex min-w-0 flex-1 items-center gap-2">
+              <span
+                class="shrink-0 text-xs {status.color}"
+                role="img"
+                aria-label={status.label}
+                title={status.detail ? `${status.label}: ${status.detail}` : status.label}
               >
-                {formatDuration(entry.duration)}
-              </Badge>
-            {/if}
+                {status.icon}
+              </span>
+              <code
+                class="min-w-0 truncate rounded bg-muted px-2 py-1 font-mono text-sm text-foreground"
+                title={entry.command}
+              >
+                {entry.command}
+              </code>
+              {#if entry.duration}
+                <!-- The variant carries its own legible text colour; a status colour on top of it was green on blue. -->
+                <Badge variant={getDurationBadgeVariant(entry.duration)} class="text-xs">
+                  {formatDuration(entry.duration)}
+                </Badge>
+              {/if}
+            </div>
+            <span
+              class="shrink-0 pt-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+            >
+              {formatTimestamp(entry.timestamp)}
+            </span>
           </div>
-          <span class="text-xs text-muted-foreground">
-            {formatTimestamp(entry.timestamp)}
-          </span>
-        </div>
 
-        <div class="text-xs text-muted-foreground">
-          {formatCommandOutput(entry.output, 80)}
+          {#if preview}
+            <div
+              class="line-clamp-2 w-full text-xs break-words whitespace-normal text-muted-foreground"
+            >
+              {preview}
+            </div>
+          {/if}
         </div>
       </Button>
     {:else}

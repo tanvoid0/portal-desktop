@@ -4,12 +4,18 @@
 
 export function formatDuration(ms: number): string {
   if (ms < 1000) {
-    return `${ms}ms`;
+    // An average is a float (158.666...), so whole milliseconds only.
+    const rounded = Math.round(ms);
+    // 999.5 and up rounds to 1000, which reads as "1000ms" — a whole second instead.
+    return rounded < 1000 ? `${rounded}ms` : '1.0s';
   }
 
-  const seconds = Math.floor(ms / 1000);
+  let seconds = Math.floor(ms / 1000);
   if (seconds < 60) {
-    return `${(ms / 1000).toFixed(1)}s`;
+    const text = (ms / 1000).toFixed(1);
+    // 59.95s and up rounds to "60.0s", which is a minute.
+    if (text !== '60.0') return `${text}s`;
+    seconds = 60;
   }
 
   const minutes = Math.floor(seconds / 60);
