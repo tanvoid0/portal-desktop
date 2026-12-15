@@ -1,7 +1,7 @@
 ---
 id: QA-293
 title: AI > Code first screen: two chips both say "Auto", the project picker is tiny at the top right, and the AI "Home" tab is the chat page
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: ai/coder
@@ -51,4 +51,33 @@ Checks 2026-12-15: svelte-check 0 errors 0 warnings, eslint and prettier clean, 
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+**Verdict: verified**
+
+Date: 2026-12-16. Mode: browser on http://localhost:1420 (real dev daemon behind vite). Playwright + Edge, 1280x800.
+
+#### What I ran
+- `/ai` (redirects to `/ai/chat`): read tabs and breadcrumb.
+- Click "Code" (`/ai/coder`) in two states: (a) the dev copy has 0 projects (the state the first-step line is for), (b) with one fixture project `QA portal` present (the picker auto-selects the first project when nothing was remembered: `CoderProjectSelector.resolveDefaultWorkspace`).
+- Read the composer chips' text, aria-label and title; tried to type into the composer with no project; opened the picker.
+- Scripts: scratchpad t293.mjs, t293b.mjs, t293c.mjs.
+
+#### What I saw
+- Chat page: tab strip reads "Chat | Code"; breadcrumb reads "Home > AI > Chat" (top bar), page card title "AI Chat". Old "Home" is gone.
+- Code, no project: the picker at the top right reads "Select a project..." and has an accent-colour focus ring/border. Centre of the pane reads "Choose a project to start / Pick one from the list above, or use the folder button to browse for it. The agent works inside that folder." The composer is held: `textarea` is `disabled`, placeholder "Choose a project above to start...", typing "hello" leaves it empty. Right rail says "No project selected."
+- Code, project present: composer is enabled ("Ask the coder..."), picker shows "QA portal - C:/Users/...", right rail "Environment: qa-portal + path".
+- Chips under the composer: "Permissions Review" (aria-label "Permissions: Review", title "Permissions: Review, Prompt before mutating actions (Ctrl+Shift+P)") and "Mode Auto" (aria-label "Mode: Auto", title "Agent mode: Auto, Decides and adapts per task. Shift+Tab cycles the modes."). The two no longer read the same and each says what it controls.
+- Console: three 404s from `/rpc/ai_platform_health` (x2) and `/rpc/get_ai_provider_config`: the agent platform is not on this dev instance.
+
+Screenshots: `D:\projects\portal-desktop\.claude\qa\shots\QA-293-after-ai-chat-landing-2.png`, `QA-293-after-code-first-screen.png` (project auto-picked), `QA-293-after-code-first-screen-2.png` (no project: first-step state), `QA-293-after-code-picker-open-no-projects.png`.
+
+#### Residuals judged against Expected ("first step obvious, each control says what it is")
+- Unlabelled second tab strip: not reproducible in this build. The header line now has only "Chat | Code"; provider filters ("All | Claude Code 331 | Gemini Antigravity 1") sit under a "Sessions" heading in the left rail with a "332 sessions in 56 workspaces" line. Not a reason to reopen.
+- Orange stars: the Workspaces list shows plain grey folder icons, no stars. Not reproducible.
+- Small picker top right: still `w-64` mono text at the top right, but it now has an accent border when empty and the centre pane points at it. It does not justify reopening on its own. Minor wording: copy says "from the list above" while the picker is up and to the right.
+- The two "Loading..." selects on the Chat page (Agent Platform / model) still read "Loading..." forever when the platform is down (see new observations).
+
+Verdict: all three Expected points hold. Residuals alone do not justify reopening.
+
+#### New observations (not filed)
+- With a remembered or default project (first in the list is picked automatically), nothing in the composer says which project the prompt will run in except the small header picker; the footer label next to the keyboard hints is cut to "qa..." / "No ..." (branch icon + 2-3 characters), so it is cryptic.
+- Chat page with the agent platform down: "Agent Platform [Loading...] [Loading...]" with no "not running" message (404 on ai_platform_health), the QA-293 Actual bullet 6 is still true. It is an environment state, not part of Expected.

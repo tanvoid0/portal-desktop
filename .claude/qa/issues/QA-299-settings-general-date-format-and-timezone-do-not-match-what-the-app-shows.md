@@ -1,7 +1,7 @@
 ---
 id: QA-299
 title: Settings > General shows Timezone "UTC" and Date Format "%Y-%m-%d", but the app shows 04/12/2026 and local times
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: settings/general
@@ -49,4 +49,33 @@ Checks 2026-12-15: svelte-check 0 errors 0 warnings, eslint and prettier clean, 
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+**Verdict: verified** (Disk could not be checked: no dated data and I did not run a cleanup)
+
+Date: 2026-12-16. Mode: browser on http://localhost:1420 (real dev daemon behind vite). Playwright + Edge, 1280x800. Machine: `Intl` zone Asia/Shanghai (UTC+8), locale en-GB. Scripts: scratchpad t299set.mjs (sets pickers, Saves), t299sweep.mjs (visits screens, prints date strings), t299reset.mjs.
+
+#### Settings before and after
+- Start: stored `timezone "UTC", date_format "%Y-%m-%d", time_format "24h"` (the old defaults), General showed the new pickers already reading "System (Asia/Shanghai)", "Same as this computer (04/12/2026)", "Same as this computer (21:10)" (old values read as unset, as the fix notes say).
+- End: picked System / Same as this computer / Same as this computer and clicked Save: toast "Settings saved successfully", stored value is now `{"timezone":"system","date_format":"system","time_format":"system"}`, and after a reload the pickers read the same. Reset done as asked.
+
+#### Pickers and Preview
+General > Appearance has Timezone (420 options: "System (Asia/Shanghai)", "UTC", then IANA ids written with spaces, e.g. "America/New York"), "Date style" (Same as this computer (04/12/2026) / Year-month-day (2026-12-04) / Day/month/year (04/12/2026) / Month/day/year (12/04/2026) / Month name (Dec 4, 2026)) and "Time format" (Same as this computer (21:10) / 12-hour (9:10 PM) / 24-hour (21:10)), and a line "Preview: <now>". The Preview changes as soon as a picker changes, before Save.
+
+#### States tested and what each screen showed (all matched the Preview and converted correctly: now = 02:xx Dec 16 in Shanghai = 18:xx Dec 15 UTC = 13:xx Dec 15 New York)
+| state | Preview | Action Runs | Task page (due set to 2026-12-24T09:30Z, created now) | Tasks Archive | Logs line | Terminal History row | Learning |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| System / system / system | `16/12/2026, 2:18` | `16/12/2026, 2:14:33`, `15/12/2026, 19:59:25` | `24/12/2026`, `16/12/2026` | `16/12/2026` | `2:19:31.691` | `2:31:00` | `15/12/2026, 19:46` |
+| America/New York, Year-month-day, 12-hour | `2026-12-15 1:21 PM` | `2026-12-15 1:14:33 PM`, `2026-12-15 6:59:25 AM` | `2026-12-24`, `2026-12-15` | `2026-12-15` | `1:23:05.174 PM` | `1:25:35 PM` | `2026-12-15 6:46 AM` |
+| UTC, Month name, 24-hour | `Dec 15, 2026, 18:27` | `Dec 15, 2026, 18:14:33` | `Dec 24, 2026`, `Dec 15, 2026` | `Dec 15, 2026` | (same 24h style, checked in shot) | n/a (not rerun) | `Dec 15, 2026, 11:46` |
+
+Screens that follow the settings: Action Runs (list and detail "Started ..."), task detail, Tasks > Archive (date column fits at `w-24` even for "Dec 15, 2026"), terminal History row time, Logs line time, Settings > Learning. The third style the issue found on Learning ("Dec 4, 08:55 PM") and the Archive "Dec 4" are gone.
+
+#### Not tested
+- Disk utility: Overview/History tabs hold no dated data on this dev copy ("No cleanups yet", "No actions recorded yet"), and a real cleanup would move files, so I did not make any. A scan of my own fixture folder (0 proposals) added no dates either.
+- Devices, Notifications, Documents: empty or stuck ("Loading devices..." for 3.5 s) with no rows to read.
+- Failed Save not reverting the picked style (coder's known residual) and date-only strings in zones west of UTC: not exercised.
+
+#### Notes (not filed)
+- Hour padding differs by mode: System shows `2:11:29` / `2:18` (no leading zero, en-GB machine), explicit "24-hour" shows `06:44` / `11:46`. Same clock, two looks; minor.
+- Settings save toast is shown ("Settings saved successfully"), so the earlier "no feedback" concern does not apply.
+
+Screenshots (`D:\projects\portal-desktop\.claude\qa\shots\`): `QA-299-after-settings-general-system.png`, `QA-299-after-settings-general-custom-before-save.png`, `QA-299-after-settings-save-feedback.png`, `QA-299-after-tasks-archive-system.png`, `QA-299-after-tasks-archive-custom.png`, `QA-299-after-tasks-archive-utc-long.png`, `QA-299-after-logs-system.png`, `QA-299-after-logs-custom.png`, `QA-299-after-terminal-history-custom.png` (history empty in that shot: the History panel is per tab, see QA-310 shots for the populated rail).
