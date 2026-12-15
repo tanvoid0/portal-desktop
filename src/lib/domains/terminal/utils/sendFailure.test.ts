@@ -1,5 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { describeSendFailure } from './sendFailure';
+import { describeExitedShell, describeSendFailure } from './sendFailure';
+
+/** QA-318. A command typed after `exit` was listed as running for good, with only a console error. */
+describe('what a command typed into an exited shell is told', () => {
+  it('says the shell has exited, with its exit code, that the command did not run, and what to do', () => {
+    const text = describeExitedShell(3);
+
+    expect(text).toContain('The shell in this tab has exited (exit code 3)');
+    expect(text).toContain('the command was not run');
+    expect(text).toContain('Open a new tab');
+  });
+
+  it('reads an exit code of 0 as a code, not as none', () => {
+    expect(describeExitedShell(0)).toContain('(exit code 0)');
+  });
+
+  it('still says it when the shell ended without a code', () => {
+    for (const none of [undefined, null]) {
+      const text = describeExitedShell(none);
+      expect(text).toContain('The shell in this tab has exited, so');
+      expect(text).not.toContain('exit code');
+    }
+  });
+});
 
 /** NEW-B. The toast for a command that could not be sent said nothing about why. */
 describe('the reason a send to a shell failed', () => {

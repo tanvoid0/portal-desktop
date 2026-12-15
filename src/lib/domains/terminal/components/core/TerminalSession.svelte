@@ -11,7 +11,7 @@
   import { aiChatService } from '$lib/domains/ai/services/aiChatService';
   import { buildTerminalContext, buildExplainPrompt } from '../../services/terminalAiContext';
   import { inputBarAddsBlock, shellSupportsIntegration } from '../../utils/resolveSessionSettings';
-  import { describeSendFailure } from '../../utils/sendFailure';
+  import { describeExitedShell, describeSendFailure } from '../../utils/sendFailure';
   import { toast } from '$lib/utils/toast';
 
   export type SessionView = 'blocks' | 'terminal';
@@ -44,6 +44,8 @@
 
   let terminal = $state<ReturnType<typeof Terminal> | null>(null);
   let currentProcess = $state<TerminalProcess | null>(null);
+  /** Set when this tab's shell exited, with its exit code (`null` when there is none). */
+  let shellExit = $state<{ code: number | null } | null>(null);
 
   onMount(() => {
     // The tab's earlier commands, stored by an earlier run: the History panel and the
@@ -69,6 +71,13 @@
     }
 
     if (!currentProcess) return;
+
+    // Nothing reaches a shell that has exited: say so, and record nothing. A row or block made
+    // for it would be listed as running for good (QA-318).
+    if (shellExit) {
+      toast.error('The shell has exited', describeExitedShell(shellExit.code));
+      return;
+    }
 
     // With shell integration (OSC 133) active, blocks are created/completed
     // by the shell hooks — creating one here would duplicate it. A shell with
@@ -204,6 +213,7 @@
               handleCommandSubmit(initialCommand, false);
             }
           }}
+          onExit={(code) => (shellExit = { code })}
         />
       </div>
       {#if view === 'blocks'}
