@@ -111,3 +111,26 @@ describe('profileFromProject with a pinned package manager', () => {
     expect(commands.install).toBe('pnpm install');
   });
 });
+
+describe('profileFromProject for an Expo + TypeScript project (QA-207)', () => {
+  beforeEach(() => {
+    registry.frameworks.mockReturnValue([{ name: 'React' }, { name: 'Expo' }]);
+    registry.packageManagers.mockReturnValue([{ name: 'pnpm' }]);
+  });
+
+  it('offers expo build, lint and a typecheck from a registered project', () => {
+    const profile = profileFromProject(project());
+    // What the resolver probes from package.json and tsconfig.json.
+    profile.scripts = { start: 'expo start', android: 'expo start --android' };
+    profile.tscChecksRoot = true;
+    const commands = Object.fromEntries(buildDefaultActions(profile).map((a) => [a.id, a.command]));
+
+    expect(commands).toEqual({
+      install: 'pnpm install',
+      dev: 'pnpm start',
+      build: 'pnpm exec expo export',
+      lint: 'pnpm exec expo lint',
+      typecheck: 'pnpm exec tsc --noEmit',
+    });
+  });
+});

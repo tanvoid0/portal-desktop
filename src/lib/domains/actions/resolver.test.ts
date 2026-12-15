@@ -466,3 +466,99 @@ describe('package.json probing and edge cases', () => {
     expect(buildDefaultActions(p).find((a) => a.id === 'dev')?.command).toBe('npm start');
   });
 });
+
+describe('Typecheck row (QA-207)', () => {
+  const typecheck = (p: ProjectAutomationProfile) =>
+    buildDefaultActions(p).find((a) => a.id === 'typecheck')?.command;
+
+  it("the project's own typecheck script wins, whatever the framework", () => {
+    expect(typecheck(nodeProfile({ scripts: { typecheck: 'tsc -p tsconfig.app.json' } }))).toBe(
+      'pnpm run typecheck'
+    );
+    expect(
+      typecheck(nodeProfile({ scripts: { 'type-check': 'vue-tsc' }, packageManager: 'npm' }))
+    ).toBe('npm run type-check');
+    expect(
+      typecheck(
+        nodeProfile({
+          frameworks: ['Svelte'],
+          scripts: { typecheck: 'svelte-check' },
+          tscChecksRoot: true,
+        })
+      )
+    ).toBe('pnpm run typecheck');
+  });
+
+  it('bare tsc --noEmit only where it is a real check of the root', () => {
+    expect(typecheck(nodeProfile({ tscChecksRoot: true }))).toBe('pnpm exec tsc --noEmit');
+    // Not probed, or probed and no root tsconfig / local typescript / only a solution tsconfig.
+    expect(typecheck(nodeProfile())).toBeUndefined();
+    expect(typecheck(nodeProfile({ tscChecksRoot: false }))).toBeUndefined();
+  });
+
+  it('Svelte, Vue and Angular have their own checker, so no bare tsc', () => {
+    for (const framework of ['Svelte', 'Vue', 'Angular']) {
+      expect(
+        typecheck(nodeProfile({ frameworks: [framework, 'Tauri'], tscChecksRoot: true }))
+      ).toBeUndefined();
+    }
+  });
+
+  it('Expo gets expo export and expo lint although package.json has no such scripts', () => {
+    const p = nodeProfile({
+      frameworks: ['React', 'Expo'],
+      scripts: { start: 'expo start', android: 'expo start --android' },
+      tscChecksRoot: true,
+    });
+    const commands = Object.fromEntries(buildDefaultActions(p).map((a) => [a.id, a.command]));
+    expect(commands.build).toBe('pnpm exec expo export');
+    expect(commands.lint).toBe('pnpm exec expo lint');
+    expect(commands.typecheck).toBe('pnpm exec tsc --noEmit');
+  });
+
+  it('an Expo app that defines build or lint scripts gets those, not the expo commands', () => {
+    const p = nodeProfile({
+      frameworks: ['React', 'Expo'],
+      scripts: { start: 'expo start', build: 'eas build', lint: 'eslint .' },
+    });
+    const commands = Object.fromEntries(buildDefaultActions(p).map((a) => [a.id, a.command]));
+    expect(commands.build).toBe('pnpm build');
+    expect(commands.lint).toBe('pnpm lint');
+  });
+});
+
+describe('root probe for the Typecheck row (QA-207)', () => {
+  const pkg = (deps: object) => JSON.stringify({ scripts: { start: 'x' }, ...deps });
+  const typecheck = async (...files: (string | Error)[]) => {
+    for (const f of files) {
+      if (f instanceof Error) read.mockRejectedValueOnce(f);
+      else read.mockResolvedValueOnce(f);
+    }
+    const catalog = await resolveDirectoryCatalog('D:/x', { skipFileLoad: true });
+    return catalog.actions.find((a) => a.id === 'typecheck')?.command;
+  };
+
+  it('typescript listed and a tsconfig with files to check -> bare tsc', async () => {
+    expect(
+      await typecheck(pkg({ devDependencies: { typescript: '5' } }), '{ "include": ["src"], }')
+    ).toBe('npx tsc --noEmit');
+  });
+
+  it('a solution-style tsconfig (files: [] and references) would check nothing -> no row', async () => {
+    const solution = '{ // Vite\n "files": [], "references": [{ "path": "./tsconfig.app.json" }] }';
+    expect(await typecheck(pkg({ devDependencies: { typescript: '5' } }), solution)).toBe(
+      undefined
+    );
+  });
+
+  it('no root tsconfig, or no typescript in package.json -> no row', async () => {
+    expect(
+      await typecheck(
+        pkg({ devDependencies: { typescript: '5' } }),
+        new Error('read tsconfig.json: os error 2')
+      )
+    ).toBe(undefined);
+    // A JS root (a TS module of it does not count): `npx tsc` would fetch an unrelated package.
+    expect(await typecheck(pkg({ dependencies: { react: '18' } }))).toBe(undefined);
+  });
+});

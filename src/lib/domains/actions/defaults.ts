@@ -65,9 +65,25 @@ function isExpoLike(profile: ProjectAutomationProfile): boolean {
   );
 }
 
-/** ponytail: no languages on the profile; TS = framework list says so, or Expo (TS template default). */
-function isTypeScript(profile: ProjectAutomationProfile): boolean {
-  return isExpoLike(profile) || frameworkNames(profile).some((f) => f === 'typescript');
+/** Frameworks whose own checker (svelte-check, vue-tsc, ng build) is the typecheck, not bare `tsc`. */
+const OWN_TYPECHECKER = ['svelte', 'sveltekit', 'vue', 'vue.js', 'nuxt', 'angular'];
+
+/** The scripts a project names its own typecheck, in the order they are preferred. */
+const TYPECHECK_SCRIPTS = ['typecheck', 'type-check'];
+
+/**
+ * The Typecheck command: the project's own script when it has one, else bare `tsc --noEmit`, only
+ * where that is a real check of the root (`tscChecksRoot`, probed from package.json and
+ * tsconfig.json: a JS root, no tsconfig, no local `typescript` or a solution-style tsconfig would
+ * each run a false green or fetch the unrelated `tsc` package).
+ */
+function typecheckCommand(profile: ProjectAutomationProfile): string | undefined {
+  const script = TYPECHECK_SCRIPTS.find((name) => profile.scripts?.[name]?.trim());
+  if (script) return `${profile.packageManager} run ${script}`;
+  if (!profile.tscChecksRoot || frameworkNames(profile).some((f) => OWN_TYPECHECKER.includes(f))) {
+    return undefined;
+  }
+  return pmExec(profile.packageManager, 'tsc --noEmit');
 }
 
 function pmExec(pm: string, bin: string): string {
@@ -169,7 +185,11 @@ export function buildDefaultActions(profile: ProjectAutomationProfile): UnifiedA
       });
     }
 
-    if (expo || has('build'))
+    // An Expo app has no such scripts to start with; one it does define is what it wants run.
+    const expoBuild = expo && !sc?.build?.trim();
+    const expoLint = expo && !sc?.lint?.trim();
+
+    if (expoBuild || has('build'))
       actions.push({
         id: 'build',
         name: 'Build',
@@ -177,7 +197,7 @@ export function buildDefaultActions(profile: ProjectAutomationProfile): UnifiedA
         source: 'local',
         runner: 'local',
         category: 'build',
-        command: expo
+        command: expoBuild
           ? pmExec(profile.packageManager, 'expo export')
           : resolveScriptCommand(profile, 'build', profile.buildCommand),
       });
@@ -193,7 +213,7 @@ export function buildDefaultActions(profile: ProjectAutomationProfile): UnifiedA
         command: resolveScriptCommand(profile, 'test', profile.testCommand),
       });
 
-    if (expo || has('lint'))
+    if (expoLint || has('lint'))
       actions.push({
         id: 'lint',
         name: 'Lint',
@@ -201,20 +221,21 @@ export function buildDefaultActions(profile: ProjectAutomationProfile): UnifiedA
         source: 'local',
         runner: 'local',
         category: 'lint',
-        command: expo
+        command: expoLint
           ? pmExec(profile.packageManager, 'expo lint')
           : resolveScriptCommand(profile, 'lint'),
       });
 
-    if (isTypeScript(profile)) {
+    const typecheck = typecheckCommand(profile);
+    if (typecheck) {
       actions.push({
         id: 'typecheck',
         name: 'Typecheck',
-        description: 'Type-check with tsc --noEmit',
+        description: 'Type-check the project',
         source: 'local',
         runner: 'local',
         category: 'lint',
-        command: pmExec(profile.packageManager, 'tsc --noEmit'),
+        command: typecheck,
       });
     }
   }

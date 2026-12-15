@@ -190,6 +190,12 @@ export interface ProjectAutomationProfile {
    * `null` = no package.json at the project root.
    */
   scripts?: Record<string, string> | null;
+  /**
+   * Probed with `scripts`: `tsc --noEmit` at the project root is a real check, i.e. package.json
+   * lists `typescript` and a root tsconfig.json names files to check (not a solution-style
+   * `"files": []` that only references others). Unset = not probed, so no bare `tsc` row.
+   */
+  tscChecksRoot?: boolean;
 }
 
 /** `release:` block of `.portal/pipeline.yml`: which workflow ships, which rehearses. */

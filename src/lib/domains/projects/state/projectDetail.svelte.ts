@@ -2,7 +2,7 @@
  * State, queries and handlers for the project details route. Construct it
  * during component init — it creates queries and registers $effects/onMount.
  */
-import { onMount } from 'svelte';
+import { onMount, untrack } from 'svelte';
 import { page } from '$app/state';
 import { goto } from '$app/navigation';
 import { buildTabUrl, resolveUrlTab } from '$lib/utils/url-tabs';
@@ -21,6 +21,7 @@ import type { Project } from '$lib/domains/projects/types';
 import { readableDescription } from '$lib/domains/projects/utils/display';
 import { projectIconRegistry } from '$lib/domains/projects/utils/iconRegistry';
 import { confirmDeleteProject } from '$lib/domains/projects/utils/deleteProject';
+import { terminalOpenedAfter } from '$lib/domains/projects/utils/terminalMount';
 import {
   getProjectCommand,
   commandKindLabel,
@@ -164,7 +165,22 @@ export class ProjectDetailState {
     this.activeTab === 'apps' && !this.hasModules ? 'overview' : this.activeTab
   );
 
+  // The terminal starts a shell in the project folder when it mounts, so it mounts on the first
+  // visit to its tab, not with the page (terminalMount.ts).
+  private terminalOpenedFor = $state<string | null>(null);
+  terminalMounted = $derived(
+    this.terminalOpenedFor !== null && this.terminalOpenedFor === this.resolvedProjectId
+  );
+
   constructor() {
+    $effect(() => {
+      const tab = this.displayTab;
+      const projectId = this.resolvedProjectId;
+      untrack(() => {
+        this.terminalOpenedFor = terminalOpenedAfter(this.terminalOpenedFor, tab, projectId);
+      });
+    });
+
     $effect(() => {
       const q = this.projectQuery;
       if (q.data) {

@@ -10,6 +10,7 @@ import { buildDefaultActions, buildDefaultWorkflows } from './defaults';
 import { loadPortalPipelineFile, parsePortalPipelineFile } from './pipelineFile';
 import { profileFromDirectory, profileFromProject } from './profile';
 import { isInsideProject, resolvePath } from './projectScope';
+import { tsconfigNamesFiles } from './tsconfig';
 import type {
   PortalPipelineFile,
   ProjectAutomationProfile,
@@ -172,13 +173,14 @@ export function mergeCatalog(
 }
 
 /**
- * Read package.json `scripts` from the project root.
- * null = file confirmed missing; undefined = could not tell (BOM-safe parse, bad JSON,
+ * Read package.json `scripts` from the project root, and whether bare `tsc --noEmit` there is a
+ * real check (`tscChecksRoot`: `typescript` is listed and the root tsconfig.json names files).
+ * scripts null = file confirmed missing; undefined = could not tell (BOM-safe parse, bad JSON,
  * IPC error) -> defaults fall back to "assume scripts exist".
  */
-async function loadPackageScripts(
+async function probeRoot(
   root: string
-): Promise<Record<string, string> | null | undefined> {
+): Promise<Pick<ProjectAutomationProfile, 'scripts' | 'tscChecksRoot'>> {
   let raw: string;
   try {
     raw = await invoke<string>('coder_read_file', {
@@ -187,15 +189,37 @@ async function loadPackageScripts(
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    return /os error [23]\b|no such file|cannot find the (file|path)|not found/i.test(msg)
-      ? null
-      : undefined;
+    return {
+      scripts: /os error [23]\b|no such file|cannot find the (file|path)|not found/i.test(msg)
+        ? null
+        : undefined,
+      tscChecksRoot: false,
+    };
   }
   try {
-    const parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as { scripts?: Record<string, string> };
-    return parsed.scripts ?? {};
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as {
+      scripts?: Record<string, string>;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const hasTypescript = 'typescript' in { ...parsed.dependencies, ...parsed.devDependencies };
+    return {
+      scripts: parsed.scripts ?? {},
+      tscChecksRoot: hasTypescript && (await rootTsconfigNamesFiles(root)),
+    };
   } catch {
-    return undefined;
+    return { scripts: undefined, tscChecksRoot: false };
+  }
+}
+
+async function rootTsconfigNamesFiles(root: string): Promise<boolean> {
+  try {
+    return tsconfigNamesFiles(
+      await invoke<string>('coder_read_file', { workspaceRoot: root, path: 'tsconfig.json' })
+    );
+  } catch {
+    // No root tsconfig (or none readable): no bare `tsc` row.
+    return false;
   }
 }
 
@@ -209,7 +233,7 @@ export async function resolveProjectCatalog(
   );
 
   const profile = profileFromProject(project);
-  profile.scripts = await loadPackageScripts(project.path);
+  Object.assign(profile, await probeRoot(project.path));
   let file = options.file ?? null;
   let filePath: string | undefined;
 
@@ -231,7 +255,7 @@ export async function resolveDirectoryCatalog(
   options: ResolveCatalogOptions & { packageManager?: string } = {}
 ): Promise<ActionCatalog> {
   const profile = profileFromDirectory(cwd, options.packageManager ?? 'npm');
-  profile.scripts = await loadPackageScripts(cwd);
+  Object.assign(profile, await probeRoot(cwd));
   let file = options.file ?? null;
   let filePath: string | undefined;
 

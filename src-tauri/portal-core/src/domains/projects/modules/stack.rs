@@ -125,6 +125,10 @@ pub fn detect_with(root: &Path, modules: &[DetectedModule]) -> Stack {
                     push(&mut stack.frameworks, name);
                 }
             }
+            // An Expo app is a React app with no build/lint scripts: Actions runs `expo` itself.
+            if depends_on(dir, "expo") {
+                push(&mut stack.frameworks, "Expo");
+            }
         }
         if let Some(lang) = language(kind, dir) {
             push(&mut stack.languages, lang);
@@ -174,6 +178,20 @@ fn read(dir: &Path, file: &str) -> String {
     fs::read_to_string(dir.join(file))
         .unwrap_or_default()
         .to_lowercase()
+}
+
+/// Whether package.json lists `name` under `dependencies` or `devDependencies`, i.e. the project
+/// is built on it. A word search would also take a library's `keywords` or `peerDependencies`.
+fn depends_on(dir: &Path, name: &str) -> bool {
+    let Ok(text) = fs::read_to_string(dir.join("package.json")) else {
+        return false;
+    };
+    let Ok(pkg) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else {
+        return false;
+    };
+    ["dependencies", "devDependencies"]
+        .iter()
+        .any(|section| pkg.get(section).and_then(|deps| deps.get(name)).is_some())
 }
 
 fn language(kind: &str, dir: &Path) -> Option<&'static str> {
@@ -462,5 +480,62 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(got.languages, ["Java"]);
         assert!(got.frameworks.is_empty());
+    }
+
+    #[test]
+    fn expo_app_is_react_plus_expo() {
+        let dir = tmp("expo");
+        touch(
+            &dir,
+            "package.json",
+            r#"{"main":"expo/AppEntry.js","scripts":{"start":"expo start","web":"expo start --web"},
+               "dependencies":{"expo":"~52.0.0","expo-status-bar":"~2.0.0","react":"18.3.1","react-native":"0.76.0"}}"#,
+        );
+        touch(&dir, "app.json", r#"{"expo":{"name":"app"}}"#);
+        touch(&dir, "tsconfig.json", "{}");
+        let got = detect(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(got.frameworks, ["React", "Expo"]);
+        assert_eq!(got.languages, ["TypeScript"]);
+
+        let dev = tmp("expo-dev");
+        touch(
+            &dev,
+            "package.json",
+            r#"{"devDependencies":{"expo":"~52.0.0","react":"18"}}"#,
+        );
+        let got = detect(&dev);
+        let _ = fs::remove_dir_all(&dev);
+        assert_eq!(got.frameworks, ["React", "Expo"]);
+    }
+
+    #[test]
+    fn expo_named_elsewhere_in_package_json_is_not_an_expo_app() {
+        // `expo-status-bar` alone, a keyword, and a library's peerDependencies all mention
+        // expo without the project being built on it.
+        for (name, package_json) in [
+            (
+                "sibling",
+                r#"{"dependencies":{"expo-status-bar":"2","react":"18"}}"#,
+            ),
+            (
+                "keyword",
+                r#"{"keywords":["expo","react-native"],"dependencies":{"react":"18"}}"#,
+            ),
+            (
+                "peer",
+                r#"{"peerDependencies":{"expo":"*","react":"*"},"dependencies":{"react":"18"}}"#,
+            ),
+            (
+                "script",
+                r#"{"scripts":{"start":"expo start"},"dependencies":{"react":"18"}}"#,
+            ),
+        ] {
+            let dir = tmp(&format!("not-expo-{name}"));
+            touch(&dir, "package.json", package_json);
+            let got = detect(&dir);
+            let _ = fs::remove_dir_all(&dir);
+            assert_eq!(got.frameworks, ["React"], "{name}");
+        }
     }
 }

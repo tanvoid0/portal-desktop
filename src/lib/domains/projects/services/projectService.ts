@@ -196,6 +196,12 @@ class ProjectService {
 
       await invoke('delete_project', { id: projectId });
 
+      // Its terminal tabs (a persisted record each) have nothing left to open: drop them.
+      // Loaded here, not at import: the terminal store reads localStorage when it loads.
+      void import('$lib/domains/terminal/stores/terminalStore')
+        .then(({ terminalActions }) => terminalActions.closeTabsForResource('project', id))
+        .catch((error) => log.warn('Could not close the deleted project terminal tabs', { error }));
+
       invalidateProjectCaches(id);
 
       log.info('Project deleted successfully', { id });

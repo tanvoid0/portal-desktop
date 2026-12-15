@@ -500,43 +500,15 @@ export const terminalActions = {
     return result;
   },
 
+  /**
+   * Closes every tab of a resource the way the close button does (process, saved session and
+   * command history included), e.g. a deleted project's terminal tabs: left behind they stay in
+   * the persisted state for good.
+   */
   closeTabsForResource: (resourceName: string, resourceId: string) => {
-    terminalStore.update((state) => {
-      const tabsToClose = state.tabs.filter(
-        (tab) => tab.resourceName === resourceName && tab.resourceId === resourceId
-      );
-
-      const remainingTabs = state.tabs.filter(
-        (tab) => !(tab.resourceName === resourceName && tab.resourceId === resourceId)
-      );
-
-      // Stop associated processes
-      const newProcesses = state.processes.map((process) =>
-        tabsToClose.some((tab) => tab.id === process.tabId) && process.status === 'running'
-          ? { ...process, status: 'stopped' as const, endTime: new Date() }
-          : process
-      );
-
-      // Update active tab if needed
-      let newActiveTabId = state.activeTabId;
-      if (tabsToClose.some((tab) => tab.id === state.activeTabId)) {
-        newActiveTabId = remainingTabs.length > 0 ? remainingTabs[0].id : null;
-        if (newActiveTabId) {
-          remainingTabs.forEach((tab) => {
-            if (tab.id === newActiveTabId) {
-              tab.status = 'active';
-            }
-          });
-        }
-      }
-
-      return {
-        ...state,
-        tabs: remainingTabs,
-        processes: newProcesses,
-        activeTabId: newActiveTabId,
-      };
-    });
+    for (const tab of terminalActions.getTabsForResource(resourceName, resourceId)) {
+      terminalActions.closeTab(tab.id);
+    }
   },
 };
 

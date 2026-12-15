@@ -186,11 +186,13 @@
             <Card class="overflow-hidden">
               <CardContent class="p-0">
                 <div class="h-[600px]">
-                  <ProjectTerminal
-                    projectId={currentProject.id}
-                    projectName={currentProject.name}
-                    projectPath={currentProject.path}
-                  />
+                  {#if d.terminalMounted}
+                    <ProjectTerminal
+                      projectId={currentProject.id}
+                      projectName={currentProject.name}
+                      projectPath={currentProject.path}
+                    />
+                  {/if}
                 </div>
               </CardContent>
             </Card>
