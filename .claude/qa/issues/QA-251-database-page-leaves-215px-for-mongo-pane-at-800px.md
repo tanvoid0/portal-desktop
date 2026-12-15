@@ -1,7 +1,7 @@
 ---
 id: QA-251
 title: At 800-1024 px wide the Database page leaves only ~215-440 px for the Mongo pane (editor ~200 px at the minimum window)
-status: open
+status: verified
 severity: minor
 kind: ux
 area: database
@@ -54,8 +54,40 @@ Candidates: `+page.svelte:119` (`md:grid-cols-[clamp(...)_1fr]` -> a later break
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: the page grid went two-column at the viewport `md` breakpoint and the Mongo pane split at `lg`, but the
+app's own sidebar already takes ~250px, so viewport breakpoints over-promised space: the pane was 214px at 800px.
+
+Mongo side (`src/routes/database/+page.svelte`, `MongoPane.svelte`): both now stack on container-query breakpoints
+(`@container` on the page root and on the pane root, `@2xl` thresholds) instead of viewport ones. Measured editor widths:
+496px at 800x640, 448px at 1024x600, 468px at 1280x800 (was 214 / 202 / 442). Content stays capped and centred at 3000px.
+
+Redis half (`RedisPane.svelte`): key list and value stack below 42rem of the pane's own width (container query), the value
+panel is capped at `max-w-5xl` so a zset table no longer stretches across an ultrawide window.
+
+Not run live: the Redis layout at 800px and 1024x600 (no Redis server).
+Checks: `pnpm check` 0 errors 0 warnings.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Written into this file by the lead from the batch-4 session notes (that session could not edit `.claude/` and could not commit; the lead committed its work).
+
+date: 2026-12-15
+mode: browser on http://localhost:1420, viewport set with Playwright (the app sidebar takes the same ~250 px as in the window). Not the desktop window.
+verdict: VERIFIED (Mongo pane and page grid)
+
+#### Rerun: `portal_qa_scratch.qa_docs`, a document open, widths in px
+
+| viewport | theme | aside | section | filter | list | editor | layout |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 800x640 | light, dark | 496 | 496 | 412 | 496 | 496 | everything stacked (sources above pane, list above editor) |
+| 1024x600 | light, dark | 256 | 448 | 364 | 448 | 448 | sources beside pane, list stacked above editor |
+| 1280x800 | light, dark | 256 | 704 | 620 | 224 | 468 | list beside editor |
+| 3000x900 | light, dark | 384 | 2086 | 2002 | 224 | 1850 | content capped, centred |
+
+Matches the coder's 496 at 800 and 448 at 1024x600 (was 214 and 202). Title "Database Explorer" not truncated at 800 (the description is ellipsised, fine); "N documents", "Enable editing" and New document no longer wrap oddly; no horizontal scroll at any size; same numbers in dark.
+
+Shots: QA-251-after-pane-{narrow-800x640,min-1024x600,default-1280x800,ultrawide-3000}-{light,dark}.png.
+
+#### Not verified / caveats
+- Redis half of the issue (800 px key list, 170 px value panel, ultrawide value table): no Redis source on this instance.
+- Nit: the filter placeholder "Filter, e.g. {"status": "active"} - Enter to apply" is still clipped at 1024x600 (364 px field shows "... - Enter t"). The input now has its own aria-label so nothing is lost for assistive tech; only the sighted hint is cut. Polish, not worth reopening.

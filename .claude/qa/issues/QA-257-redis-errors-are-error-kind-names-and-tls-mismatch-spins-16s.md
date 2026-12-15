@@ -1,7 +1,7 @@
 ---
 id: QA-257
 title: Redis connect and write errors are Rust ErrorKind names ("cannot connect to Redis (Io)"), a TLS mismatch spins "Loading..." for 16 s, and the app log does not say which source failed
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: database/redis
@@ -58,8 +58,42 @@ Related to, but not the same cause as, QA-242 (Mongo driver dumps) and QA-252 (n
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: `redis.rs::connect` mapped every failure to `cannot connect to Redis ({:?})` of the error kind, so a closed port
+and a TLS mismatch were both "(Io)"; write errors leaked `ResponseError:` and serde text.
+
+Changes (`src-tauri/portal-core/src/domains/database_explorer/redis.rs`, `RedisPane.svelte`, new
+`utils/redisPane.ts` + `redisPane.test.ts`):
+- `connect_error` returns one sentence per cause with the host:port that was dialled (IPv6 bracketed): refused, timeout,
+  unresolvable host, unreachable (including "No route to host"), server hung up, TLS handshake failure, other server
+  replies in redis-cli wording; the wording depends on whether TLS is on. Wrong password and bad database index were already
+  sentences; the index one now names the host. The address comes from `ConnectionInfo.addr()`, never the URL, so no
+  password is echoed (reviewer confirmed).
+- Other write errors read `Redis refused the command: ERR ...` (no `ResponseError:` prefix).
+- TTL box: `parseTtl` returns "TTL is too large: use at most 9007199254740991 seconds.", with its own messages for 0 and
+  junk; the hint turns red and the input is `aria-invalid`. `RedisWrite::args` also caps the TTL (Rust limit = TS limit).
+- The log line already carried the source label and id (`log_redis`); the messages now add host:port.
+
+NOT fixed here: the ~16s "Loading..." before a TLS-mismatch failure shows in the sidebar. That is react-query `retry: 1`
+times the 8s connect timeout in `SourceNode.svelte`; QA-252's fix (`retry: false`, "Connecting..." text) covers it for the
+sidebar. A raw RPC with `1e20` as the TTL still yields serde text (only reachable outside the UI).
+
+Checks: `cargo test` (redis module) 46 passed; `cargo clippy --all-targets -- -D warnings` clean; vitest redisPane 10 passed;
+`pnpm check` 0 errors 0 warnings. A `reviewer` pass found two label ambiguities and several nits, all fixed.
+Not run: any real Redis server, a real TLS-mismatch timeout, `QA-257.mjs`.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Written into this file by the lead from the batch-4 session notes (that session could not edit `.claude/` and could not commit; the lead committed its work).
+
+Mode: none. No Redis server exists on this machine (no `redis-server`, WSL Ubuntu has none, Docker's engine is not running), and
+no fake one was made. The qa-tester was not asked to verify this issue.
+
+Evidence instead:
+- Rust unit tests for `connect_error` and the TTL cap: `cargo test` (redis module) 46 passed; `cargo clippy --all-targets -- -D warnings` clean.
+- vitest `redisPane` (TTL parsing) 10 passed; `pnpm check` 0 errors 0 warnings.
+- A `reviewer` pass (read only) checked: no password or URL secret reaches any message; host:port correct; TLS vs plaintext wording
+  branches; TTL edge cases `0`, `-5`, `1.5`, `1e20`, `''`, 9007199254740991 and ...992 / ...993. It found no defect in those; two
+  other findings were fixed in a second round.
+
+To close it, someone with a Redis server should run `CDP_PORT=... node .claude/qa/scripts/QA-257.mjs` (needs a CDP window and
+a local Redis, plus one server without TLS to get the mismatch case) and check the five cases in the issue table.
