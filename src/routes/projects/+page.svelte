@@ -40,6 +40,12 @@
     STARRED_KEY,
   } from '$lib/domains/projects/utils/groupProjects';
   import type { ProjectGroup } from '$lib/domains/projects/utils/groupProjects';
+  import {
+    emptyFilteredHint,
+    hasMatchingArchived,
+    matchesProjectFilters,
+    type ProjectFilters,
+  } from '$lib/domains/projects/utils/projectFilter';
   import { queryClient } from '$lib/domains/shared/query';
   import { queryKeys } from '$lib/domains/shared/query/keys';
   import type { Project, ProjectStage } from '$lib/domains/projects/types';
@@ -115,26 +121,18 @@
     return d ? new Date(d).getTime() : 0;
   };
 
+  const filters = $derived<ProjectFilters>({
+    search: searchQuery,
+    stack: filterStack,
+    activity: filterActivity,
+    stage: filterStage,
+    starredOnly,
+    showArchived,
+  });
+
   const filteredProjects = $derived(
     [...projects]
-      .filter((project) => {
-        if (searchQuery.trim()) {
-          const query = searchQuery.toLowerCase();
-          if (
-            !project.name.toLowerCase().includes(query) &&
-            !project.description?.toLowerCase().includes(query) &&
-            !project.path.toLowerCase().includes(query)
-          ) {
-            return false;
-          }
-        }
-        if (filterStack && !stackNames(project).includes(filterStack)) return false;
-        if (filterActivity && project.activity_status !== filterActivity) return false;
-        if (filterStage && (project.stage ?? 'none') !== filterStage) return false;
-        if (starredOnly && !project.starred) return false;
-        if (!showArchived && project.archived) return false;
-        return true;
-      })
+      .filter((project) => matchesProjectFilters(project, filters, stackNames))
       .sort((a, b) =>
         sortBy === 'name'
           ? a.name.localeCompare(b.name)
@@ -218,7 +216,8 @@
     },
   ]);
 
-  const hasHiddenArchived = $derived(!showArchived && projects.some((p) => p.archived));
+  // Only true when turning "Show archived" on would reveal a project that matches.
+  const hasHiddenArchived = $derived(hasMatchingArchived(projects, filters, stackNames));
 
   const isFiltered = $derived(
     Boolean(
@@ -362,9 +361,7 @@
     <PageEmpty
       title="No projects found"
       description="Create your first project to get started"
-      filteredDescription={hasHiddenArchived
-        ? 'All matching projects are archived — turn on "Show archived" to see them'
-        : 'Try adjusting your search criteria'}
+      filteredDescription={emptyFilteredHint(projects, filters, stackNames)}
       isFiltered={isFiltered || hasHiddenArchived}
       icon={FolderOpen}
       actionLabel="Create Project"
