@@ -23,6 +23,8 @@ export async function stopRun(
     id: string;
     triggeredBy: string;
     kind?: 'action' | 'pipeline' | 'release';
+    /** The command or pipeline name, so the toast says which run stopped. */
+    title?: string;
   },
   opts: { confirmed?: boolean } = {}
 ): Promise<boolean> {
@@ -44,7 +46,7 @@ export async function stopRun(
     } else {
       await scriptExecutionService.cancelExecution(exec.id);
     }
-    toast.info('Run stopped');
+    toast.info('Run stopped', exec.title);
     return true;
   } catch (err) {
     toast.error('Could not stop run', message(err));

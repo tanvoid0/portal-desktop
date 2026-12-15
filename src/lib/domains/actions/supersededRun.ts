@@ -1,7 +1,7 @@
 import type { RunSummary } from './types';
 
 /** Slashes unified, no trailing one; a Windows path (drive letter or backslashes) ignores case. */
-function folderKey(path: string | null | undefined): string {
+export function folderKey(path: string | null | undefined): string {
   const raw = path ?? '';
   const unified = raw.replaceAll('\\', '/').replace(/\/+$/, '');
   return /^[a-z]:/i.test(raw) || raw.includes('\\') ? unified.toLowerCase() : unified;

@@ -23,6 +23,12 @@ describe('buildStepGraph', () => {
     expect(g.columns[1][1].status).toBe('skipped');
   });
 
+  it('carries a step run error onto its node, for stopped vs cancelled', () => {
+    const run = { id: 'x', stepId: 'a', status: 'cancelled' as const, error: 'Stopped by user' };
+    const g = buildStepGraph([{ id: 'a', name: 'a', needs: [] }], [run]);
+    expect(g.columns[0][0].error).toBe('Stopped by user');
+  });
+
   it('dedupes duplicate plan ids, merging needs', () => {
     const g = buildStepGraph([
       { id: 'a', name: 'a', needs: [] },

@@ -22,6 +22,7 @@
   import PipelineRunDetail from '$lib/domains/projects/pipelines/components/PipelineRunDetail.svelte';
   import { isActive } from '$lib/domains/actions/runActions';
   import { runRequester } from '$lib/domains/actions/runOutput';
+  import { runDisplayStatus } from '$lib/domains/actions/runStatus';
   import { getRecentRuns, getRunningRuns, onRunUpdates } from '$lib/domains/actions/runsService';
   import type { RunSummary } from '$lib/domains/actions/types';
   import { createProjectsQuery } from '$lib/domains/projects/queries/projectQueries';
@@ -49,10 +50,13 @@
     { value: 'running', label: 'Running' },
     { value: 'success', label: 'Success' },
     { value: 'failed', label: 'Failed' },
-    { value: 'cancelled', label: 'Stopped' },
+    { value: 'stopped', label: 'Stopped' },
+    { value: 'cancelled', label: 'Cancelled' },
   ];
 
-  const initialStatus = page.url.searchParams.get('status');
+  // `?status=cancelled` was the filter's value before it followed the displayed status.
+  const statusParam = page.url.searchParams.get('status');
+  const initialStatus = statusParam === 'cancelled' ? 'stopped' : statusParam;
   if (statusOptions.some((o) => o.value === initialStatus)) statusFilter = initialStatus!;
 
   const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -84,12 +88,13 @@
   const filteredExecutions = $derived.by(() => {
     const query = search.trim().toLowerCase();
     return executions.filter((e) => {
-      if (statusFilter !== 'all' && e.status !== statusFilter) return false;
+      if (statusFilter !== 'all' && runDisplayStatus(e) !== statusFilter) return false;
       if (!query) return true;
       return [
         e.title,
         e.kind,
         e.status,
+        runDisplayStatus(e),
         e.workingDirectory,
         projectLabel(e),
         runRequester(e.triggeredBy),

@@ -33,6 +33,7 @@
   } from '$lib/domains/projects/pipelines/utils/executionDisplay';
   import { copyRunText, deleteRun, isActive, rerun, stopRun } from '../runActions';
   import { runRequester } from '../runOutput';
+  import { runDisplayStatus } from '../runStatus';
 
   interface Props {
     executions: RunSummary[];
@@ -162,7 +163,8 @@
 </script>
 
 {#snippet row(execution: RunSummary)}
-  {@const StatusIcon = getExecutionStatusIcon(execution.status)}
+  {@const status = runDisplayStatus(execution)}
+  {@const StatusIcon = getExecutionStatusIcon(status)}
   {@const requester = runRequester(execution.triggeredBy)}
   {@const project = projectName?.(execution)}
   {@const removed = !!project && !!projectRemoved?.(execution)}
@@ -182,17 +184,15 @@
           <div class="flex w-full flex-wrap items-center justify-between gap-2">
             <div class="flex min-w-0 items-center gap-2">
               <StatusIcon
-                class="h-4 w-4 shrink-0 {getExecutionStatusColor(execution.status)}{isActive(
-                  execution
-                )
+                class="h-4 w-4 shrink-0 {getExecutionStatusColor(status)}{isActive(execution)
                   ? ' animate-spin'
                   : ''}"
               />
               <Badge
-                variant={getExecutionStatusBadgeVariant(execution.status)}
-                class={getExecutionStatusBadgeClass(execution.status)}
+                variant={getExecutionStatusBadgeVariant(status)}
+                class={getExecutionStatusBadgeClass(status)}
               >
-                {execution.status}
+                {status}
               </Badge>
               {#if project}
                 <span

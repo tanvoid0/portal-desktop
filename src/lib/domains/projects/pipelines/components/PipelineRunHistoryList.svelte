@@ -10,6 +10,7 @@
   } from '$lib/components/ui/card';
   import { PageEmpty, PageLoading } from '$lib/components/shell';
   import type { PipelineExecutionListItem } from '../types';
+  import { runDisplayStatus } from '$lib/domains/actions/runStatus';
   import {
     formatExecutionDuration,
     getExecutionStatusBadgeVariant,
@@ -75,7 +76,8 @@
     {:else}
       <div class="space-y-2">
         {#each executions as execution (execution.id)}
-          {@const StatusIcon = getExecutionStatusIcon(execution.status)}
+          {@const status = runDisplayStatus(execution)}
+          {@const StatusIcon = getExecutionStatusIcon(status)}
           <Button
             type="button"
             variant="outline"
@@ -89,15 +91,16 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex min-w-0 items-center gap-2">
                 <StatusIcon
-                  class="h-4 w-4 shrink-0 {getExecutionStatusColor(
-                    execution.status
-                  )}{execution.status === 'running' ? ' animate-spin' : ''}"
+                  class="h-4 w-4 shrink-0 {getExecutionStatusColor(status)}{execution.status ===
+                  'running'
+                    ? ' animate-spin'
+                    : ''}"
                 />
                 <Badge
-                  variant={getExecutionStatusBadgeVariant(execution.status)}
-                  class={getExecutionStatusBadgeClass(execution.status)}
+                  variant={getExecutionStatusBadgeVariant(status)}
+                  class={getExecutionStatusBadgeClass(status)}
                 >
-                  {execution.status}
+                  {status}
                 </Badge>
                 {#if showPipeline && execution.pipelineName}
                   <span class="truncate text-sm font-medium">

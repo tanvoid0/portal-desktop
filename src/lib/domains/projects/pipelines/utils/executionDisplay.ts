@@ -4,6 +4,7 @@ import Circle from '~icons/fa6-solid/circle';
 import Loader2 from '~icons/fa6-solid/spinner';
 import XCircle from '~icons/fa6-solid/circle-xmark';
 import Ban from '~icons/fa6-solid/ban';
+import CircleStop from '~icons/fa6-solid/circle-stop';
 import SkipForward from '~icons/fa6-solid/forward-step';
 import type { ExecutionStatus } from '../types';
 
@@ -17,6 +18,8 @@ export function getExecutionStatusIcon(status: ExecutionStatus | string): Compon
       return Loader2;
     case 'cancelled':
       return Ban;
+    case 'stopped':
+      return CircleStop;
     case 'skipped':
       return SkipForward;
     default:
@@ -34,6 +37,9 @@ export function getExecutionStatusColor(status: ExecutionStatus | string): strin
       return 'text-blue-500';
     case 'cancelled':
       return 'text-yellow-500';
+    // A run the user stopped worked as asked: neutral, unlike a cancelled one.
+    case 'stopped':
+      return 'text-muted-foreground';
     case 'skipped':
       return 'text-muted-foreground';
     default:

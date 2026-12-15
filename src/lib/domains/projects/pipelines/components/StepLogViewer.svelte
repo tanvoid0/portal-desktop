@@ -10,6 +10,7 @@
   import { Button } from '$lib/components/ui/button';
   import { toast } from '$lib/utils/toast';
   import { ansiSpans, toTerminalText } from '$lib/domains/actions/runOutput';
+  import { runDisplayStatus } from '$lib/domains/actions/runStatus';
   import type { StepExecution } from '../types';
 
   interface Props {
@@ -82,7 +83,7 @@
       </span>
       {#if step}
         <Badge variant="outline" class="border-zinc-700 text-zinc-300">
-          {step.status}
+          {runDisplayStatus(step)}
         </Badge>
         {#if step.exitCode !== undefined && step.exitCode !== null}
           <Badge variant="outline" class="border-zinc-700 text-zinc-400">

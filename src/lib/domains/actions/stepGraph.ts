@@ -6,12 +6,19 @@ import type {
 export type StepStatus = ScriptExecutionInfo['status'] | 'skipped';
 
 /** What the graph reads of a step's run: an action run row or a pipeline StepExecution. */
-export type StepRun = { id: string; stepId?: string | null; status: StepStatus };
+export type StepRun = {
+  id: string;
+  stepId?: string | null;
+  status: StepStatus;
+  /** Tells a step the user stopped from one that ended cancelled for a reason (`runDisplayStatus`). */
+  error?: string | null;
+};
 
 export interface StepNode {
   id: string;
   name: string;
   status: StepStatus;
+  error?: string | null;
   /** The step's run, when it has started. */
   executionId?: string;
 }
@@ -46,6 +53,7 @@ export function buildStepGraph(rawPlan: WorkflowPlanStep[], executions: StepRun[
       id: s.id,
       name: s.name,
       status: row?.status ?? (over ? 'skipped' : 'pending'),
+      error: row?.error,
       executionId: row?.id,
     };
   };

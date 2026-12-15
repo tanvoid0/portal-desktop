@@ -23,7 +23,7 @@
 
 <SectionCard
   title="Local run history"
-  description="Script executions for this project (Actions runs)"
+  description="Commands run from this project, newest first"
   icon={History}
   titleClass="text-base"
 >

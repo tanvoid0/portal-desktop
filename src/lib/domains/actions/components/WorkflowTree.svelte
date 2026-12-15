@@ -13,6 +13,7 @@
     getExecutionStatusIcon,
   } from '$lib/domains/projects/pipelines/utils/executionDisplay';
   import { buildStepGraph, type StepRun } from '../stepGraph';
+  import { runDisplayStatus } from '../runStatus';
 
   interface Props {
     plan: WorkflowPlanStep[];
@@ -24,7 +25,10 @@
 
   const interactive = $derived(executions !== undefined);
   const graph = $derived(buildStepGraph(plan, executions));
-  const statusById = $derived(new Map(graph.columns.flat().map((n) => [n.id, n.status])));
+  // A step the user stopped reads "stopped", as the run it belongs to does.
+  const statusById = $derived(
+    new Map(graph.columns.flat().map((n) => [n.id, runDisplayStatus(n)]))
+  );
   let focusId = $state<string | null>(null);
   const tabStop = $derived.by(() => {
     const ids = new Set(graph.columns.flat().map((n) => n.id));
@@ -120,7 +124,8 @@
     {#each graph.columns as column, i (i)}
       <div class="relative flex flex-col justify-center gap-2">
         {#each column as node (node.id)}
-          {@const Icon = getExecutionStatusIcon(node.status)}
+          {@const status = runDisplayStatus(node)}
+          {@const Icon = getExecutionStatusIcon(status)}
           <Button
             type="button"
             variant="outline"
@@ -141,13 +146,13 @@
             <Icon
               class={cn(
                 'h-3.5 w-3.5 shrink-0',
-                getExecutionStatusColor(node.status),
+                getExecutionStatusColor(status),
                 node.status === 'running' && 'motion-safe:animate-spin'
               )}
             />
             <span class="truncate">{node.name}</span>
             {#if interactive}
-              <span class="text-xs text-muted-foreground">{node.status}</span>
+              <span class="text-xs text-muted-foreground">{status}</span>
             {/if}
           </Button>
         {/each}

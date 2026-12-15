@@ -12,6 +12,7 @@
   import Loader2 from '~icons/fa6-solid/spinner';
   import Circle from '~icons/fa6-solid/circle';
   import Ban from '~icons/fa6-solid/ban';
+  import CircleStop from '~icons/fa6-solid/circle-stop';
   import Clock from '~icons/fa6-solid/clock';
   import Copy from '~icons/fa6-solid/copy';
   import Check from '~icons/fa6-solid/check';
@@ -23,6 +24,7 @@
   import { pipelineService } from '../services/pipelineService';
   import StepLogViewer from './StepLogViewer.svelte';
   import RunProgressBar from '$lib/domains/actions/components/RunProgressBar.svelte';
+  import { runDisplayStatus } from '$lib/domains/actions/runStatus';
   import WorkflowTree from '$lib/domains/actions/components/WorkflowTree.svelte';
   import type { WorkflowPlanStep } from '$lib/domains/scripts/services/scriptExecutionService';
 
@@ -302,8 +304,8 @@
   >
     {#snippet actions()}
       {#if execution}
-        <Badge variant="outline" class={getStatusColor(execution.status)}>
-          {execution.status}
+        <Badge variant="outline" class={getStatusColor(runDisplayStatus(execution))}>
+          {runDisplayStatus(execution)}
         </Badge>
       {/if}
       {#if execution && ['pending', 'running'].includes(execution.status)}
@@ -339,7 +341,12 @@
   {:else if !execution}
     <PageLoading message="Loading execution..." />
   {:else}
-    {#if execution.progress}<RunProgressBar progress={execution.progress} />{/if}
+    {#if execution.progress}
+      <RunProgressBar
+        progress={execution.progress}
+        errors={Object.fromEntries(execution.stepExecutions.map((s) => [s.stepId, s.error]))}
+      />
+    {/if}
     <!-- no dependsOn anywhere = one column, which the Steps list already shows -->
     {#if plan.some((s) => s.needs.length)}
       <Card>
@@ -377,8 +384,10 @@
                   <XCircle class="h-4 w-4 text-red-500" />
                 {:else if step.status === 'running'}
                   <Loader2 class="h-4 w-4 animate-spin text-blue-500" />
-                {:else if step.status === 'cancelled'}
+                {:else if runDisplayStatus(step) === 'cancelled'}
                   <Ban class="h-4 w-4 text-yellow-500" />
+                {:else if runDisplayStatus(step) === 'stopped'}
+                  <CircleStop class="h-4 w-4 text-muted-foreground" />
                 {:else}
                   <Circle class="h-4 w-4 text-muted-foreground" />
                 {/if}
@@ -386,7 +395,9 @@
               <div class="min-w-0 flex-1">
                 <p class="truncate text-sm font-medium">{step.stepName}</p>
                 <div class="flex items-center gap-2 text-xs text-muted-foreground">
-                  <span class={getStatusColor(step.status)}>{step.status}</span>
+                  <span class={getStatusColor(runDisplayStatus(step))}
+                    >{runDisplayStatus(step)}</span
+                  >
                   {#if formatDuration(step)}
                     <span class="flex items-center gap-0.5">
                       <Clock class="h-3 w-3" />

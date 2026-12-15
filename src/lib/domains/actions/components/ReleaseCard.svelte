@@ -32,6 +32,7 @@
   import type { ReleaseDescription, ReleaseRun } from '../types';
   import ReleaseEditor from './ReleaseEditor.svelte';
   import RunProgressBar from './RunProgressBar.svelte';
+  import { runDisplayStatus } from '../runStatus';
   import ShipDialog from './ShipDialog.svelte';
 
   type Proposal = { yaml: string; source: 'scripts' | 'generated'; summary: string };
@@ -293,7 +294,7 @@
           <span class="flex w-full justify-between">
             <span>{run.pipelineName}</span>
             <span class="text-muted-foreground">
-              {run.status} · {new Date(run.startedAt).toLocaleString()}
+              {runDisplayStatus(run)} · {new Date(run.startedAt).toLocaleString()}
             </span>
           </span>
           {#if run.progress && ['pending', 'running'].includes(run.status)}

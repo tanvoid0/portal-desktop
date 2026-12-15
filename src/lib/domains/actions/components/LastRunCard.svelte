@@ -4,6 +4,7 @@
   import { Badge } from '$lib/components/ui/badge';
   import SectionCard from '$lib/components/shared/SectionCard.svelte';
   import type { ActionRunResult } from '$lib/domains/actions';
+  import { runDisplayStatus } from '../runStatus';
 
   interface Props {
     result: ActionRunResult;
@@ -30,7 +31,7 @@
               ? 'secondary'
               : 'destructive'}
         >
-          {step.status}
+          {runDisplayStatus(step)}
         </Badge>
       </div>
       {#if step.command}

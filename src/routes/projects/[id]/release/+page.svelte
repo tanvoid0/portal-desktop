@@ -32,6 +32,7 @@
   import type { ReleaseDescription, ReleaseRun } from '$lib/domains/actions/types';
   import WorkflowTree from '$lib/domains/actions/components/WorkflowTree.svelte';
   import RunProgressBar from '$lib/domains/actions/components/RunProgressBar.svelte';
+  import { runDisplayStatus } from '$lib/domains/actions/runStatus';
   import ShipDialog from '$lib/domains/actions/components/ShipDialog.svelte';
 
   const projectId = $derived(page.params.id ?? '');
@@ -222,7 +223,7 @@
             <span class="flex w-full justify-between">
               <span>{run.pipelineName}</span>
               <span class="text-muted-foreground">
-                {run.status} · {new Date(run.startedAt).toLocaleString()}
+                {runDisplayStatus(run)} · {new Date(run.startedAt).toLocaleString()}
               </span>
             </span>
             {#if run.progress && ['pending', 'running'].includes(run.status)}

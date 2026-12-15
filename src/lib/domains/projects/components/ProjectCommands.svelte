@@ -16,10 +16,17 @@
   import { Badge } from '$lib/components/ui/badge';
   import { Input } from '$lib/components/ui/input';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
+  import { createQuery } from '@tanstack/svelte-query';
   import { goto } from '$app/navigation';
   import { confirmAction } from '$lib/utils/confirm';
   import { backgroundJobs } from '$lib/domains/shared/jobs/backgroundJobs.svelte';
   import { actions } from '$lib/domains/actions/actionsService';
+  import { lastFinishedRun } from '$lib/domains/actions/lastRun';
+  import { getRecentRuns } from '$lib/domains/actions/runsService';
+  import { runStatusWord } from '$lib/domains/actions/runStatus';
+  import type { RunSummary } from '$lib/domains/actions/types';
+  import { formatExecutionDuration } from '$lib/domains/projects/pipelines/utils/executionDisplay';
+  import { queryClient, queryKeys } from '$lib/domains/shared/query';
   import { projectService } from '$lib/domains/projects';
   import { logger } from '$lib/domains/shared/services/logger';
   import { toast } from '$lib/utils/toast';
@@ -133,10 +140,13 @@
     };
   });
 
-  function activeJob(kind: ProjectCommandKind) {
-    const commands = new Set(
+  const commandsFor = (kind: ProjectCommandKind) =>
+    new Set(
       [catalogCommands[kind], getProjectCommand(project, kind)].filter((c): c is string => !!c)
     );
+
+  function activeJob(kind: ProjectCommandKind) {
+    const commands = commandsFor(kind);
     if (commands.size === 0) return undefined;
     return backgroundJobs.items.find(
       (j) =>
@@ -145,6 +155,38 @@
         norm(j.run?.workingDirectory) === norm(project.path)
     );
   }
+
+  // How each command last went, from the run list the Action Runs page shows, so a run that
+  // ended (a dev server the user stopped) is still on this page afterwards.
+  const COMMAND_KINDS: ProjectCommandKind[] = ['start', 'build', 'test'];
+  const recentRuns = createQuery(() => ({
+    queryKey: queryKeys.actions.recentRuns,
+    queryFn: () => getRecentRuns(100),
+    refetchOnMount: 'always' as const,
+  }));
+  $effect(() => {
+    if (recentRuns.isError)
+      log.warn('Could not load recent runs for the last-run line', recentRuns.error);
+  });
+  const lastRuns = $derived.by(() => {
+    const runs = recentRuns.data ?? [];
+    const last: Partial<Record<ProjectCommandKind, RunSummary>> = {};
+    for (const kind of COMMAND_KINDS) {
+      const run = lastFinishedRun(runs, commandsFor(kind), project.path);
+      if (run) last[kind] = run;
+    }
+    return last;
+  });
+
+  // A run that just ended is not in the cached list yet: reload it when the last one stops.
+  const anyRunning = $derived(runningCommand !== null || COMMAND_KINDS.some((k) => activeJob(k)));
+  let wasRunning = false;
+  $effect(() => {
+    if (wasRunning && !anyRunning) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.actions.recentRuns });
+    }
+    wasRunning = anyRunning;
+  });
 
   async function stopJob(label: string, job: { cancel?: () => void | Promise<void> }) {
     const ok = await confirmAction(`This ends the running ${label} command.`, `Stop ${label}?`, {
@@ -333,6 +375,21 @@
             {@const failed = row.kind ? failedRuns[row.kind] : undefined}
             {#if failed && row.kind && !activeJob(row.kind)}
               <p class="text-xs break-words text-destructive">Last run failed: {failed.detail}</p>
+            {:else if row.kind && lastRuns[row.kind] && runningCommand !== row.kind && !activeJob(row.kind)}
+              {@const last = lastRuns[row.kind]!}
+              <p
+                class="text-xs text-muted-foreground"
+                title="Started {new Date(last.startedAt).toLocaleString()}"
+              >
+                Last run: {runStatusWord(last)}, {formatExecutionDuration(
+                  last.startedAt,
+                  last.finishedAt
+                )}
+                ·
+                <Button variant="link" class="h-auto p-0 text-xs" href="/pipeline-runs/{last.id}">
+                  View output
+                </Button>
+              </p>
             {/if}
           {:else}
             <p class="text-sm text-muted-foreground">Not set</p>

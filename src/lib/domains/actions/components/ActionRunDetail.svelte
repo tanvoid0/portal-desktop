@@ -38,6 +38,7 @@
   import { host } from '$lib/host';
   import { copyRunText, isActive, rerun, stopRun } from '../runActions';
   import { runErrorNote, runRequester, toTerminalText } from '../runOutput';
+  import { isStoppedRun, runDisplayStatus } from '../runStatus';
   import { linkifyLocalUrls } from '../outputLinks';
   import { createWorkflowRunQuery } from '../queries/workflowRunQueries';
   import WorkflowTree from './WorkflowTree.svelte';
@@ -86,7 +87,10 @@
   const text = $derived(toTerminalText(active ? live : (exec?.output ?? '')));
   const segments = $derived(linkifyLocalUrls(text));
   // The part of the error the output does not already show (QA-216).
-  const errorNote = $derived(runErrorNote(exec?.error, text, exec?.exitCode));
+  // A Stop is no error: the badge already says "stopped".
+  const errorNote = $derived(
+    exec && isStoppedRun(exec) ? null : runErrorNote(exec?.error, text, exec?.exitCode)
+  );
 
   // Load the run, then poll its status + live buffer once a second while it runs.
   $effect(() => {
@@ -151,7 +155,7 @@
     if (!exec || busy) return;
     busy = true;
     // The poll is still running (the run is active) and picks up `cancelled`.
-    await stopRun(exec);
+    await stopRun({ ...exec, title: exec.command });
     busy = false;
   }
 
@@ -193,7 +197,8 @@
     </CardContent>
   </Card>
 {:else}
-  {@const StatusIcon = getExecutionStatusIcon(exec.status)}
+  {@const status = runDisplayStatus(exec)}
+  {@const StatusIcon = getExecutionStatusIcon(status)}
   <Card>
     <CardHeader class="space-y-3">
       <div class="min-w-0 space-y-1">
@@ -207,15 +212,13 @@
               </Badge>
             {/if}
             <Badge
-              variant={getExecutionStatusBadgeVariant(exec.status)}
-              class="gap-1 {getExecutionStatusBadgeClass(exec.status)}"
+              variant={getExecutionStatusBadgeVariant(status)}
+              class="gap-1 {getExecutionStatusBadgeClass(status)}"
             >
               <StatusIcon
-                class="h-3.5 w-3.5 {getExecutionStatusColor(exec.status)}{active
-                  ? ' animate-spin'
-                  : ''}"
+                class="h-3.5 w-3.5 {getExecutionStatusColor(status)}{active ? ' animate-spin' : ''}"
               />
-              {exec.status}
+              {status}
               {#if exec.exitCode != null}· exit {exec.exitCode}{/if}
             </Badge>
             {#if showPageLink}
