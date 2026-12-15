@@ -28,6 +28,8 @@
     onBackToCoordinator?: () => void;
     /** Present = the project is pickable here (locked via `projectLocked`). */
     onProjectSelect?: (path: string, projectId?: string) => void;
+    /** The project picker's list has loaded (or failed). */
+    onProjectsLoaded?: () => void;
     projectLocked?: boolean;
   }
 
@@ -44,6 +46,7 @@
     chips,
     onBackToCoordinator,
     onProjectSelect,
+    onProjectsLoaded,
     projectLocked = false,
   }: Props = $props();
 
@@ -117,6 +120,7 @@
         bind:value={workspaceRoot}
         disabled={projectLocked}
         onSelect={onProjectSelect}
+        onLoaded={onProjectsLoaded}
       />
     </div>
   {/if}

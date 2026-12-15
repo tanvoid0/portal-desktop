@@ -5,6 +5,7 @@
   import FolderPlus from '~icons/fa6-solid/folder-plus';
   import { Button } from '$lib/components/ui/button';
   import Select from '$lib/components/ui/select.svelte';
+  import { cn } from '$lib/utils';
   import { projectService } from '$lib/domains/projects';
   import type { Project } from '$lib/domains/projects';
 
@@ -12,6 +13,8 @@
     value: string;
     disabled?: boolean;
     onSelect?: (path: string, projectId?: string) => void;
+    /** The project list has come back (or failed): `value` now holds its default pick, if any. */
+    onLoaded?: () => void;
     /** localStorage key for the last-picked workspace; each provider keeps its own. */
     storageKey?: string;
   }
@@ -20,6 +23,7 @@
     value = $bindable(''),
     disabled = false,
     onSelect,
+    onLoaded,
     storageKey: STORAGE_KEY = 'portal-coder-last-workspace',
   }: Props = $props();
 
@@ -76,6 +80,7 @@
       projects = [];
     } finally {
       loading = false;
+      onLoaded?.();
     }
   }
 
@@ -144,9 +149,14 @@
     <Select
       bind:value
       options={projectOptions}
+      aria-label="Project"
       placeholder={loading ? 'Loading projects…' : 'Select a project…'}
       disabled={disabled || loading}
-      class="min-w-0 flex-1 font-mono text-xs"
+      class={cn(
+        'min-w-0 flex-1 font-mono text-xs',
+        // The first step: no project yet, so mark where to pick one.
+        !value && !disabled && !loading && '[&_[data-slot=select-trigger]]:border-primary'
+      )}
       onSelect={handleProjectChange}
     />
 

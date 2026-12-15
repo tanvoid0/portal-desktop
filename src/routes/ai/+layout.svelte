@@ -1,4 +1,4 @@
-<!-- AI Layout - Home/Code tabs; session lists live in each page -->
+<!-- AI Layout - Chat/Code tabs; session lists live in each page -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { afterNavigate } from '$app/navigation';

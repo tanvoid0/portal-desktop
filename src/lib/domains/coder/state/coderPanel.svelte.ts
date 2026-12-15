@@ -38,6 +38,7 @@ export class CoderPanelState {
   showCommitDialog = $state(false);
   sessionsPanelOpen = $state(false);
   readonly blockedPlaceholder = 'Agent Platform is unavailable — fix it above';
+  readonly needsProjectPlaceholder = 'Choose a project above to start…';
 
   showChanges = $derived(coderWorkspaceStore.activePanel === 'changes');
   showGitChanges = $derived(coderWorkspaceStore.activePanel === 'git-changes');
@@ -91,6 +92,16 @@ export class CoderPanelState {
   });
   pendingChangeCount = $derived(coderSession.changes.filter((c) => c.status === 'pending').length);
   composerDisabled = $derived(!!this.pending || this.platformBlocked);
+  /** The session (a `?id=` thread included) is open and the project picker has its list, so "no project" is not just "not yet". */
+  private sessionReady = $state(false);
+  private projectsReady = $state(false);
+  markProjectsLoaded = () => {
+    this.projectsReady = true;
+  };
+  /** A new session has no folder to work in until a project is picked, and a send would be refused. */
+  needsProject = $derived(
+    this.sessionReady && this.projectsReady && !this.thread && !coderSession.workspaceRoot.trim()
+  );
   isEmpty = $derived(
     this.messages.filter((m) => m.role === 'user' || m.role === 'assistant').length === 0 &&
       !this.streamingText &&
@@ -276,6 +287,14 @@ export class CoderPanelState {
   };
 
   private async initSession() {
+    try {
+      await this.openInitialSession();
+    } finally {
+      this.sessionReady = true;
+    }
+  }
+
+  private async openInitialSession() {
     try {
       await coderSession.ensureInit();
     } catch (e) {

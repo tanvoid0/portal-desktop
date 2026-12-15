@@ -66,7 +66,8 @@
   }
 </script>
 
-{#if showModel}
+<!-- With the platform down its model list cannot load: the banner says so, no empty "Loading..." selects. -->
+{#if showModel && !platformBlocked}
   <ProviderModelSelector
     bind:selectedProvider={coderSession.selectedProvider}
     bind:selectedBackendProvider={coderSession.selectedBackendProvider}

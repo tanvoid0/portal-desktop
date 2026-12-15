@@ -6,9 +6,9 @@ export { AI_CHAT_PATH };
 
 export const AI_TABS = [
   {
-    id: 'home',
-    label: 'Home',
-    icon: 'home',
+    id: 'chat',
+    label: 'Chat',
+    icon: 'message-square',
     url: AI_CHAT_PATH,
   },
   {
@@ -25,7 +25,7 @@ export function getActiveAiTab(pathname: string): AiTabId {
   if (pathname === AI_CODER_PATH || pathname.startsWith(`${AI_CODER_PATH}/`)) {
     return 'code';
   }
-  return 'home';
+  return 'chat';
 }
 
 export function isAiCoderRoute(pathname: string): boolean {
@@ -47,5 +47,5 @@ export function getAiTabBreadcrumb(pathname: string): {
   if (pathname === '/ai/logs') {
     return { label: 'AI Logs', href: '/ai/logs', icon: 'file-text' };
   }
-  return { label: 'Home', href: AI_CHAT_PATH, icon: 'message-circle' };
+  return { label: 'Chat', href: AI_CHAT_PATH, icon: 'message-square' };
 }

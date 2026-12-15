@@ -38,10 +38,15 @@
 <DropdownMenu.Root bind:open>
   <DropdownMenu.Trigger
     disabled={isDisabled}
-    title={inert ? 'Not applicable in Ask mode' : withShortcut(current?.hint, 'permission')}
-    aria-label={`Permission mode: ${current?.label ?? mode}`}
+    title={inert
+      ? 'Not applicable in Ask mode'
+      : withShortcut(
+          current ? `Permissions: ${current.label}, ${current.hint}` : 'Permissions',
+          'permission'
+        )}
+    aria-label={`Permissions: ${current?.label ?? mode}`}
     class={cn(
-      'inline-flex h-7 max-w-[8.5rem] items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors',
+      'inline-flex h-7 max-w-[12rem] items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors',
       current?.auto
         ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
         : 'border-border/80 bg-muted/40 text-muted-foreground hover:text-foreground',
@@ -49,6 +54,8 @@
     )}
   >
     <TriggerIcon class="h-3 w-3 shrink-0" />
+    <!-- The word names what the chip sets; the agent-mode chip beside it can also read "Auto". -->
+    <span class="shrink-0 opacity-60">Permissions</span>
     <span class="truncate">{current?.label ?? mode}</span>
     <ChevronDown class="h-3 w-3 shrink-0 opacity-60" />
   </DropdownMenu.Trigger>

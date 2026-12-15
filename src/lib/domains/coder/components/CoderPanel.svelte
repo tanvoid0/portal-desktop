@@ -129,6 +129,7 @@
     workspaceName={p.workspaceName}
     onBackToCoordinator={() => void p.backToCoordinator()}
     onProjectSelect={p.handleProjectSelect}
+    onProjectsLoaded={p.markProjectsLoaded}
     projectLocked={!!p.thread}
   />
 {/snippet}
@@ -153,7 +154,13 @@
     <div
       class="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-8 [@media(max-height:700px)]:pb-2"
     >
-      <CoderEmptyHero />
+      <!-- The project is the first step: say so, and hold the composer until one is chosen. -->
+      <CoderEmptyHero
+        title={p.needsProject ? 'Choose a project to start' : undefined}
+        description={p.needsProject
+          ? 'Pick one from the list above, or use the folder button to browse for it. The agent works inside that folder.'
+          : undefined}
+      />
       <div class="w-full">
         <PageContainer variant="chat" class="px-0">
           <CoderComposer
@@ -162,10 +169,13 @@
             rows={3}
             placeholder={p.platformBlocked
               ? p.blockedPlaceholder
-              : p.multitaskMode
-                ? 'Ask the coder… (one task per line runs parallel agents)'
-                : 'Ask the coder…'}
+              : p.needsProject
+                ? p.needsProjectPlaceholder
+                : p.multitaskMode
+                  ? 'Ask the coder… (one task per line runs parallel agents)'
+                  : 'Ask the coder…'}
             disabled={p.composerDisabled}
+            inputDisabled={p.needsProject}
             running={p.running}
             queuedMessages={p.queuedMessages}
             onRemoveQueued={p.removeQueued}

@@ -21,15 +21,19 @@
 </script>
 
 <DropdownMenu.Root>
+  <!-- The "Mode" word keeps this chip apart from the permission chip, which can also read "Auto". -->
   <DropdownMenu.Trigger
     {disabled}
+    title="Agent mode: {config.label}, {config.hint}. Shift+Tab cycles the modes."
+    aria-label="Mode: {config.label}"
     class={cn(
-      'inline-flex h-7 max-w-[128px] items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors',
+      'inline-flex h-7 max-w-[11rem] items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors',
       config.pillClass,
       disabled && 'pointer-events-none opacity-50'
     )}
   >
     <span class={cn('h-1.5 w-1.5 shrink-0 rounded-full', config.dotClass)}></span>
+    <span class="shrink-0 opacity-60">Mode</span>
     <span class="truncate">
       {config.label}{#if autoSubtitle}<span class="opacity-60"> · {autoSubtitle}</span>{/if}
     </span>

@@ -70,6 +70,9 @@
 
     disabled?: boolean;
 
+    /** Turns off only the prompt, the attach button and Send, not the mode chips (no project yet). */
+    inputDisabled?: boolean;
+
     running?: boolean;
 
     /** "A live run exists" — defaults to `running`; pass `running || !!pending`
@@ -144,6 +147,8 @@
 
     disabled = false,
 
+    inputDisabled = false,
+
     running = false,
 
     canStop = running,
@@ -198,6 +203,8 @@
     class: className = '',
   }: Props = $props();
 
+  const inputOff = $derived(disabled || inputDisabled);
+
   let gitStats = $state<GitDiffStats | null>(null);
 
   let wasRunning = $state(false);
@@ -221,7 +228,7 @@
           : agentMode === 'multitask'
             ? 'Queue follow-up… (2+ lines spawns parallel agents)'
             : 'Queue follow-up…'
-      : agentMode === 'multitask'
+      : agentMode === 'multitask' && !inputOff
         ? 'One task per line (2+ lines), or paste 2+ GitHub issue URLs…'
         : placeholder
   );
@@ -334,7 +341,7 @@
   /** The query the file lookup runs, a beat behind the typing. */
   let lookup = $state('');
 
-  const slash = $derived(disabled || caret === null ? null : findSlashCommand(value, caret));
+  const slash = $derived(inputOff || caret === null ? null : findSlashCommand(value, caret));
   const slashQuery = $derived(slash?.query ?? '');
   /** Claude's own commands come from the folder's `.claude` and the user's, so they need a folder. */
   const wantsClaude = $derived(claudeCommands && !!workspaceRoot.trim());
@@ -374,7 +381,7 @@
     )
   );
 
-  const mention = $derived(disabled || caret === null ? null : findMention(value, caret));
+  const mention = $derived(inputOff || caret === null ? null : findMention(value, caret));
   const mentionQuery = $derived(mention?.query ?? '');
   const mentionOpen = $derived(
     !!mention && !!workspaceRoot.trim() && mention.start !== dismissedStart
@@ -532,7 +539,7 @@
   onFiles={canAttach ? attach : undefined}
   {onStop}
   placeholder={followUpPlaceholder}
-  {disabled}
+  disabled={inputOff}
   {running}
   {canStop}
   {rows}
@@ -761,7 +768,7 @@
         class="mb-0.5 h-8 w-8 shrink-0 rounded-full text-muted-foreground hover:bg-muted/80"
         title="Attach files (or paste or drop them on the prompt)"
         aria-label="Attach files"
-        {disabled}
+        disabled={inputOff}
         onclick={() => picker?.click()}
       >
         <Plus class="h-4 w-4" />
@@ -795,20 +802,22 @@
   {#snippet footer()}
     <div class="flex items-center justify-between gap-3 px-1 text-xs text-muted-foreground">
       <div class="flex min-w-0 items-center gap-3">
-        <span
-          class="inline-flex max-w-[120px] items-center gap-1 truncate"
-          title={gitBranch ?? 'No branch'}
-        >
-          <GitBranch class="h-3 w-3 shrink-0" />
+        {#if workspaceRoot}
+          <span
+            class="inline-flex max-w-[120px] items-center gap-1 truncate"
+            title={gitBranch ?? 'No branch'}
+          >
+            <GitBranch class="h-3 w-3 shrink-0" />
 
-          <span class="truncate">{gitBranch ?? '—'}</span>
-        </span>
+            <span class="truncate">{gitBranch ?? '—'}</span>
+          </span>
+        {/if}
 
         <span
           class="inline-flex max-w-[160px] items-center gap-1 truncate"
-          title={workspaceRoot || 'No workspace'}
+          title={workspaceRoot || 'No project chosen'}
         >
-          <span class="truncate">{workspaceName || 'This PC'}</span>
+          <span class="truncate">{workspaceName || 'No project'}</span>
         </span>
 
         <!-- The title carries the whole line, for a narrow window that cuts it short. -->
