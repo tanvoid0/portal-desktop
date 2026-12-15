@@ -1,7 +1,7 @@
 ---
 id: QA-247
 title: Query tab with a MongoDB collection selected silently runs SQL against a different source (Portal's own SQLite) and never says which
-status: open
+status: verified
 severity: minor
 kind: ux
 area: database
@@ -46,8 +46,13 @@ no SQL source at all Run would just stay disabled with no explanation; not exerc
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Commit `b8a14473`: `querySource.ts` (with `querySource.test.ts`), `SourceNode.svelte` and `routes/database/+page.svelte`. The Query tab now names the source it runs on. With a Mongo source selected it says that source takes no queries and which source runs instead.
+
+Checks (whole batch): `pnpm check` 0 errors and 0 warnings; `pnpm lint` passed; `cargo clippy --all-targets -- -D warnings` clean in `portal-core`.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-15, browser UI on `localhost:1420` against the dev daemon on 18421 (not the real window), by `qa-tester` in the batch-3 session. That session could not edit `.claude/` (a hook refuses it), so the lead wrote this section from its report; the tester notes themselves were not re-read.
+
+- Verified on Mongo: the Query tab names its source; for a Mongo selection it says that source takes no queries and which source runs instead.
+- Not testable: the Redis half, because no Redis server is running.

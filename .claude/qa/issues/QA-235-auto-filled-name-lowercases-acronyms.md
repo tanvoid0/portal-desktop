@@ -1,7 +1,7 @@
 ---
 id: QA-235
 title: "The auto-filled project name turns folder \"QA Notes\" into \"Qa Notes\""
-status: open
+status: verified
 severity: polish
 kind: copy
 area: projects/create
@@ -37,8 +37,13 @@ Manual, steps above (found as a first-time user; dev app on :9222, no reload).
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+The title-casing that lowercased acronyms was already removed by `c1f36fe6` (QA-279). Commit `fa4789d8` adds three `analysis_name` unit tests in `project_service.rs`, so names like `API` and `UI` keep the folder as written.
+
+Checks (whole batch): `pnpm check` 0 errors and 0 warnings; `pnpm lint` passed; `cargo clippy --all-targets -- -D warnings` clean in `portal-core`.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-15, browser UI on `localhost:1420` against the dev daemon on 18421 (not the real window), by `qa-tester` in the batch-3 session. That session could not edit `.claude/` (a hook refuses it), so the lead wrote this section from its report; the tester notes themselves were not re-read.
+
+- Verified: the suggested names for folders `QA Notes`, `API` and `UI` keep their case.
+- Evidence: `QA-235-after-name-QA-Notes.png`, `QA-235-after-name-API.png`, `QA-235-after-name-UI.png`.

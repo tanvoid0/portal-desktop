@@ -1,7 +1,7 @@
 ---
 id: QA-243
 title: Never-dismissing error toasts stack on top of the confirm dialog and cover its Confirm button
-status: open
+status: verified
 severity: minor
 kind: ux
 area: database/mongo (toast stack is app-wide)
@@ -51,8 +51,17 @@ The toasts also cover the "New document" button.
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Commit `84d86f38`: `toast-container.svelte`, `toast.svelte` and the new `toastStack.ts` (with `toastStack.test.ts`). Errors still never auto-dismiss. At most three are drawn, with a `Dismiss all N` row for the rest; text is clamped to three lines; while a dialog is open the stack is faded and click-through, so Confirm and Cancel stay reachable. Two review rounds found real problems (a stale result and timers that fired after a toast was pushed out); all were fixed.
+
+Checks (whole batch): `pnpm check` 0 errors and 0 warnings; `pnpm lint` passed; `cargo clippy --all-targets -- -D warnings` clean in `portal-core`.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-15, browser UI on `localhost:1420` against the dev daemon on 18421 (not the real window), by `qa-tester` in the batch-3 session. That session could not edit `.claude/` (a hook refuses it), so the lead wrote this section from its report; the tester notes themselves were not re-read.
+
+- Verified: with six error toasts and a real confirm dialog open, Confirm and Cancel are reachable at 1280x800 and 1024x600, in light and dark; closing one toast and the hover full-text work.
+- Not run: the issue duplicate-`_id` insert, because it needs `portal_qa_scratch`, which does not exist. The tester injected errors through the toast store and opened real dialogs instead.
+- Residual 1: at 1024x600 a faded toast can still paint over the Confirm label, though clicks pass through.
+- Residual 2: with no dialog open, the stack still covers and takes clicks on top-right page buttons (New Task, New document, Redis `New key`). A separate polish issue if wanted.
+- Left as limits: deduping identical repeated toasts, and nested live regions.
+- Evidence: `QA-243-after-light-1280x800-confirm-dialog-over-toasts.png`, `QA-243-after-dark-1024x600-confirm-dialog-over-toasts.png`, `QA-243-probe-header-button-under-toasts.png` and the other `QA-243-*` shots.

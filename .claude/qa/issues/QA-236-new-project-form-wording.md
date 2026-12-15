@@ -1,7 +1,7 @@
 ---
 id: QA-236
 title: "New project form: an unexplained \"Sync\" button, and help text that sounds like it creates a folder"
-status: open
+status: verified
 severity: polish
 kind: copy
 area: projects/create
@@ -37,8 +37,14 @@ Manual, steps above (found as a first-time user; dev app on :9222, no reload).
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+`ProjectForm.svelte` (commit `fa4789d8`): the button now reads `Re-detect` and the help text no longer suggests that a folder is created.
+
+Checks (whole batch): `pnpm check` 0 errors and 0 warnings; `pnpm lint` passed; `cargo clippy --all-targets -- -D warnings` clean in `portal-core`.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-15, browser UI on `localhost:1420` against the dev daemon on 18421 (not the real window), by `qa-tester` in the batch-3 session. That session could not edit `.claude/` (a hook refuses it), so the lead wrote this section from its report; the tester notes themselves were not re-read.
+
+- Verified: the button reads 'Re-detect' and the help text no longer talks about creating a folder, at normal and narrow width.
+- Not seen: the new tooltip text did not open under automated hover. Worth one hover in a real window.
+- Evidence: `QA-236-after-redetect-button-and-help-text.png`, `QA-236-after-redetect-narrow.png`, `QA-236-after-redetect-tooltip.png`.

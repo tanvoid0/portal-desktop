@@ -1,7 +1,7 @@
 ---
 id: QA-246
 title: A MongoDB database with many collections has no filter and the Mongo source cannot be collapsed - it buries every other source (UX-022 only fixed SQL)
-status: open
+status: verified
 severity: minor
 kind: ux
 area: database/mongo
@@ -48,8 +48,14 @@ UX-022 (verified) covered only the SQL table list.
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Commit `b8a14473`: `SourceNode.svelte`, `engines.ts`, `tableList.ts` and `routes/database/+page.svelte`. Mongo and Redis sources now fold with a chevron and have a `Filter N collections…` input; the SQL branch is unchanged. A review round found several real problems, all fixed.
+
+Checks (whole batch): `pnpm check` 0 errors and 0 warnings; `pnpm lint` passed; `cargo clippy --all-targets -- -D warnings` clean in `portal-core`.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-15, browser UI on `localhost:1420` against the dev daemon on 18421 (not the real window), by `qa-tester` in the batch-3 session. That session could not edit `.claude/` (a hook refuses it), so the lead wrote this section from its report; the tester notes themselves were not re-read.
+
+- Verified on Mongo, against the existing source on `localhost:27017`, read only: the chevron folds the source and the filter input narrows the list; the SQL branch behaves as before.
+- Not testable: Redis. No Redis server is running and none was faked.
+- Evidence: `QA-246-after-admin-few-collections-no-filter.png` and the other `QA-246-*` shots.
