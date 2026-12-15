@@ -15,22 +15,28 @@
     AlertDialogAction,
     AlertDialogCancel,
     AlertDialogContent,
+    AlertDialogDescription,
     AlertDialogFooter,
     AlertDialogHeader,
     AlertDialogTitle,
   } from '$lib/components/ui/alert-dialog';
+  import Copy from '~icons/fa6-solid/copy';
+  import { cn } from '$lib/utils';
   import { toast } from '$lib/utils/toast';
+  import { copyText } from '$lib/domains/shared/utils/clipboard';
   import { getErrorMessage } from '$lib/utils/errorMessage';
   import { queryKeys } from '$lib/domains/shared/query/keys';
   import {
     isRedisConflict,
     isRedisVanished,
+    listSources,
     redisGet,
     redisPreview,
     redisScan,
     redisWrite,
   } from '../api/databaseApi';
   import type { RedisValue, RedisWrite } from '../generated';
+  import { escapeKeyName, hasHiddenChars, parseTtl } from '../utils/redisPane';
 
   interface Props {
     sourceId: string;
@@ -40,7 +46,19 @@
   }
   let { sourceId, db, editable = false }: Props = $props();
 
+  const uid = $props.id();
   const client = useQueryClient();
+
+  // Which server this pane is on (QA-258): the page's own sources query, so nothing new is fetched.
+  const source = createQuery(() => ({
+    queryKey: queryKeys.database.sources,
+    queryFn: listSources,
+    select: (all) => all.find((s) => s.id === sourceId),
+  }));
+  const sourceName = $derived(source.data?.label ?? sourceId);
+  const sourceWhere = $derived(
+    source.data?.detail ? `${sourceName} (${source.data.detail})` : sourceName
+  );
 
   /**
    * Value editors keep a bounded height and scroll inside themselves. The vendored
@@ -119,6 +137,8 @@
   let confirm = $state<{
     text: string;
     title: string;
+    /** The server the command runs on (the title has the database). */
+    where: string;
     write: RedisWrite;
     done: string;
     destructive: boolean;
@@ -132,7 +152,15 @@
       const text = await redisPreview(sourceId, db, write);
       const guarded = write.op === 'del' || !write.create;
       const note = guarded ? guardNote(value.data) : null;
-      confirm = { text, title: `${title} · db ${db}`, write, done, destructive, note };
+      confirm = {
+        text,
+        title: `${title} · db ${db}`,
+        where: sourceWhere,
+        write,
+        done,
+        destructive,
+        note,
+      };
       confirmOpen = true;
     } catch (e) {
       toast.error(`${title} failed`, String(e));
@@ -216,15 +244,18 @@
     return 'Checks only the key type: changes inside this key are not detected.';
   }
 
-  /** New key: empty = no expiry, else whole seconds (0 and junk are rejected). */
+  /** The TTL box as typed; what it means when empty depends on new key / edit. */
+  const ttlParsed = $derived(parseTtl(ttlText));
+  /** A box the next Save would refuse (not shown while "Remove expiry" has the box disabled). */
+  const ttlInvalid = $derived(!dropTtl && !ttlParsed.ok);
+
+  /** New key: empty = no expiry, else whole seconds from 1 to the largest `parseTtl` takes. */
   function newTtl(): number | null | undefined {
-    const t = ttlText.trim();
-    if (t === '') return null;
-    if (!/^\d+$/.test(t)) {
-      toast.error('Invalid TTL', 'Whole seconds, or empty for no expiry');
+    if (!ttlParsed.ok) {
+      toast.error('Invalid TTL', ttlParsed.message);
       return undefined;
     }
-    return Number(t);
+    return ttlParsed.seconds;
   }
 
   /** The key had an expiry when it was loaded. */
@@ -236,13 +267,12 @@
    */
   function editTtl(): { ttl: number | null; keepTtl: boolean } | undefined {
     if (dropTtl) return { ttl: null, keepTtl: false };
-    const t = ttlText.trim();
-    if (t === '') return { ttl: null, keepTtl: hadTtl };
-    if (!/^\d+$/.test(t)) {
-      toast.error('Invalid TTL', 'Whole seconds, or empty to keep the current TTL');
+    if (!ttlParsed.ok) {
+      toast.error('Invalid TTL', ttlParsed.message);
       return undefined;
     }
-    return { ttl: Number(t), keepTtl: false };
+    if (ttlParsed.seconds === null) return { ttl: null, keepTtl: hadTtl };
+    return { ttl: ttlParsed.seconds, keepTtl: false };
   }
 
   function save() {
@@ -293,17 +323,22 @@
   }
 
   const ttlHint = $derived.by(() => {
-    if (creating) return 'TTL counts from creation; empty = no expiry.';
     if (dropTtl) return 'Removes the key’s expiry.';
-    const t = ttlText.trim();
-    if (t === '')
+    if (!ttlParsed.ok) return ttlParsed.message;
+    if (creating) return 'TTL counts from creation; empty = no expiry.';
+    if (ttlParsed.seconds === null)
       return hadTtl
         ? 'Keeps the current TTL (KEEPTTL).'
         : 'The key has no expiry; it stays that way.';
-    return /^\d+$/.test(t)
-      ? `Sets the TTL to ${t} s, counted from Save.`
-      : 'TTL must be whole seconds.';
+    return `Sets the TTL to ${ttlParsed.seconds} s, counted from Save.`;
   });
+
+  /** The open key, as readable text (QA-258): the header shows it whole. */
+  const openKey = $derived(selected === null ? '' : escapeKeyName(selected));
+
+  function copyKey() {
+    if (selected !== null) void copyText(selected, 'Key name copied');
+  }
 
   const HEADERS: Record<string, string[]> = {
     hash: ['Field', 'Value'],
@@ -313,13 +348,37 @@
   };
 </script>
 
-<div class="space-y-3">
+{#snippet ttlBox(placeholder: string)}
+  <Input
+    inputmode="numeric"
+    bind:value={ttlText}
+    disabled={dropTtl}
+    class="w-56 max-w-full"
+    aria-label="TTL in seconds"
+    aria-invalid={ttlInvalid}
+    aria-describedby="{uid}-ttl-hint"
+    {placeholder}
+  />
+{/snippet}
+
+<!-- The pane sizes to its own width, not the window's: the page already spends a sidebar and a
+     list on the left, so a viewport breakpoint would put the key list and the value side by side
+     in 200-400 px (QA-251). Below 42rem they stack. -->
+<div class="@container space-y-3">
+  <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+    <h3 class="text-sm font-semibold">{sourceName}</h3>
+    <Badge variant="secondary" class="font-mono text-[10px]">db{db}</Badge>
+    {#if source.data?.detail}
+      <span class="font-mono text-xs break-all text-muted-foreground">{source.data.detail}</span>
+    {/if}
+  </div>
   <EditScopeSwitch {sourceId} scope={String(db)} target="db{db}" checked={editable} />
   <div class="flex flex-wrap items-center gap-2">
     <Input
       bind:value={patternText}
       class="min-w-48 flex-1 font-mono text-sm"
       placeholder="Pattern, e.g. user:* — Enter to apply"
+      aria-label="Key pattern"
       onkeydown={(e: KeyboardEvent) => e.key === 'Enter' && applyPattern()}
     />
     {#if editable}
@@ -336,16 +395,27 @@
       onRetry={() => keys.refetch()}
     />
   {:else}
-    <div class="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
-      <div class="max-h-[calc(100vh-18rem)] space-y-1 overflow-y-auto rounded-md border p-1">
+    <div class="grid grid-cols-1 gap-3 @2xl:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
+      <div
+        class="max-h-56 space-y-1 overflow-y-auto rounded-md border p-1 @2xl:max-h-[calc(100vh-18rem)]"
+      >
         {#each keyList as k (k)}
+          {@const label = escapeKeyName(k)}
           <Button
             variant={selected === k ? 'secondary' : 'ghost'}
             size="sm"
             class="h-7 w-full justify-start font-mono text-xs"
+            title={label}
+            aria-current={selected === k ? 'true' : undefined}
             onclick={() => pick(k)}
           >
-            <span class="truncate">{k}</span>
+            <span
+              class={cn(
+                'truncate',
+                hasHiddenChars(k) &&
+                  'text-amber-700 underline decoration-dotted dark:text-amber-400'
+              )}>{label}</span
+            >
           </Button>
         {:else}
           <p class="p-2 text-sm text-muted-foreground">No keys.</p>
@@ -363,25 +433,57 @@
         {/if}
       </div>
 
-      <div class="min-w-0 space-y-2">
+      <div class="max-w-5xl min-w-0 space-y-2">
+        {#if !creating && selected !== null}
+          <!-- Which key this panel is about, in full (the list row is cut and may be scrolled away). -->
+          <div class="flex items-start gap-2">
+            <span class="shrink-0 pt-1 text-xs text-muted-foreground">Key</span>
+            <code
+              class="max-h-24 min-w-0 flex-1 overflow-auto rounded-md border bg-muted px-2 py-1 font-mono text-xs break-all whitespace-pre-wrap"
+              title="Key name, with hidden characters written out">{openKey}</code
+            >
+            <Button
+              variant="ghost"
+              size="icon"
+              class="h-7 w-7 shrink-0"
+              aria-label="Copy key name"
+              title="Copy key name"
+              onclick={copyKey}
+            >
+              <Copy class="h-3.5 w-3.5" />
+            </Button>
+          </div>
+          {#if hasHiddenChars(selected)}
+            <p class="text-xs text-amber-700 dark:text-amber-400">
+              This name has characters that do not show or that look like others (or spaces that run
+              together); they are written out above as \u and their Unicode code point.
+            </p>
+          {/if}
+        {/if}
         {#if creating}
-          <Input bind:value={newKey} class="font-mono text-sm" placeholder="Key" />
+          <Input
+            bind:value={newKey}
+            class="font-mono text-sm"
+            placeholder="Key"
+            aria-label="New key name"
+          />
           <Textarea
             bind:value={draft}
             class={EDITOR_CLASS}
             spellcheck={false}
             placeholder="Value"
+            aria-label="Value"
           />
           <div class="flex flex-wrap items-center gap-2">
-            <Input
-              inputmode="numeric"
-              bind:value={ttlText}
-              class="w-40"
-              placeholder="TTL (s), empty = none"
-            />
+            {@render ttlBox('TTL (s), empty = none')}
             <Button size="sm" onclick={save} disabled={!newKey}>Create</Button>
           </div>
-          <p class="text-xs text-muted-foreground">{ttlHint}</p>
+          <p
+            id="{uid}-ttl-hint"
+            class={cn('text-xs', ttlInvalid ? 'text-destructive' : 'text-muted-foreground')}
+          >
+            {ttlHint}
+          </p>
         {:else if selected === null}
           <p class="text-sm text-muted-foreground">Select a key.</p>
         {:else if value.isPending}
@@ -430,6 +532,7 @@
               readonly={!editable || noEdit}
               class={EDITOR_CLASS}
               spellcheck={false}
+              aria-label="Value of the open key"
             />
             {#if v.binary}
               <p class="text-xs text-muted-foreground">Binary value, shown lossy — not editable.</p>
@@ -473,16 +576,9 @@
           {#if editable}
             <div class="flex flex-wrap items-center gap-2">
               {#if v.kind === 'string' && !noEdit}
-                <Input
-                  inputmode="numeric"
-                  bind:value={ttlText}
-                  disabled={dropTtl}
-                  class="w-56 max-w-full"
-                  aria-label="TTL in seconds"
-                  placeholder={v.ttl < 0
-                    ? 'Keep current (no expiry)'
-                    : `Keep current (${v.ttl}s left at load)`}
-                />
+                {@render ttlBox(
+                  v.ttl < 0 ? 'Keep current (no expiry)' : `Keep current (${v.ttl}s left at load)`
+                )}
                 {#if v.ttl >= 0}
                   <Checkbox id="{sourceId}-{db}-drop-ttl" bind:checked={dropTtl} />
                   <Label for="{sourceId}-{db}-drop-ttl" class="text-xs font-normal">
@@ -494,7 +590,12 @@
               <Button variant="destructive" size="sm" onclick={remove}>Delete</Button>
             </div>
             {#if v.kind === 'string' && !noEdit}
-              <p class="text-xs text-muted-foreground">{ttlHint}</p>
+              <p
+                id="{uid}-ttl-hint"
+                class={cn('text-xs', ttlInvalid ? 'text-destructive' : 'text-muted-foreground')}
+              >
+                {ttlHint}
+              </p>
             {/if}
           {/if}
         {/if}
@@ -508,6 +609,7 @@
     <AlertDialogHeader>
       <AlertDialogTitle>{confirm?.title}</AlertDialogTitle>
     </AlertDialogHeader>
+    <AlertDialogDescription class="text-xs break-all">On {confirm?.where}</AlertDialogDescription>
     <pre
       class="max-h-[50vh] overflow-auto rounded-md border bg-muted p-2 text-xs break-all whitespace-pre-wrap">{confirm?.text}</pre>
     {#if confirm?.note}

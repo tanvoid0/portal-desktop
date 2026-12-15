@@ -48,6 +48,10 @@ const NO_VERSION: &str =
     "This edit has no version of the key it was based on — reload the key and try again.";
 /// Redis's default `databases` setting, assumed when CONFIG cannot say.
 const DEFAULT_DATABASES: u32 = 16;
+/// Longest TTL a write takes (seconds): the largest whole number a JS number holds
+/// exactly, so the UI's check (`MAX_TTL_SECONDS`) and this one agree. Redis itself
+/// stops a little under `i64::MAX / 1000`, minus the clock.
+const MAX_TTL_SECS: u64 = (1 << 53) - 1;
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Largest string body read (bytes).
@@ -121,9 +125,21 @@ fn classify(e: &RedisError) -> Failure {
     }
 }
 
+/// A server error as redis-cli would print it (`ERR invalid expire time in 'set'
+/// command`), not the driver's `ResponseError: ...` / `"WRONGTYPE": ...`. `None` for
+/// an error the server did not send (network, parse, ...).
+fn server_text(e: &RedisError) -> Option<String> {
+    let code = e.code()?;
+    Some(match e.detail() {
+        Some(d) => format!("{code} {d}"),
+        None => code.to_string(),
+    })
+}
+
 /// A failed call as text. Auth and ACL failures get a sentence saying what to
-/// do instead of the driver's `"NOAUTH": Authentication required.`; the rest
-/// keeps the driver's text.
+/// do instead of the driver's `"NOAUTH": Authentication required.`; any other
+/// server reply is shown as the server said it, and what is left keeps the
+/// driver's text.
 fn describe(e: &RedisError, creds: Creds) -> String {
     let e = &unpack(e);
     match classify(e) {
@@ -132,7 +148,128 @@ fn describe(e: &RedisError, creds: Creds) -> String {
             "The Redis user is not allowed to run this command: {}",
             e.detail().unwrap_or("ACL permission denied (NOPERM)")
         ),
-        _ => e.to_string(),
+        _ => match server_text(e) {
+            Some(t) => format!("Redis refused the command: {t}"),
+            None => e.to_string(),
+        },
+    }
+}
+
+/// Where a connect went: `host:port` and whether TLS is on. Built from the address
+/// only, never from the URL, which holds the password.
+#[derive(Debug, PartialEq, Eq)]
+struct Endpoint {
+    addr: String,
+    tls: bool,
+}
+
+impl Endpoint {
+    fn of(info: &ConnectionInfo) -> Self {
+        // `ConnectionAddr`'s own text is `host:port`, which cannot be told from an IPv6 address.
+        let (addr, tls) = match info.addr() {
+            ConnectionAddr::Tcp(host, port) => (host_port(host, *port), false),
+            ConnectionAddr::TcpTls { host, port, .. } => (host_port(host, *port), true),
+            other => (other.to_string(), false),
+        };
+        Self { addr, tls }
+    }
+}
+
+/// `host:port`, with an IPv6 host in brackets (`[::1]:6379`).
+fn host_port(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+/// Why the network side of a connect failed.
+#[derive(Debug, PartialEq, Eq)]
+enum Cause {
+    /// Nothing listens on that host and port.
+    Refused,
+    /// No answer within `CONNECT_TIMEOUT_SECS`: a firewalled or dead host, or (a
+    /// plaintext client against a TLS port, or the other way round) a handshake
+    /// the server never completes.
+    TimedOut,
+    /// The host name did not resolve.
+    NoHost,
+    /// No route to the host or network.
+    Unreachable,
+    /// The server closed the connection before answering.
+    Dropped,
+    /// Anything else from the socket or the TLS layer.
+    Other,
+}
+
+fn cause(e: &RedisError) -> Cause {
+    if e.is_connection_refusal() {
+        return Cause::Refused;
+    }
+    if e.is_timeout() {
+        return Cause::TimedOut;
+    }
+    // The driver hides the `io::Error` behind its own type, so these two are read
+    // from its text (the OS wording differs by platform).
+    let t = e.to_string().to_lowercase();
+    if ["no such host", "lookup address", "name or service not known", "name resolution"]
+        .iter()
+        .any(|p| t.contains(p))
+    {
+        Cause::NoHost
+    } else if t.contains("unreachable") || t.contains("no route to host") {
+        Cause::Unreachable
+    } else if e.is_connection_dropped() {
+        Cause::Dropped
+    } else {
+        Cause::Other
+    }
+}
+
+/// One sentence for a connect that failed before the server could answer: what is
+/// wrong, and which setting to look at. The host and port are the ones tried.
+fn wire_message(e: &RedisError, at: &Endpoint) -> String {
+    let addr = &at.addr;
+    let secs = CONNECT_TIMEOUT_SECS;
+    match (cause(e), at.tls) {
+        (Cause::Refused, _) => format!(
+            "Connection refused by {addr} — nothing is listening there. Is the Redis server \
+             running, and are the host and port right?"
+        ),
+        (Cause::TimedOut, true) => format!(
+            "No answer from {addr} within {secs} s — the host may be unreachable or blocked, or \
+             the server does not speak TLS. TLS is on for this source: check the credential's \
+             ssl setting (or use a plain redis:// address)."
+        ),
+        (Cause::TimedOut, false) => format!(
+            "No answer from {addr} within {secs} s — the host may be unreachable or blocked by a \
+             firewall, or the server may require TLS (turn on the credential's ssl setting, or \
+             use a rediss:// address)."
+        ),
+        (Cause::NoHost, _) => {
+            format!("Cannot find the host in {addr} — check the host name in the credential.")
+        }
+        (Cause::Unreachable, _) => format!(
+            "{addr} is unreachable from this machine — check the network, VPN and firewall."
+        ),
+        (Cause::Dropped, true) => format!(
+            "{addr} closed the connection during the TLS handshake — the server may not speak \
+             TLS. TLS is on for this source: check the credential's ssl setting (or use a plain \
+             redis:// address)."
+        ),
+        (Cause::Dropped, false) => format!(
+            "{addr} closed the connection before answering — if the server requires TLS, turn on \
+             the credential's ssl setting (or use a rediss:// address)."
+        ),
+        (Cause::Other, true) if e.is_io_error() => format!(
+            "TLS handshake with {addr} failed ({e}) — the server may not speak TLS, or its \
+             certificate is not trusted. Check the credential's ssl setting."
+        ),
+        _ => match server_text(e) {
+            Some(t) => format!("{addr} refused the connection: {t}"),
+            None => format!("Cannot connect to {addr}: {e}"),
+        },
     }
 }
 
@@ -152,14 +289,16 @@ fn auth_message(creds: Creds) -> String {
     }
 }
 
-/// A failed connect, as text. Not `e.to_string()` in general: for a URL source it
-/// may echo the URL. An auth failure carries no URL and is one the user can act on.
+/// A failed connect, as one sentence per cause (`wire_message`), with the host and
+/// port tried. Never the URL or the password: the address comes from `at`, and what
+/// the driver says is only used for network and TLS errors, which happen before any
+/// credential is sent. An auth failure is one the user can act on.
 ///
 /// `SELECT` is sent on connect for `db != 0`; redis-rs reports its refusal as a
 /// plain "refused to switch database" response error with the server's text (the
 /// error code is lost), so that text is what tells "needs a password" from "no such
 /// database" / "this user may not SELECT".
-fn connect_error(e: &RedisError, db: u32, creds: Creds) -> String {
+fn connect_error(e: &RedisError, db: u32, creds: Creds, at: &Endpoint) -> String {
     if db != 0 && e.to_string().contains("refused to switch database") {
         let detail = e.detail().unwrap_or("refused");
         let lower = detail.to_lowercase();
@@ -167,14 +306,15 @@ fn connect_error(e: &RedisError, db: u32, creds: Creds) -> String {
             auth_message(creds)
         } else {
             format!(
-                "Database {db} is not available on this server — it may have fewer databases, \
-                 or this user may not run SELECT ({detail})."
+                "Database {db} is not available on {} — it may have fewer databases, \
+                 or this user may not run SELECT ({detail}).",
+                at.addr
             )
         };
     }
     match classify(e) {
         Failure::Auth => auth_message(creds),
-        _ => format!("cannot connect to Redis ({:?})", e.kind()),
+        _ => wire_message(e, at),
     }
 }
 
@@ -283,6 +423,7 @@ impl RedisDriver {
         let r = info.redis_settings().clone().set_db(i64::from(db));
         let creds = Creds { origin, has_password: r.password().is_some() };
         let info = info.set_redis_settings(r);
+        let at = Endpoint::of(&info);
         let cfg = AsyncConnectionConfig::new()
             .set_connection_timeout(Some(Duration::from_secs(CONNECT_TIMEOUT_SECS)))
             .set_response_timeout(Some(RESPONSE_TIMEOUT));
@@ -290,7 +431,7 @@ impl RedisDriver {
             .map_err(bad)?
             .get_multiplexed_async_connection_with_config(&cfg)
             .await
-            .map_err(|e| connect_error(&e, db, creds))?;
+            .map_err(|e| connect_error(&e, db, creds, &at))?;
         Ok(Self { con, creds })
     }
 
@@ -644,6 +785,9 @@ impl RedisWrite {
                 ];
                 match ttl {
                     Some(0) => return Err("TTL must be at least 1 second".into()),
+                    Some(t) if *t > MAX_TTL_SECS => {
+                        return Err(format!("TTL is too large — the longest is {MAX_TTL_SECS} seconds"))
+                    }
                     Some(t) => a.extend(["EX".to_string(), t.to_string()]),
                     None if *keep_ttl => a.push("KEEPTTL".to_string()),
                     None => {}
@@ -656,7 +800,50 @@ impl RedisWrite {
     }
 }
 
-/// redis-cli style: bare when plainly safe, else double-quoted and escaped.
+/// A character that prints as nothing, prints as a space, or moves the text around: control
+/// characters, format characters (zero-width space and joiners, bidi marks and overrides, soft
+/// hyphen, word joiner, BOM...), line / paragraph separators, every space but the plain one,
+/// variation selectors, and the letters that print blank (combining grapheme joiner, Hangul
+/// fillers). The set of `HIDDEN` in `redisPane.ts`, which the key list uses to write names out;
+/// both tests check the same sample characters.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c as u32,
+            0x00a0
+                | 0x00ad
+                | 0x034f
+                | 0x0600..=0x0605
+                | 0x061c
+                | 0x06dd
+                | 0x070f
+                | 0x0890..=0x0891
+                | 0x08e2
+                | 0x1680
+                | 0x180b..=0x180f
+                | 0x2000..=0x200f
+                | 0x2028..=0x202f
+                | 0x205f..=0x2064
+                | 0x2066..=0x206f
+                | 0x3000
+                | 0x3164
+                | 0xfe00..=0xfe0f
+                | 0xfeff
+                | 0xffa0
+                | 0xfff9..=0xfffb
+                | 0x110bd
+                | 0x110cd
+                | 0x13430..=0x1343f
+                | 0x1bca0..=0x1bca3
+                | 0x1d173..=0x1d17a
+                | 0xe0001
+                | 0xe0020..=0xe007f
+                | 0xe0100..=0xe01ef
+        )
+}
+
+/// redis-cli style: bare when plainly safe, else double-quoted and escaped. Hidden characters
+/// (`is_hidden`) are written `\u{hex}`, so the text shown is the command that runs.
 pub fn command_text(args: &[String]) -> String {
     let safe = |a: &str| {
         !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "_:.-/*".contains(c))
@@ -674,14 +861,7 @@ pub fn command_text(args: &[String]) -> String {
                     '\n' => s.push_str("\\n"),
                     '\r' => s.push_str("\\r"),
                     '\t' => s.push_str("\\t"),
-                    c if c.is_control()
-                        || matches!(
-                            c as u32,
-                            0x200b..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069 | 0xfeff
-                        ) =>
-                    {
-                        s.push_str(&format!("\\u{{{:x}}}", c as u32))
-                    }
+                    c if is_hidden(c) => s.push_str(&format!("\\u{{{:x}}}", c as u32)),
                     c => s.push(c),
                 }
             }
@@ -875,23 +1055,123 @@ mod tests {
                 detail.to_string(),
             ))
         };
-        let m = connect_error(&select("DB index is out of range"), 5, VAULT);
-        assert!(m.starts_with("Database 5 is not available on this server"), "{m}");
+        let at = plain_at();
+        let m = connect_error(&select("DB index is out of range"), 5, VAULT, &at);
+        assert!(m.starts_with("Database 5 is not available on 10.0.0.7:6379"), "{m}");
         assert!(m.contains("DB index is out of range") && !m.contains("cannot connect"), "{m}");
-        let m = connect_error(&select("User u has no permissions to run the 'select' command"), 3, VAULT);
+        let m = connect_error(&select("User u has no permissions to run the 'select' command"), 3, VAULT, &at);
         assert!(m.starts_with("Database 3 is not available") && m.contains("may not run SELECT"), "{m}");
         // a password-protected server refuses SELECT with NOAUTH: that is an auth failure
-        let m = connect_error(&select("Authentication required."), 2, DISCOVERED);
+        let m = connect_error(&select("Authentication required."), 2, DISCOVERED, &at);
         assert!(m.contains("not a down service"), "{m}");
-        let m = connect_error(&select("invalid username-password pair or user is disabled."), 2, VAULT);
+        let m = connect_error(&select("invalid username-password pair or user is disabled."), 2, VAULT, &at);
         assert!(m.contains("rejected the saved"), "{m}");
-        // db0 sends no SELECT: the same error shape there is just a failed connect
-        assert!(connect_error(&select("x"), 0, VAULT).starts_with("cannot connect to Redis"));
-        // a failed AUTH at connect, and anything else, as before
+        // db0 sends no SELECT: the same error shape there is just a refused connect, with the server's words
+        let m = connect_error(&select("x"), 0, VAULT, &at);
+        assert!(m.starts_with("10.0.0.7:6379 refused the connection"), "{m}");
+        // a failed AUTH at connect
         let auth = RedisError::from((ErrorKind::AuthenticationFailed, "Password authentication failed"));
-        assert!(connect_error(&auth, 0, VAULT).contains("rejected the saved"));
-        let io = RedisError::from(std::io::Error::from(std::io::ErrorKind::TimedOut));
-        assert_eq!(connect_error(&io, 0, VAULT), "cannot connect to Redis (Io)");
+        assert!(connect_error(&auth, 0, VAULT, &at).contains("rejected the saved"));
+    }
+
+    fn plain_at() -> Endpoint {
+        Endpoint { addr: "10.0.0.7:6379".into(), tls: false }
+    }
+
+    fn tls_at() -> Endpoint {
+        Endpoint { addr: "10.0.0.7:6380".into(), tls: true }
+    }
+
+    fn io_err(kind: std::io::ErrorKind) -> RedisError {
+        RedisError::from(std::io::Error::from(kind))
+    }
+
+    /// QA-257: one sentence per cause, with the host and port, never a Rust `ErrorKind` name.
+    #[test]
+    fn connect_failures_read_as_a_sentence_per_cause() {
+        use std::io::ErrorKind::{ConnectionRefused, ConnectionReset, TimedOut, UnexpectedEof};
+        let say = |e: &RedisError, at: &Endpoint| connect_error(e, 0, VAULT, at);
+        let m = say(&io_err(ConnectionRefused), &plain_at());
+        assert!(m.starts_with("Connection refused by 10.0.0.7:6379") && m.contains("nothing is listening"), "{m}");
+        // a timeout names the wait, and which way the TLS setting may be wrong
+        let m = say(&io_err(TimedOut), &plain_at());
+        assert!(m.contains("10.0.0.7:6379") && m.contains(&format!("{CONNECT_TIMEOUT_SECS} s")), "{m}");
+        assert!(m.contains("may require TLS") && m.contains("turn on"), "{m}");
+        let m = say(&io_err(TimedOut), &tls_at());
+        assert!(m.contains("10.0.0.7:6380") && m.contains("does not speak TLS"), "{m}");
+        assert!(m.contains("TLS is on for this source"), "{m}");
+        // the server hanging up: a plaintext client at a TLS port, or a TLS client at a plain one
+        for k in [UnexpectedEof, ConnectionReset] {
+            let m = say(&io_err(k), &plain_at());
+            assert!(m.contains("closed the connection before answering") && m.contains("requires TLS"), "{m}");
+            let m = say(&io_err(k), &tls_at());
+            assert!(m.contains("during the TLS handshake") && m.contains("ssl setting"), "{m}");
+        }
+        // a TLS error that is not a hang-up (rustls: corrupt message, bad certificate) keeps its detail
+        let corrupt = RedisError::from(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "received corrupt message of type InvalidContentType",
+        ));
+        let m = say(&corrupt, &tls_at());
+        assert!(m.starts_with("TLS handshake with 10.0.0.7:6380 failed"), "{m}");
+        assert!(m.contains("InvalidContentType") && m.contains("certificate"), "{m}");
+        // no resolution / no route
+        let dns = RedisError::from(std::io::Error::other(
+            "failed to lookup address information: Name or service not known",
+        ));
+        assert!(say(&dns, &plain_at()).starts_with("Cannot find the host in 10.0.0.7:6379"));
+        let win_dns = RedisError::from(std::io::Error::other("No such host is known. (os error 11001)"));
+        assert!(say(&win_dns, &plain_at()).starts_with("Cannot find the host"));
+        for text in [
+            "A socket operation was attempted to an unreachable host. (os error 10065)",
+            "No route to host (os error 113)",
+        ] {
+            let route = RedisError::from(std::io::Error::other(text));
+            let m = say(&route, &plain_at());
+            assert!(m.starts_with("10.0.0.7:6379 is unreachable"), "{text}: {m}");
+        }
+        // an error with no network cause keeps the driver's words, after the address
+        let m = say(&RedisError::from((ErrorKind::Parse, "bad reply")), &plain_at());
+        assert!(m.starts_with("Cannot connect to 10.0.0.7:6379: bad reply"), "{m}");
+        // none of them is a Rust ErrorKind name
+        for k in [ConnectionRefused, TimedOut, UnexpectedEof, ConnectionReset] {
+            for at in [plain_at(), tls_at()] {
+                let m = say(&io_err(k), &at);
+                assert!(!m.contains("(Io)") && !m.contains("ErrorKind") && !m.contains("cannot connect to Redis"), "{m}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_endpoint_is_the_address_never_the_url() {
+        let at = |url: &str, tls| Endpoint::of(&url_info(url, tls).unwrap());
+        let plain = at("redis://us%40er:s3cret@db.example:7000/3", false);
+        assert_eq!(plain, Endpoint { addr: "db.example:7000".into(), tls: false });
+        for e in [at("redis://us%40er:s3cret@db.example:7000/3", true), at("rediss://:s3cret@db.example:7000", false)] {
+            assert_eq!(e, Endpoint { addr: "db.example:7000".into(), tls: true });
+        }
+        assert!(!format!("{plain:?}").contains("s3cret"));
+        // an IPv6 host is bracketed, so the port is not read as part of the address
+        assert_eq!(at("redis://[::1]:7000", false).addr, "[::1]:7000");
+        assert_eq!(at("rediss://[2001:db8::5]", false).addr, "[2001:db8::5]:6379");
+        assert_eq!(host_port("::1", 6379), "[::1]:6379");
+        assert_eq!(host_port("[::1]", 6379), "[::1]:6379");
+        assert_eq!(host_port("127.0.0.1", 6379), "127.0.0.1:6379");
+    }
+
+    #[test]
+    fn server_replies_are_shown_as_the_server_said_them() {
+        // what a SET with an out-of-range EX comes back as: no `ResponseError:` prefix
+        let bad_ex = RedisError::from((
+            ErrorKind::Server(ServerErrorKind::ResponseError),
+            "response error",
+            "invalid expire time in 'set' command".to_string(),
+        ));
+        let m = describe(&bad_ex, VAULT);
+        assert_eq!(m, "Redis refused the command: ERR invalid expire time in 'set' command");
+        let wrong = server_err("WRONGTYPE", "Operation against a key holding the wrong kind of value");
+        assert!(describe(&wrong, VAULT).starts_with("Redis refused the command: WRONGTYPE Operation"));
+        assert!(!describe(&wrong, VAULT).contains("\"WRONGTYPE\""));
     }
 
     #[test]
@@ -933,6 +1213,30 @@ mod tests {
         assert_eq!(t, r#"SET "a\u{200b}b\u{202e}c\u{85}d\u{1}""#);
     }
 
+    /// The same sample list as `HIDDEN_SAMPLES` in `redisPane.test.ts` (the key list writes
+    /// these out; the confirm dialog's command text must too).
+    #[test]
+    fn hidden_characters_match_the_key_list() {
+        let hidden = [
+            0x1, 0xa, 0x7f, 0x85, 0xa0, 0xad, 0x34f, 0x600, 0x61c, 0x180b, 0x180e, 0x2000, 0x200b,
+            0x200d, 0x200f, 0x2028, 0x2029, 0x202e, 0x202f, 0x2060, 0x2064, 0x2066, 0x2069, 0x3000,
+            0x3164, 0xfe00, 0xfe0f, 0xfeff, 0xffa0, 0xfff9, 0xe0001, 0xe0100, 0xe01ef,
+        ];
+        for cp in hidden {
+            let c = char::from_u32(cp).unwrap();
+            assert!(is_hidden(c), "U+{cp:x}");
+            let t = command_text(&["SET".into(), format!("a{c}b")]);
+            if cp == 0xa {
+                assert_eq!(t, r#"SET "a\nb""#);
+            } else {
+                assert_eq!(t, format!(r#"SET "a\u{{{cp:x}}}b""#), "U+{cp:x}");
+            }
+        }
+        for c in ['a', 'Z', '0', ':', '\\', ' ', 'é', '日', '😀', 'ß', '\u{2010}', '\u{b7}'] {
+            assert!(!is_hidden(c), "{c:?}");
+        }
+    }
+
     #[test]
     fn cell_cap() {
         let mut cut = false;
@@ -950,6 +1254,14 @@ mod tests {
             ["SET", "k", "v", "XX", "EX", "60"]
         );
         assert!(set("k", "v", Some(0), true).args().is_err());
+        // QA-257: a TTL Redis would refuse is a readable message here, not `invalid expire time`
+        assert_eq!(
+            set("k", "v", Some(MAX_TTL_SECS), true).args().unwrap()[4..],
+            ["EX", "9007199254740991"]
+        );
+        let e = set("k", "v", Some(MAX_TTL_SECS + 1), true).args().unwrap_err();
+        assert!(e.contains("TTL is too large") && e.contains("9007199254740991"), "{e}");
+        assert!(set("k", "v", Some(u64::MAX), false).args().is_err());
         assert!(set("", "v", None, true).args().is_err());
         let del = |key: &str| RedisWrite::Del { key: key.into(), version: Some("v".into()) };
         assert_eq!(del("k").args().unwrap(), ["DEL", "k"]);
@@ -1616,7 +1928,7 @@ mod tests {
             .await
             .map(|_| ())
             .unwrap_err();
-        assert!(e.starts_with("Database 5 is not available on this server"), "{e}");
+        assert!(e.starts_with(&format!("Database 5 is not available on 127.0.0.1:{port}")), "{e}");
         assert!(e.contains("DB index is out of range") && !e.contains("cannot connect"), "{e}");
         assert!(log.lock().unwrap().iter().any(|c| c == "SELECT 5"));
         // a protected server refuses SELECT for want of a password: that is an auth failure
@@ -1630,6 +1942,30 @@ mod tests {
             .map(|_| ())
             .unwrap_err();
         assert!(e.contains("not a down service") && !e.contains("not available"), "{e}");
+    }
+
+    /// QA-257: a closed port is "connection refused" with the host and port tried, for a
+    /// host/port source and for a URL source, and the URL's password is not in the text.
+    #[tokio::test]
+    async fn a_closed_port_says_refused_with_the_address_and_no_password() {
+        // bind, note the port, close: nothing listens there now
+        let port = {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let by_host = RedisDriver::connect("127.0.0.1", port, "u", "hunter2-pw", 0, false, CredOrigin::Vault)
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        let url = format!("redis://u:hunter2-pw@127.0.0.1:{port}/0");
+        let by_url = RedisDriver::connect("ignored", 0, "", &url, 0, false, CredOrigin::Vault)
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        for e in [by_host, by_url] {
+            assert!(e.starts_with(&format!("Connection refused by 127.0.0.1:{port}")), "{e}");
+            assert!(!e.contains("hunter2") && !e.contains("redis://") && !e.contains("(Io)"), "{e}");
+        }
     }
 
     #[tokio::test]
@@ -1680,6 +2016,9 @@ mod tests {
                 .map(|_| ())
                 .unwrap_err();
             assert!(!e.contains("pw") && !e.contains(&secret), "{e}");
+            // QA-257: it says where, and that TLS is what failed, not a Rust ErrorKind
+            assert!(e.contains(&format!("127.0.0.1:{port}")) && e.contains("TLS"), "{e}");
+            assert!(!e.contains("(Io)") && !e.contains("cannot connect to Redis"), "{e}");
             errs.push(e);
         }
         let seen = log.lock().unwrap().clone();
@@ -1738,6 +2077,6 @@ mod tests {
             .await
             .map(|_| ())
             .expect_err("ssl: true over a plaintext server must not connect");
-        assert!(e.starts_with("cannot connect to Redis"), "{e}");
+        assert!(e.contains("TLS"), "{e}");
     }
 }
