@@ -3,6 +3,7 @@
  */
 
 import type { Project } from '$lib/domains/projects/types';
+import { formatRelativeTime } from '$lib/domains/shared/utils';
 
 const FRAMEWORK_ICONS: Record<string, string> = {
   React: 'devicon-react-original colored',
@@ -179,6 +180,30 @@ export function truncatePath(path: string, maxLength = 42): string {
 export function shortCommitHash(commit: string | undefined): string | undefined {
   if (!commit) return undefined;
   return commit.length > 7 ? commit.slice(0, 7) : commit;
+}
+
+export interface ProjectActivityLabel {
+  /** Short text for the list row or card. */
+  when: string;
+  /** The row's tooltip. */
+  title: string;
+}
+
+/**
+ * What a list row says about a project's last activity. Without a timestamp the
+ * status is only the "stale" fallback, so the row says nothing happened yet rather
+ * than echoing a bare "never" with a "stale" tooltip.
+ */
+export function describeProjectActivity(
+  project: Pick<Project, 'last_activity' | 'last_opened' | 'activity_status'>
+): ProjectActivityLabel {
+  const lastSeen = project.last_activity ?? project.last_opened;
+  if (!lastSeen) {
+    return { when: 'No activity yet', title: 'No activity recorded for this project yet' };
+  }
+  const when = formatRelativeTime(new Date(lastSeen));
+  const status = project.activity_status ?? 'stale';
+  return { when, title: `${status} · last activity ${when}` };
 }
 
 /**

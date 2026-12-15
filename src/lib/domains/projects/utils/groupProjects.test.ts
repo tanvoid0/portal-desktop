@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Project } from '$lib/domains/projects/types';
-import { areaOf, groupByArea } from './groupProjects';
+import { areaOf, groupByArea, isSmallGroup } from './groupProjects';
 
 const node = (id: string, path: string, discovery_path?: string, starred = false) => ({
   project: { id, path, discovery_path, starred } as unknown as Project,
@@ -31,5 +31,33 @@ describe('groupByArea', () => {
     expect(groups.map((g) => g.title)).toEqual(['Starred', 'a', 'z']);
     expect(groups[2].items.map((i) => i.project.id)).toEqual(['1']);
     expect(groups[1].items.map((i) => i.project.id)).toEqual(['2', '3']);
+  });
+});
+
+describe('isSmallGroup', () => {
+  const group = (rootCount: number, childCount = 0) => ({
+    key: 'k',
+    title: 'k',
+    items: Array.from({ length: rootCount }, (_, i) => ({
+      ...node(String(i), `/p/${i}`),
+      children:
+        i === 0
+          ? Array.from({ length: childCount }, (_, c) => ({ id: `c${c}` }) as unknown as Project)
+          : [],
+    })),
+  });
+
+  it('keeps the group a lone project grows into open, so neither row vanishes', () => {
+    expect(isSmallGroup(group(2))).toBe(true);
+    expect(isSmallGroup(group(3))).toBe(true);
+  });
+
+  it('counts nested projects as rows', () => {
+    expect(isSmallGroup(group(2, 1))).toBe(true);
+    expect(isSmallGroup(group(2, 2))).toBe(false);
+  });
+
+  it('leaves a long group collapsible', () => {
+    expect(isSmallGroup(group(4))).toBe(false);
   });
 });

@@ -34,7 +34,11 @@
   import { refreshAllModules } from '$lib/domains/projects/api/moduleApi';
   import { groupByProject } from '$lib/domains/projects/utils/moduleStacks';
   import { nestProjects, descendantIds } from '$lib/domains/projects/utils/nestProjects';
-  import { groupByArea, STARRED_KEY } from '$lib/domains/projects/utils/groupProjects';
+  import {
+    groupByArea,
+    isSmallGroup,
+    STARRED_KEY,
+  } from '$lib/domains/projects/utils/groupProjects';
   import type { ProjectGroup } from '$lib/domains/projects/utils/groupProjects';
   import { queryClient } from '$lib/domains/shared/query';
   import { queryKeys } from '$lib/domains/shared/query/keys';
@@ -172,7 +176,8 @@
   }
 
   // Default open: groups holding something touched in the last 30 days, off the
-  // same `lastSeen` the "Recently active" sort uses.
+  // same `lastSeen` the "Recently active" sort uses, and short groups (a second
+  // project must not hide the first). A choice the user made always wins.
   const recentGroupKeys = $derived.by(() => {
     const cutoff = Date.now() - RECENT_WINDOW_MS;
     const touched = (p: Project) => lastSeen(p) >= cutoff;
@@ -185,7 +190,8 @@
 
   // While searching or filtering, everything matching stays visible.
   const isGroupOpen = (group: ProjectGroup) =>
-    isFiltered || (openGroups[group.key] ?? recentGroupKeys.has(group.key));
+    isFiltered ||
+    (openGroups[group.key] ?? (isSmallGroup(group) || recentGroupKeys.has(group.key)));
 
   // A group holding one project doesn't earn a header — the row carries the path.
   const isLoneProject = (group: ProjectGroup) =>

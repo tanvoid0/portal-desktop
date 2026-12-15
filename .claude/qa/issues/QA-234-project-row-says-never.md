@@ -1,7 +1,7 @@
 ---
 id: QA-234
 title: "Project list rows show a bare \"never\" (tooltip: \"stale\")"
-status: open
+status: verified
 severity: polish
 kind: copy
 area: projects
@@ -37,8 +37,16 @@ Manual, steps above (found as a first-time user; dev app on :9222, no reload).
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: row and card built the label inline as `lastSeen ? relative time : 'never'`, and the tooltip echoed `activity_status`, which is only the `'stale'` fallback when there is no timestamp. New `describeProjectActivity` in display.ts is the one source for both: no timestamp gives "No activity yet" with the tooltip "No activity recorded for this project yet"; with a timestamp the tooltip is "<status> · last activity <when>" as before. Row column widened w-24 to w-28 so the longer text is not truncated.
+
+Files: `src/lib/domains/projects/utils/display.ts`, `src/lib/domains/projects/utils/display.test.ts`, `src/lib/domains/projects/components/ProjectRow.svelte`, `src/lib/domains/projects/components/ProjectCard.svelte`.
+
+Checks: eslint --max-warnings 0 and prettier --check clean; vitest display.test.ts 5 passed; `pnpm check` 0 errors 0 warnings.
+
+Not changed: "still said never after I ran actions" is data, not copy. `last_opened` is written only by open_project and `last_activity` comes from the discovery scan, so running actions does not move either. Whether running an action should count as activity is a product/backend call; raise it as a separate item if wanted.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-15, browser mode on the real DEV daemon. Script: `node .claude/qa/scripts/QA-234.mjs`.
+
+Created a project with no activity: the list row reads "No activity yet" (`QA-219-after-one-project-row.png`, `QA-234-after-row-tooltip-2.png`) and the grid card reads "No activity yet" (`QA-234-after-card-tooltip-2.png`). Both carry the tooltip (native `title`) "No activity recorded for this project yet", not "stale". The text is not truncated in the w-28 column (83px label). Not exercised live: the with-timestamp wording (needs a project the discovery scan has dated); only covered by the unit test. Console clean.

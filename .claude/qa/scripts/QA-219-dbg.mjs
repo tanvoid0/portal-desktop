@@ -1,0 +1,10 @@
+import { open } from './app.mjs';
+const app = await open('projects');
+const { page } = app;
+await page.waitForTimeout(3500);
+await page.getByRole('button', { name: /scratchpad\/qa-fixtures/ }).click();
+await page.waitForTimeout(500);
+await page.getByRole('button', { name: 'Actions for QA verify delta' }).click();
+await page.waitForTimeout(500);
+console.log(await page.getByRole('menuitem').allInnerTexts());
+await app.done();

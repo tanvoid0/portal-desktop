@@ -2,7 +2,6 @@
 <script lang="ts">
   import type { Project, ProjectModule, ProjectStage } from '$lib/domains/projects/types';
   import { PROJECT_STAGES } from '$lib/domains/projects/types';
-  import { formatRelativeTime } from '$lib/domains/shared/utils';
   import { Badge } from '$lib/components/ui/badge';
   import TechIcon from '$lib/components/ui/tech-icon.svelte';
   import { cn } from '$lib/utils';
@@ -11,6 +10,7 @@
   import Star from '~icons/fa6-solid/star';
   import {
     getProjectGitBranch,
+    describeProjectActivity,
     getStatusColor,
     readableDescription,
   } from '$lib/domains/projects/utils/display';
@@ -90,10 +90,9 @@
   const extraBadges = $derived(Math.max(0, allBadges.length - MAX_BADGES));
   const branch = $derived(getProjectGitBranch(project));
   const description = $derived(readableDescription(project.description));
-  const lastSeen = $derived(project.last_activity ?? project.last_opened);
   const activity = $derived(project.activity_status ?? 'stale');
   const unpushed = $derived(project.unpushed_commits ?? 0);
-  const when = $derived(lastSeen ? formatRelativeTime(new Date(lastSeen)) : 'never');
+  const lastActivity = $derived(describeProjectActivity(project));
 </script>
 
 <ContextMenuList
@@ -194,11 +193,11 @@
         </div>
 
         <div
-          class="ml-auto flex w-24 shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
-          title="{activity}{lastSeen ? ` · last activity ${when}` : ''}"
+          class="ml-auto flex w-28 shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+          title={lastActivity.title}
         >
           <span class="h-2 w-2 shrink-0 rounded-full {DOT[activity] ?? DOT.stale}"></span>
-          <span class="truncate">{when}</span>
+          <span class="truncate">{lastActivity.when}</span>
         </div>
 
         <div

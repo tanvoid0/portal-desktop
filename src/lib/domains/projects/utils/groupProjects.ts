@@ -16,6 +16,18 @@ export interface ProjectGroup {
 
 export const STARRED_KEY = '__starred';
 
+/**
+ * A group this short is open until the user closes it. Collapsing keeps a long list
+ * short; it should not hide two or three rows. A lone project is already a visible
+ * row without a header, so the group it grows into must not make both vanish.
+ */
+export const SMALL_GROUP_ROWS = 3;
+
+export function isSmallGroup(group: ProjectGroup): boolean {
+  const rows = group.items.reduce((n, item) => n + 1 + item.children.length, 0);
+  return rows <= SMALL_GROUP_ROWS;
+}
+
 export function areaOf(p: { discovery_path?: string; path: string }): string {
   const segments = (p.discovery_path || p.path).replace(/\\/g, '/').split('/').filter(Boolean);
   // discovery_path ends in the project itself; a bare path ends in it too — drop it
