@@ -11,7 +11,7 @@
   import { createDashboardOverviewQuery } from '$lib/domains/dashboard/queries/dashboardQueries';
   import { logger, themeStore, resolvedTheme } from '$lib/domains/shared';
   import { breadcrumbItems } from '$lib/domains/shared/stores/breadcrumbStore';
-  import { terminalActions } from '$lib/domains/terminal';
+  import { terminalActions, reapOrphanedShells } from '$lib/domains/terminal';
   import { learningService } from '$lib/domains/learning';
   import { settingsActions } from '$lib/domains/settings/stores/settingsStore';
   import ToastContainer from '$lib/components/ui/toast-container.svelte';
@@ -137,6 +137,10 @@
 
       // Load saved settings so custom theme colors apply on startup
       if (!isMobileShell) void settingsActions.loadSettings().catch(() => {});
+
+      // A reload skips every terminal's teardown: end the shells the page before this one left
+      // running for the tabs it restored (QA-311).
+      if (!isMobileShell && backend.can('kill_terminal_process')) void reapOrphanedShells();
 
       // Check for a new release; prompts (or auto-installs, per settings) when one exists
       if (!isMobileShell) void runStartupUpdateCheck();
