@@ -1,6 +1,6 @@
-//! `GET /control` — the thin clients' live socket (Android's, and a browser's,
-//! whose token rides the first frame or, until Android has shipped that change,
-//! `?token=`): a `hello` frame on connect, then ping/pong, and this
+//! `GET /control` — the thin clients' live socket (Android's, whose token rides
+//! the `Authorization` header, and a browser's, whose token is the first frame):
+//! a `hello` frame on connect, then ping/pong, and this
 //! app's existing event fanout, filtered by capability exactly like `/events`.
 //! Any other client frame gets an explicit "not implemented yet" rather than
 //! silently hanging.
@@ -41,7 +41,7 @@ pub async fn control(
     // live token, except a bare handshake: that arrives as `Anon` and has one
     // frame to name its token (`super::authenticate_socket`, ADR-0001 L2). A
     // browser's `WebSocket` gets in as a Remote like any paired device, scoped
-    // by `caps`, whether its token came in that frame or in `?token=`.
+    // by `caps`.
     let device_name = device_header(&headers);
     let host_name = super::host_name();
     upgrade.on_upgrade(move |mut socket| async move {
@@ -89,7 +89,7 @@ fn handle_client_frame(text: &str) -> Option<String> {
 
     // An auth frame reaching the loop means the socket was already
     // authenticated when it arrived — a client that sends it unconditionally
-    // (ours does) over a handshake that carried `?token=` or the instance
+    // (ours does) over a handshake that carried a bearer or the instance
     // secret. It is not an error, and it is not "not implemented": drop it.
     if t == "auth" {
         return None;

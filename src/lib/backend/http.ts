@@ -184,8 +184,7 @@ function controlError(data: string): { t: 'error'; message: string } | null {
 
 /** The socket's first frame: ADR-0001 L2 moved the pairing token out of the URL,
  * where it landed in `Referer`, in a proxy's log and in any request line someone
- * records. The daemon still honours `?token=` until the Android app has shipped the
- * frame, but nothing this client builds carries one. A page the daemon takes as this
+ * records; the daemon reads no token from a URL. A page the daemon takes as this
  * PC has no token and needs none: its secret rode the handshake's headers. */
 function authFrame(token: string): string {
   return JSON.stringify({ t: 'auth', token });

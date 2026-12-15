@@ -90,8 +90,8 @@ A pairing token rides the **first WebSocket frame** on `/events` and `/control`
 — `{"t":"auth","token":"…"}` — because a URL ends up in `Referer`, in a proxy's
 log and in any request line someone records. Such a handshake upgrades as
 `Anon`, which holds no capability, and is closed with `unauthenticated` unless
-the frame names a live token within ten seconds. `?token=` is still accepted
-until the Android app has shipped the frame; nothing the UI builds uses it.
+the frame names a live token within ten seconds. No token is read from a URL; the
+Android shell, which can set headers, sends `Authorization: Bearer` instead.
 
 ### The backend with no window (`pnpm dev:web`)
 

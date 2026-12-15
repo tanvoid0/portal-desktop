@@ -278,9 +278,10 @@ Narrowed to: loopback only gets the free `Local` pass when there is **no**
 falls through to the same bearer-token check a remote peer needs. A visited
 page can't forge a token it was never handed, so this is what actually keeps
 it off the port, not the `Origin` value itself. A browser `WebSocket`
-handshake can't set a custom header, so `/events` and `/control` additionally
-accept the token as `?token=` — those two paths only, and it only ever
-resolves to a paired device (`Remote`), never to the loopback pass.
+handshake can't set a custom header, so on `/events` and `/control` a browser
+sends the token as the socket's first frame (`{"t":"auth","token":"…"}`,
+ADR-0001 L2). It only ever resolves to a paired device (`Remote`), never to the
+loopback pass, and no token is read from a URL.
 
 **The browser client** (`src/lib/backend/http.ts`) is the web counterpart to
 `mobile/src-tauri/src/lib.rs`. Until ADR-0001 step 5 it was
@@ -307,7 +308,7 @@ Each client opens one `/control` socket lazily, reuses it, and opens a fresh
 one on the next call after it closes. The Android shell authenticates with
 `Authorization: Bearer` (plus `X-Portal-Device` when it knows the device's
 name) and keeps the token in Rust — the page only hands over the frame; the
-browser has no header to set, so it uses `?token=` as it does for `/events`,
+browser has no header to set, so it sends the first frame as it does on `/events`,
 and does not retry a handshake that failed for a second. The `hello` and the
 event fanout the daemon also sends on `/control` are dropped (already on
 `/events`); its `{t:"error"}` replies arrive as the `mobile://control-error`

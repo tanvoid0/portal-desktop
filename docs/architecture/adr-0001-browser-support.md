@@ -261,8 +261,9 @@ it isn't needed to stop the errors.
 
 7. **The token leaves the URL (step L2, built).** For `/events` and `/control`, a browser
    sends the pairing token as
-   the first WebSocket frame (`{"t":"auth","token":"…"}`) instead of `?token=`. The backend accepts
-   both until the Android app has shipped with the change, then only the frame. A handshake with no
+   the first WebSocket frame (`{"t":"auth","token":"…"}`) instead of `?token=`. The backend reads
+   no token from a URL: the frame, or the `Authorization` header, which the Android shell has sent
+   from its first build. A handshake with no
    credential upgrades as `Anon` — no capability, so no event — and is closed with
    `unauthenticated` unless the frame names a live token within ten seconds.
 

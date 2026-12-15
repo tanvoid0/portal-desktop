@@ -30,23 +30,21 @@
 //!   `Origin` (and WebSockets ignore CORS), and a page whose own hostname has been
 //!   DNS-rebound to 127.0.0.1 still carries that name in `Host`. Such a request
 //!   falls through to the bearer-token check below.
-//! - **A live bearer token (header, or `?token=` on `/events` and `/control` —
-//!   a browser `WebSocket` cannot set a custom header) → `Remote { caps }`**: a
-//!   paired device, allowed only the commands/events its granted capabilities
-//!   cover. The query form is the only way a token reaches `Remote` other than
-//!   the header, and it is read on those two paths alone ([`socket_query_token`]).
+//! - **A live bearer token in the `Authorization` header → `Remote { caps }`**:
+//!   a paired device, allowed only the commands/events its granted capabilities
+//!   cover. A token in a URL is never read: it ends up in `Referer`, in a
+//!   proxy's log and in any request line someone records.
 //!   This applies to a page-originated loopback request too, now scoped like
 //!   any other remote rather than exempted.
 //! - **No token → `Anon`**: may reach `/health` and `/pair/request` to pair,
 //!   nothing else — `/control` is deliberately NOT public, so an unauthenticated
 //!   peer gets the same 401 `/rpc` gives it. The one exception is a `/events` or
 //!   `/control` handshake: it upgrades as `Anon` so the token can arrive as the
-//!   socket's first frame (`{"t":"auth","token":"…"}`, ADR-0001 L2 — a token in a
-//!   URL ends up in `Referer`, in a proxy's log and in any request line someone
-//!   records). Until that frame names a live token the peer holds no capability,
-//!   so [`stream_caps`] withholds every event and no command is reachable, and
-//!   [`authenticate_socket`] closes the socket after [`SOCKET_AUTH_GRACE`].
-//!   `?token=` is still honoured, until the Android app has shipped the frame.
+//!   socket's first frame (`{"t":"auth","token":"…"}`, ADR-0001 L2 — a browser
+//!   `WebSocket` cannot set a header). Until that frame names a live token the
+//!   peer holds no capability, so [`stream_caps`] withholds every event and no
+//!   command is reachable, and [`authenticate_socket`] closes the socket after
+//!   [`SOCKET_AUTH_GRACE`].
 //!
 //! `/rpc/{command}` refuses a remote peer whose caps do not cover the command's
 //! `cap`; `/events` and `/control` drop frames whose [`event_cap`] the peer does
@@ -486,31 +484,9 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
         .map(|t| t.trim().to_string())
 }
 
-/// A `key=value` pair out of a request's raw query string, undecoded — fine
-/// for a pairing token, which is base64url (no characters that need escaping).
-fn query_param(query: Option<&str>, key: &str) -> Option<String> {
-    query?.split('&').find_map(|kv| {
-        let (k, v) = kv.split_once('=')?;
-        (k == key).then(|| v.to_string())
-    })
-}
-
-/// The `?token=` on a WebSocket handshake. Honoured on `/events` and `/control`
-/// only — the two routes a browser `WebSocket`, which cannot set an
-/// `Authorization` header, has to reach. Every other path ignores the query, so
-/// a token in a URL can never unlock `/rpc` or anything else. It is also the one
-/// place a token could leak into a log: the router carries no trace/log layer and
-/// no handler or error body echoes the URI, so keep it that way — a layer that
-/// logs request URIs must redact `token` first.
-fn socket_query_token(path: &str, query: Option<&str>) -> Option<String> {
-    is_socket_path(path)
-        .then(|| query_param(query, "token"))
-        .flatten()
-}
-
-/// The two WebSocket routes. A pairing token reaches these out of the query
-/// string ([`socket_query_token`]) or as the socket's first frame
-/// ([`authenticate_socket`]); every other path takes the header alone.
+/// The two WebSocket routes. A browser cannot put a header on these, so a
+/// handshake with no credential upgrades and names its pairing token in the
+/// socket's first frame ([`authenticate_socket`]).
 fn is_socket_path(path: &str) -> bool {
     matches!(path, "/events" | "/control")
 }
@@ -616,7 +592,6 @@ fn classify(
     peer: IpAddr,
     headers: &HeaderMap,
     path: &str,
-    query_token: Option<&str>,
     native_pass: bool,
     resolve: impl Fn(&str) -> Option<(String, Vec<String>)>,
 ) -> Result<Trust, Box<Response>> {
@@ -643,8 +618,7 @@ fn classify(
     }
 
     // A live token is a known, scoped device - page-originated or not.
-    let token = bearer(headers).or_else(|| query_token.map(str::to_string));
-    if let Some(token) = token {
+    if let Some(token) = bearer(headers) {
         if let Some((device_id, caps)) = resolve(&token) {
             return Ok(Trust::Remote { device_id, caps });
         }
@@ -718,8 +692,7 @@ async fn guard(
     let path = req.uri().path().to_string();
     let peer_ip = peer.ip();
 
-    let query_token = socket_query_token(&path, req.uri().query());
-    let token = bearer(&headers).or_else(|| query_token.clone());
+    let token = bearer(&headers);
 
     let identity = match (&token, state.db()) {
         (Some(t), Some(db)) => pairing_service::verify_token(db.get_connection(), t)
@@ -733,7 +706,6 @@ async fn guard(
         peer_ip,
         &headers,
         &path,
-        query_token.as_deref(),
         // The release still lets a native loopback caller in without a secret;
         // a debug build does not. See `classify`. ADR-0001 L2 ends that pass in
         // two steps: every such caller is logged once per run (below), and once
@@ -818,7 +790,7 @@ async fn whoami(Extension(trust): Extension<Trust>) -> Response {
 const SOCKET_AUTH_GRACE: Duration = Duration::from_secs(10);
 
 /// The token out of a socket's auth frame, `{"t":"auth","token":"…"}` —
-/// ADR-0001 L2's replacement for `?token=`.
+/// ADR-0001 L2: how a client that cannot set a header names its token.
 fn auth_frame_token(text: &str) -> Option<String> {
     let value: Value = serde_json::from_str(text).ok()?;
     if value.get("t")?.as_str()? != "auth" {
@@ -851,8 +823,8 @@ async fn refuse_socket(socket: &mut WebSocket) {
 
 /// What an upgraded socket may do.
 ///
-/// `Local` and `Remote` are already settled by [`classify`] — the secret, a
-/// bearer, or `?token=` — and pass straight through. `Anon` is a handshake that
+/// `Local` and `Remote` are already settled by [`classify`] — the secret or a
+/// bearer — and pass straight through. `Anon` is a handshake that
 /// carried nothing: its token has to arrive as the first frame, or the socket is
 /// told why and closed. `None` means there is nothing to serve.
 async fn authenticate_socket(
@@ -1229,7 +1201,6 @@ mod tests {
             "127.0.0.1".parse().unwrap(),
             &h,
             "/rpc/decrypt_credential",
-            None,
             true,
             |_| None,
         )
@@ -1243,7 +1214,6 @@ mod tests {
             "127.0.0.1".parse().unwrap(),
             &h,
             "/rpc/decrypt_credential",
-            None,
             false,
             |_| None
         )
@@ -1258,16 +1228,16 @@ mod tests {
         let h = with_header(header::ORIGIN, "https://evil.example");
         let local = "127.0.0.1".parse().unwrap();
         assert!(matches!(
-            classify(local, &h, "/health", None, true, |_| None).unwrap(),
+            classify(local, &h, "/health", true, |_| None).unwrap(),
             Trust::Anon
         ));
-        assert!(classify(local, &h, "/rpc/decrypt_credential", None, true, |_| None).is_err());
+        assert!(classify(local, &h, "/rpc/decrypt_credential", true, |_| None).is_err());
         // The two socket routes upgrade as `Anon` so a token can arrive as the
         // first frame (ADR-0001 L2); `Anon` reaches no event and no command,
         // and `authenticate_socket` closes it when the frame does not come.
         for path in ["/events", "/control"] {
             assert!(matches!(
-                classify(local, &h, path, None, true, |_| None).unwrap(),
+                classify(local, &h, path, true, |_| None).unwrap(),
                 Trust::Anon
             ));
         }
@@ -1281,13 +1251,13 @@ mod tests {
         h.insert("sec-fetch-site", "cross-site".parse().unwrap());
         let local = "127.0.0.1".parse().unwrap();
         assert!(matches!(
-            classify(local, &h, "/health", None, true, |_| None).unwrap(),
+            classify(local, &h, "/health", true, |_| None).unwrap(),
             Trust::Anon
         ));
-        assert!(classify(local, &h, "/rpc/decrypt_credential", None, true, |_| None).is_err());
-        assert!(classify(local, &h, "/whoami", None, true, |_| None).is_err());
+        assert!(classify(local, &h, "/rpc/decrypt_credential", true, |_| None).is_err());
+        assert!(classify(local, &h, "/whoami", true, |_| None).is_err());
         assert!(matches!(
-            classify(local, &h, "/control", None, true, |_| None).unwrap(),
+            classify(local, &h, "/control", true, |_| None).unwrap(),
             Trust::Anon
         ));
     }
@@ -1303,7 +1273,7 @@ mod tests {
             if let Some(site) = site {
                 h.insert("sec-fetch-site", site.parse().unwrap());
             }
-            let t = classify(peer.parse().unwrap(), &h, "/whoami", None, true, |_| None);
+            let t = classify(peer.parse().unwrap(), &h, "/whoami", true, |_| None);
             matches!(t, Ok(Trust::Local))
         };
         // Every one of these used to be `Local` on a debug build, which handed
@@ -1340,7 +1310,7 @@ mod tests {
                 h.insert(header::ORIGIN, origin.parse().unwrap());
             }
             // `native_pass` off: the secret alone is being tested here.
-            classify(local, &h, "/rpc/decrypt_credential", None, false, |_| None)
+            classify(local, &h, "/rpc/decrypt_credential", false, |_| None)
         };
 
         assert!(matches!(
@@ -1365,7 +1335,6 @@ mod tests {
             "192.168.1.9".parse().unwrap(),
             &h,
             "/rpc/coder_list_threads",
-            None,
             false,
             |_| None
         )
@@ -1414,16 +1383,16 @@ mod tests {
         for host in ["evil.example", "evil.example:18420"] {
             let h = with_header(header::HOST, host);
             assert!(matches!(
-                classify(local, &h, "/health", None, true, |_| None).unwrap(),
+                classify(local, &h, "/health", true, |_| None).unwrap(),
                 Trust::Anon
             ));
-            assert!(classify(local, &h, "/rpc/decrypt_credential", None, true, |_| None).is_err());
-            assert!(classify(local, &h, "/whoami", None, true, |_| None).is_err());
+            assert!(classify(local, &h, "/rpc/decrypt_credential", true, |_| None).is_err());
+            assert!(classify(local, &h, "/whoami", true, |_| None).is_err());
             // `/control` upgrades as `Anon` for the first-frame token, which is
             // worth nothing to a rebound page: it holds no capability and the
             // socket closes unless the frame names a live pairing token.
             assert!(matches!(
-                classify(local, &h, "/control", None, true, |_| None).unwrap(),
+                classify(local, &h, "/control", true, |_| None).unwrap(),
                 Trust::Anon
             ));
         }
@@ -1444,7 +1413,7 @@ mod tests {
         ] {
             let h = with_header(header::HOST, host);
             assert!(matches!(
-                classify(local, &h, "/rpc/decrypt_credential", None, true, |_| None).unwrap(),
+                classify(local, &h, "/rpc/decrypt_credential", true, |_| None).unwrap(),
                 Trust::Local
             ));
         }
@@ -1461,7 +1430,7 @@ mod tests {
         };
         let resolve = |tok: &str| (tok == "good").then(|| ("dev-1".to_string(), vec!["coder".to_string()]));
         for peer in ["127.0.0.1".parse().unwrap(), remote()] {
-            let t = classify(peer, &h, "/rpc/coder_list_threads", None, true, resolve).unwrap();
+            let t = classify(peer, &h, "/rpc/coder_list_threads", true, resolve).unwrap();
             match t {
                 Trust::Remote { device_id, caps } => {
                     assert_eq!(device_id, "dev-1");
@@ -1472,51 +1441,13 @@ mod tests {
         }
     }
 
-    /// `/events` and `/control` are the only paths a query-string token is
-    /// honoured on — a browser `WebSocket` handshake cannot carry a custom
-    /// header, and nothing else needs the escape hatch. `classify` honours
-    /// whatever it is handed, so the "nowhere else" half is the call site's job:
-    /// `socket_query_token` is what `guard` hands it.
+    /// A browser's `WebSocket` handshake always carries `Origin` and cannot set
+    /// `Authorization`, so it is never `Local`, loopback peer or not: it upgrades
+    /// as `Anon`, holding nothing until its first frame names a live token
+    /// (ADR-0001 L2). The Android shell sets the header, and is scoped to its
+    /// device's caps at the handshake.
     #[test]
-    fn a_query_token_is_read_on_the_two_socket_routes_and_nowhere_else() {
-        let query = Some("x=1&token=good");
-        for path in ["/events", "/control"] {
-            assert_eq!(socket_query_token(path, query).as_deref(), Some("good"));
-        }
-        for path in [
-            "/rpc/coder_list_threads",
-            "/whoami",
-            "/health",
-            "/pair/request",
-            "/",
-            "/events/",
-            "/control/x",
-            "/Control",
-        ] {
-            assert_eq!(socket_query_token(path, query), None, "{path}");
-        }
-        assert_eq!(socket_query_token("/control", None), None);
-        assert_eq!(socket_query_token("/control", Some("tok=good")), None);
-
-        // End to end through `classify`: the same query string unlocks the
-        // two socket routes and is refused on `/rpc`.
-        let resolve = |tok: &str| (tok == "good").then(|| ("dev-1".to_string(), vec![]));
-        for path in ["/events", "/control", "/rpc/coder_list_threads"] {
-            let token = socket_query_token(path, query);
-            let trust = classify(remote(), &HeaderMap::new(), path, token.as_deref(), true, resolve);
-            assert_eq!(trust.is_ok(), path != "/rpc/coder_list_threads", "{path}");
-        }
-    }
-
-    /// A browser's `WebSocket` handshake always carries `Origin` (and
-    /// `Sec-Fetch-Site` where the browser has Fetch Metadata), so it never gets
-    /// the loopback pass: `?token=` on `/control` resolves to `Remote` with
-    /// exactly the device's caps — never `Local`, loopback peer or not. A token
-    /// the database does not vouch for (revoked, expired, never issued), or none
-    /// at all, is `Anon`: the socket upgrades holding no capability and has one
-    /// frame to name a live token (ADR-0001 L2) before it is closed.
-    #[test]
-    fn a_browser_websocket_on_control_is_remote_with_its_caps_or_refused() {
+    fn a_socket_handshake_is_scoped_by_its_header_or_waits_for_the_frame() {
         let resolve =
             |tok: &str| (tok == "good").then(|| ("dev-1".to_string(), vec!["coder".to_string()]));
         let mut page = with_header(header::ORIGIN, "http://192.168.1.10:18420");
@@ -1524,19 +1455,20 @@ mod tests {
             axum::http::HeaderName::from_static("sec-fetch-site"),
             "same-origin".parse().unwrap(),
         );
-        for peer in ["127.0.0.1".parse().unwrap(), remote()] {
-            match classify(peer, &page, "/control", Some("good"), true, resolve).unwrap() {
+        let phone = with_header(header::AUTHORIZATION, "Bearer good");
+        for path in ["/events", "/control"] {
+            for peer in ["127.0.0.1".parse().unwrap(), remote()] {
+                assert!(matches!(
+                    classify(peer, &page, path, true, resolve).unwrap(),
+                    Trust::Anon
+                ));
+            }
+            match classify(remote(), &phone, path, true, resolve).unwrap() {
                 Trust::Remote { device_id, caps } => {
                     assert_eq!(device_id, "dev-1");
                     assert_eq!(caps, vec!["coder".to_string()]);
                 }
                 other => panic!("expected Remote, got {other:?}"),
-            }
-            for query in [Some("stale"), None] {
-                assert!(matches!(
-                    classify(peer, &page, "/control", query, true, resolve).unwrap(),
-                    Trust::Anon
-                ));
             }
         }
     }
@@ -1544,7 +1476,7 @@ mod tests {
     #[test]
     fn remote_with_a_live_token_is_scoped_to_its_caps() {
         let h = with_header(header::AUTHORIZATION, "Bearer good");
-        let t = classify(remote(), &h, "/rpc/coder_list_threads", None, true, |tok| {
+        let t = classify(remote(), &h, "/rpc/coder_list_threads", true, |tok| {
             (tok == "good").then(|| ("dev-1".to_string(), vec!["coder".to_string()]))
         })
         .unwrap();
@@ -1560,14 +1492,13 @@ mod tests {
     #[test]
     fn remote_without_a_token_may_pair_but_not_call() {
         assert!(matches!(
-            classify(remote(), &HeaderMap::new(), "/pair/request", None, true, |_| None).unwrap(),
+            classify(remote(), &HeaderMap::new(), "/pair/request", true, |_| None).unwrap(),
             Trust::Anon
         ));
         assert!(classify(
             remote(),
             &HeaderMap::new(),
             "/rpc/coder_list_threads",
-            None,
             true,
             |_| None
         )
@@ -1575,7 +1506,7 @@ mod tests {
         // `/events` upgrades as `Anon` for the first-frame token, and gets
         // nothing until that frame names a live one.
         assert!(matches!(
-            classify(remote(), &HeaderMap::new(), "/events", None, true, |_| None).unwrap(),
+            classify(remote(), &HeaderMap::new(), "/events", true, |_| None).unwrap(),
             Trust::Anon
         ));
     }
@@ -1583,7 +1514,7 @@ mod tests {
     #[test]
     fn remote_with_a_bad_token_is_refused_on_protected_paths() {
         let h = with_header(header::AUTHORIZATION, "Bearer nope");
-        assert!(classify(remote(), &h, "/rpc/coder_list_threads", None, true, |_| None).is_err());
+        assert!(classify(remote(), &h, "/rpc/coder_list_threads", true, |_| None).is_err());
     }
 
     /// `/control` is still not public: an unauthenticated remote upgrades as
@@ -1592,7 +1523,7 @@ mod tests {
     /// so every event is withheld even if the socket is never closed.
     #[test]
     fn control_upgrades_an_unauthenticated_remote_as_anon_and_gives_it_nothing() {
-        let trust = classify(remote(), &HeaderMap::new(), "/control", None, true, |_| None).unwrap();
+        let trust = classify(remote(), &HeaderMap::new(), "/control", true, |_| None).unwrap();
         assert!(matches!(trust, Trust::Anon));
         assert_eq!(stream_caps(&trust), Some(vec![]));
         assert!(!event_allowed("coder://change", &[]));
@@ -1759,8 +1690,8 @@ mod tests {
         assert_eq!(page.status().as_u16(), 101);
 
         // `/control` sits behind the same guard, wired through the real router:
-        // a local program holding the secret upgrades; a page with no token, or
-        // with one the database does not know, is refused before any upgrade.
+        // a local program holding the secret upgrades. A page with no credential
+        // (a token in the URL is not one) upgrades as `Anon`, holding nothing.
         let allowed = upgrade(client.get(format!("http://{addr}/control")))
             .header(instance::SECRET_HEADER, instance::secret())
             .send()
@@ -1781,8 +1712,7 @@ mod tests {
     /// with no credential is given one chance to name a live token, gets the
     /// `unauthenticated` code when it cannot, and is closed — no event frame
     /// ever reaches it. (There is no database in this harness, so no token can
-    /// be live here; the `?token=` path's own resolution is covered by
-    /// `classify`'s tests.)
+    /// be live here; a bearer's resolution is covered by `classify`'s tests.)
     #[tokio::test]
     async fn a_socket_with_no_credential_is_told_to_authenticate_then_closed() {
         use futures_util::{SinkExt, StreamExt};
@@ -2024,7 +1954,7 @@ mod tests {
         assert!(v["home_dir"].is_null());
 
         // `/whoami` is not public: an unauthenticated remote gets the 401.
-        assert!(classify(remote(), &HeaderMap::new(), "/whoami", None, true, |_| None).is_err());
+        assert!(classify(remote(), &HeaderMap::new(), "/whoami", true, |_| None).is_err());
     }
 
     #[test]
