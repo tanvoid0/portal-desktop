@@ -12,6 +12,7 @@ import {
   subscribeProcessOutput,
 } from '$lib/domains/terminal';
 import { coderTerminalStore } from '../state/coderTerminalStore.svelte.js';
+import { stripTerminalControl } from '../utils/terminalText.js';
 
 type TerminalRef = ReturnType<typeof Terminal>;
 
@@ -132,7 +133,8 @@ async function runInInteractive(
       }
     }
 
-    const output = session.outputBuffer.slice(startLen).trim();
+    // The buffer is the raw PTY stream the xterm draws; the agent reads text (QA-322).
+    const output = stripTerminalControl(session.outputBuffer.slice(startLen)).trim();
     return { output: output || '(no output)', exitCode: 0 };
   } catch (e) {
     if (e instanceof CommandAbortedError) throw e;
@@ -179,13 +181,14 @@ async function runOneshotPty(
       void subscribeProcessOutput(process.id, (output) => {
         if (signal.aborted) return;
         buffer += output.content;
+        // The xterm gets the raw chunk; only the text handed back is stripped (QA-322).
         const ref = getCoderTerminalRef(threadId, terminalId);
         ref?.write(output.content);
 
         if (output.output_type === 'exit') {
           signal.removeEventListener('abort', onAbort);
           void getProcessExitCode(process.id).then((code) => {
-            const text = buffer.trim() || '(no output)';
+            const text = stripTerminalControl(buffer).trim() || '(no output)';
             mirrorCommandOutput(threadId, terminalId, command, text, code !== 0);
             resolve({ output: text, exitCode: code });
           });
