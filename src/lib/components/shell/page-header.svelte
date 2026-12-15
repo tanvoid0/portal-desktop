@@ -31,7 +31,11 @@
     {/if}
     {#if description}
       <span class="hidden text-muted-foreground/40 sm:inline" aria-hidden="true">|</span>
-      <p class="hidden min-w-0 truncate text-sm text-muted-foreground sm:block">{description}</p>
+      <!-- flex-1 = basis 0: the description takes only what the title and badge leave over,
+           so a long one truncates itself instead of squeezing the title (QA-204). -->
+      <p class="hidden min-w-0 flex-1 truncate text-sm text-muted-foreground sm:block">
+        {description}
+      </p>
     {/if}
     {#if subtitle}
       <span class="hidden text-muted-foreground/40 sm:inline" aria-hidden="true">|</span>

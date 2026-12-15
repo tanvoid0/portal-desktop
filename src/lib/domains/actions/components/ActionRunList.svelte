@@ -39,6 +39,8 @@
     selectedId?: string | null;
     /** Project label per row (the global list); omit inside a project. */
     projectName?: (exec: RunSummary) => string | null;
+    /** True when `projectName` is only the run's folder: the project itself was deleted. */
+    projectRemoved?: (exec: RunSummary) => boolean;
     onSelect: (exec: RunSummary, opts?: { terminal?: boolean }) => void;
     /** A new run started from the menu (Re-run). */
     onStarted?: (executionId: string) => void;
@@ -51,11 +53,27 @@
     executions,
     selectedId = null,
     projectName,
+    projectRemoved,
     onSelect,
     onStarted,
     onChanged,
     onOpenProject,
   }: Props = $props();
+
+  /**
+   * Consecutive rows of one workflow run form a group; every other row stands alone. A group is
+   * drawn as a block, so it visibly ends where the workflow's own steps do (QA-202).
+   */
+  const groups = $derived.by(() => {
+    const out: { workflowRunId: string | null; rows: RunSummary[] }[] = [];
+    for (const exec of executions) {
+      const workflowRunId = exec.workflowRunId ?? null;
+      const last = out.at(-1);
+      if (workflowRunId && last?.workflowRunId === workflowRunId) last.rows.push(exec);
+      else out.push({ workflowRunId, rows: [exec] });
+    }
+    return out;
+  });
 
   /** Re-run / copy need the command, which the summary row does not carry. */
   const withFull = (id: string, fn: (e: ScriptExecutionInfo) => unknown) => async () => {
@@ -121,7 +139,7 @@
         }
       );
     }
-    if (onOpenProject && projectName?.(exec)) {
+    if (onOpenProject && projectName?.(exec) && !projectRemoved?.(exec)) {
       items.push({
         label: 'Open project',
         icon: FolderOpen,
@@ -143,68 +161,91 @@
   }
 </script>
 
-<div class="space-y-2">
-  {#each executions as execution, i (execution.id)}
-    {#if execution.workflowRunId && execution.workflowRunId !== executions[i - 1]?.workflowRunId}
-      <p class="px-1 pt-2 text-xs font-medium text-muted-foreground">Workflow run</p>
-    {/if}
-    {@const StatusIcon = getExecutionStatusIcon(execution.status)}
-    {@const requester = runRequester(execution.triggeredBy)}
-    {@const project = projectName?.(execution)}
-    <ContextMenuList items={menuFor(execution)}>
-      {#snippet trigger(menuProps)}
-        <Button
-          {...menuProps}
-          type="button"
-          variant="outline"
-          class="h-auto w-full min-w-0 justify-start overflow-hidden rounded-lg border p-3 text-left transition-colors hover:bg-muted/50 {selectedId ===
-          execution.id
-            ? 'border-primary bg-primary/5'
-            : ''}"
-          onclick={() => onSelect(execution)}
-        >
-          <div class="flex w-full min-w-0 flex-col gap-1">
-            <div class="flex w-full flex-wrap items-center justify-between gap-2">
-              <div class="flex min-w-0 items-center gap-2">
-                <StatusIcon
-                  class="h-4 w-4 shrink-0 {getExecutionStatusColor(execution.status)}{isActive(
-                    execution
-                  )
-                    ? ' animate-spin'
+{#snippet row(execution: RunSummary)}
+  {@const StatusIcon = getExecutionStatusIcon(execution.status)}
+  {@const requester = runRequester(execution.triggeredBy)}
+  {@const project = projectName?.(execution)}
+  {@const removed = !!project && !!projectRemoved?.(execution)}
+  <ContextMenuList items={menuFor(execution)}>
+    {#snippet trigger(menuProps)}
+      <Button
+        {...menuProps}
+        type="button"
+        variant="outline"
+        class="h-auto w-full min-w-0 justify-start overflow-hidden rounded-lg border p-3 text-left transition-colors hover:bg-muted/50 {selectedId ===
+        execution.id
+          ? 'border-primary bg-primary/5'
+          : ''}"
+        onclick={() => onSelect(execution)}
+      >
+        <div class="flex w-full min-w-0 flex-col gap-1">
+          <div class="flex w-full flex-wrap items-center justify-between gap-2">
+            <div class="flex min-w-0 items-center gap-2">
+              <StatusIcon
+                class="h-4 w-4 shrink-0 {getExecutionStatusColor(execution.status)}{isActive(
+                  execution
+                )
+                  ? ' animate-spin'
+                  : ''}"
+              />
+              <Badge
+                variant={getExecutionStatusBadgeVariant(execution.status)}
+                class={getExecutionStatusBadgeClass(execution.status)}
+              >
+                {execution.status}
+              </Badge>
+              {#if project}
+                <span
+                  class="max-w-[40%] min-w-0 truncate text-sm font-semibold {removed
+                    ? 'text-muted-foreground'
                     : ''}"
-                />
-                <Badge
-                  variant={getExecutionStatusBadgeVariant(execution.status)}
-                  class={getExecutionStatusBadgeClass(execution.status)}
+                  title={removed
+                    ? 'This project was removed; the folder it ran in is shown'
+                    : undefined}>{project}</span
                 >
-                  {execution.status}
-                </Badge>
-                {#if project}
-                  <span class="max-w-[40%] min-w-0 truncate text-sm font-semibold">{project}</span>
+                {#if removed}
+                  <Badge variant="outline" class="shrink-0 font-normal">removed</Badge>
                 {/if}
-                {#if execution.kind !== 'action'}
-                  <Badge variant="outline" class="capitalize">{execution.kind}</Badge>
-                {/if}
-                <span class="truncate text-sm font-medium">{execution.title}</span>
-              </div>
-              <span class="text-xs text-muted-foreground">
-                {new Date(execution.startedAt).toLocaleString()}
-              </span>
-            </div>
-            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span>
-                Duration: {formatExecutionDuration(execution.startedAt, execution.finishedAt)}
-              </span>
-              {#if requester}
-                <span class="flex items-center gap-1"><Robot class="h-3 w-3" />{requester}</span>
               {/if}
+              {#if execution.kind !== 'action'}
+                <Badge variant="outline" class="capitalize">{execution.kind}</Badge>
+              {/if}
+              <span class="truncate text-sm font-medium">{execution.title}</span>
             </div>
-            {#if execution.progress && isActive(execution)}
-              <RunProgressBar progress={execution.progress} compact />
+            <span class="text-xs text-muted-foreground">
+              {new Date(execution.startedAt).toLocaleString()}
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <span>
+              Duration: {formatExecutionDuration(execution.startedAt, execution.finishedAt)}
+            </span>
+            {#if requester}
+              <span class="flex items-center gap-1"><Robot class="h-3 w-3" />{requester}</span>
             {/if}
           </div>
-        </Button>
-      {/snippet}
-    </ContextMenuList>
+          {#if execution.progress && isActive(execution)}
+            <RunProgressBar progress={execution.progress} compact />
+          {/if}
+        </div>
+      </Button>
+    {/snippet}
+  </ContextMenuList>
+{/snippet}
+
+<div class="space-y-2">
+  {#each groups as group (group.rows[0].id)}
+    {#if group.workflowRunId}
+      <div class="space-y-2">
+        <p class="px-1 pt-2 text-xs font-medium text-muted-foreground">Workflow run</p>
+        <div class="space-y-2 border-l-2 border-primary/30 pl-3">
+          {#each group.rows as execution (execution.id)}
+            {@render row(execution)}
+          {/each}
+        </div>
+      </div>
+    {:else}
+      {@render row(group.rows[0])}
+    {/if}
   {/each}
 </div>

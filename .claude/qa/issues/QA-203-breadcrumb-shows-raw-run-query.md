@@ -1,7 +1,7 @@
 ---
 id: QA-203
 title: Breadcrumb shows "?run=<uuid>" when a run is open on Action Runs
-status: open
+status: verified
 severity: minor
 kind: bug
 area: pipeline-runs / breadcrumbs
@@ -38,8 +38,17 @@ Cause: `breadcrumbStore.ts:129` ignore list has no `run`.
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: the generic query-param crumb in `breadcrumbStore.ts` ignores view-state keys (`tab`, `q`, `status`, `task`, ...) but not `run`, the open-run selection on Action Runs.
+Fix: added `run` to the ignore list (comment says why). No other page uses `run` as a location.
+Files: `src/lib/domains/shared/stores/breadcrumbStore.ts`.
+Checks: eslint --max-warnings 0 and prettier --check, `pnpm check` (0 errors, 0 warnings). The repro script could not run here (browser mode shows the waiting screen with no daemon); needs the real app.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-15. Mode: browser UI on http://localhost:1420 backed by the real DEV daemon :18421 (`pnpm dev:web`, no window, no CDP). Fixtures: throwaway "QA Verify ..." projects under the session scratchpad, all removed afterwards.
+
+Ran `node .claude/qa/scripts/QA-203-204.mjs` ("crumb with ?run= present: 0") and `node .claude/qa/scripts/QA-203-204-verify.mjs`, which clicks a real run on Action Runs.
+
+Result: fixed. With the run open the URL is `/pipeline-runs?run=<uuid>` and the breadcrumb reads "Home > Action Runs"; no "?run=" text anywhere on the page, at 1280x800 and 1024x600.
+
+After: `.claude/qa/shots/QA-203-after-breadcrumb-no-run-query.png`

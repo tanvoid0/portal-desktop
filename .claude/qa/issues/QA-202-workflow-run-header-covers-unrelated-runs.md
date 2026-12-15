@@ -1,7 +1,7 @@
 ---
 id: QA-202
 title: The "Workflow run" heading also covers later single runs that were not part of the workflow
-status: open
+status: verified
 severity: minor
 kind: ux
 area: action runs list (pipeline-runs, project Actions > History)
@@ -40,8 +40,17 @@ Manual — steps above.
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: `ActionRunList` printed a "Workflow run" heading where a group started and nothing where it ended, so a later single run sat under it as if part of the workflow.
+Fix: rows are now grouped by consecutive `workflowRunId` (`groups`); a workflow group renders as a block (heading plus its rows inside a left rail with indent) and every other row renders flat outside it, so the group visibly ends with its own steps. The list is the same component on Action Runs and the project's Actions > History, so both are covered.
+Files: `src/lib/domains/actions/components/ActionRunList.svelte`.
+Checks: eslint --max-warnings 0 and prettier --check on the file, `pnpm check` (0 errors, 0 warnings). Not seen in the running app (no dev app was up); the tester should look at it in History.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-15. Mode: browser UI on http://localhost:1420 backed by the real DEV daemon :18421 (`pnpm dev:web`, no window, no CDP). Fixtures: throwaway "QA Verify ..." projects under the session scratchpad, all removed afterwards.
+
+Ran: "QA Hello" (single), the "QA Flow" workflow (2 steps), then "Test" (single) and "QA Second"; then the workflow again. `node .claude/qa/scripts/QA-202-verify.mjs <projectId>`.
+
+Result: fixed. On Action Runs and on the project's Actions > History a workflow run is now a block: "Workflow run" heading, rows inside a left rail with indent, and exactly its own two steps. The single runs above and below it (npm run test, node -e second, hello) render flat outside the block, so the group visibly ends. Two workflow runs in one list give two separate blocks. Dark theme and the 1024x600 window with a run open look right too.
+
+After: `.claude/qa/shots/QA-202-after-workflow-group-ends-action-runs.png`, `QA-202-after-workflow-group-ends-action-runs-3.png`, `QA-202-after-workflow-group-ends-history.png`, `QA-202-after-workflow-group-ends-history-3.png`, `QA-202-after-workflow-group-really-dark.png`. (`QA-202-after-workflow-group-dark.png` is mislabelled: it is the light theme, taken before the theme was switched; keep it, ignore the name.)

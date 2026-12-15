@@ -25,6 +25,7 @@
   import { getRecentRuns, getRunningRuns, onRunUpdates } from '$lib/domains/actions/runsService';
   import type { RunSummary } from '$lib/domains/actions/types';
   import { createProjectsQuery } from '$lib/domains/projects/queries/projectQueries';
+  import { isInsideProject } from '$lib/domains/actions/projectScope';
   import RefreshCw from '~icons/fa6-solid/rotate';
   import History from '~icons/fa6-solid/clock-rotate-left';
 
@@ -63,6 +64,23 @@
     return (projectsQuery.data ?? []).find((p) => norm(p.path) === dir) ?? null;
   }
 
+  /**
+   * An action run records its folder, not its project, so once the project is deleted the
+   * folder is all that is left to say where it ran. Shown muted and marked "removed": history
+   * keeps its identity (QA-231). Null while projects load, and for a folder inside a project
+   * that still exists (a module), which has no label of its own.
+   */
+  function removedFolder(exec: RunSummary) {
+    const projects = projectsQuery.data;
+    const dir = exec.workingDirectory?.replace(/[\\/]+$/, '');
+    if (!projects || !dir || exec.projectName || projectOf(exec)) return null;
+    if (projects.some((p) => isInsideProject(dir, p.path))) return null;
+    return dir.split(/[\\/]/).pop() || null;
+  }
+
+  const projectLabel = (e: RunSummary) =>
+    projectOf(e)?.name ?? e.projectName ?? removedFolder(e) ?? null;
+
   const filteredExecutions = $derived.by(() => {
     const query = search.trim().toLowerCase();
     return executions.filter((e) => {
@@ -73,7 +91,7 @@
         e.kind,
         e.status,
         e.workingDirectory,
-        projectOf(e)?.name ?? e.projectName,
+        projectLabel(e),
         runRequester(e.triggeredBy),
       ]
         .filter(Boolean)
@@ -187,7 +205,8 @@
       <ActionRunList
         executions={filteredExecutions}
         selectedId={selectedRunId}
-        projectName={(e) => projectOf(e)?.name ?? e.projectName ?? null}
+        projectName={projectLabel}
+        projectRemoved={(e) => removedFolder(e) !== null}
         onSelect={(e, opts) => selectRun(e.id, opts)}
         onStarted={(id) => {
           selectRun(id);

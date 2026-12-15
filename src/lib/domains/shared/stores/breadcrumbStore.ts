@@ -124,9 +124,10 @@ function generateBreadcrumbsFromPath(
   if (search) {
     const queryParams = new URLSearchParams(search);
     // `tab` is page-local view state (tabs show their own label), not a location.
-    // `project`/`view` are the tasks board's own selection, shown by its sidebar.
+    // `project`/`view` are the tasks board's own selection, shown by its sidebar; `task` and
+    // `run` are the open item of a list page (the detail rail shows it), not a location.
     const paramEntries = Array.from(queryParams.entries()).filter(
-      ([key]) => !['tab', 'from', 'q', 'status', 'project', 'view', 'task'].includes(key)
+      ([key]) => !['tab', 'from', 'q', 'status', 'project', 'view', 'task', 'run'].includes(key)
     );
 
     if (paramEntries.length > 0) {
