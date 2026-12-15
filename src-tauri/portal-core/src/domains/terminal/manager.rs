@@ -1062,7 +1062,9 @@ fn bash_osc133_rcfile(system_bashrc: bool) -> String {
 ///   prompt name the command; a second `C` would rename a block. Everything the
 ///   trap calls returns 0: under `set -e` a failing trap ends the shell, under
 ///   `shopt -s extdebug` it skips the command. With extdebug the trap also fires
-///   inside our own functions, hence the FUNCNAME check.
+///   inside our own functions, hence the FUNCNAME check, and in the command
+///   substitutions of the prompt (`$(__git_ps1)`), hence the `BASH_SUBSHELL` one: PS0
+///   alone is no cover for them, since a shell without PS0 has only the trap.
 /// - The command is named by what the user typed, from `history 1` (so a pipeline
 ///   or an `&&` list is not titled by its first simple command, QA-315, and the
 ///   title is the text the History row holds), and only when that entry is newer
@@ -1113,6 +1115,12 @@ __portal_osc133_hf=${BASH_SOURCE[0]}.hist
 
 __portal_osc133_preexec() {
   [ "$__portal_osc133_ready" = 1 ] || return 0
+  # Only the shell itself names a command, not a subshell of it: under extdebug (or `set -T`)
+  # the trap is inherited by the command substitutions of the prompt, `$(__git_ps1)` in Git
+  # Bash's PS1, which run while it is drawn. A marker printed there lands in the prompt text
+  # and was read as a command the user ran (QA-316). A subshell the user typed, `( ... )`,
+  # is named by the precmd.
+  [ "$BASH_SUBSHELL" = 0 ] || return 0
   case "${FUNCNAME[1]-}" in
     __portal_osc133_* ) return 0 ;;
   esac
@@ -1864,6 +1872,40 @@ mod shell_kind_tests {
             run.events
         );
         assert_eq!(run.started(), 4, "{:?}", run.events);
+    }
+
+    #[test]
+    fn bash_hooks_ignore_the_prompt_own_commands_under_extdebug() {
+        let Some(bash) = test_bash() else {
+            return;
+        };
+        // QA-316: Git Bash's PS1 holds `$(__git_ps1)`. With extdebug the DEBUG trap also
+        // fires inside that command substitution, in the middle of drawing the prompt, and
+        // it was reported as a command the user ran: a phantom block and row after every
+        // command. Both ways blocks are opened (PS0, and the DEBUG trap alone).
+        let prompt = "shopt -s extdebug\n\
+            __qa316_ps1() { local b=main; echo -n \"($b)\"; }\n\
+            PS1='$(__qa316_ps1) $(echo plain) $ '\n";
+        for legacy in [false, true] {
+            let rc = if legacy {
+                format!("__portal_osc133_legacy=1\n{prompt}")
+            } else {
+                prompt.to_string()
+            };
+            let run = run_through_bash(&bash, &rc, "echo ran-one\nfalse\ntrue | false\nexit\n");
+            assert_eq!(
+                run.completed(),
+                [
+                    done("echo ran-one", 0),
+                    done("false", 1),
+                    done("true | false", 1),
+                    done("exit", 1)
+                ],
+                "legacy={legacy} {:?}",
+                run.events
+            );
+            assert_eq!(run.started(), 4, "legacy={legacy} {:?}", run.events);
+        }
     }
 
     #[test]
