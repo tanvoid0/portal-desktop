@@ -18,6 +18,7 @@
   import MongoPane from '$lib/domains/database/components/MongoPane.svelte';
   import RedisPane from '$lib/domains/database/components/RedisPane.svelte';
   import { redisEditable } from '$lib/domains/database/utils/editScope';
+  import { querySource } from '$lib/domains/database/utils/querySource';
   import { confirmDiscardEdits } from '$lib/domains/database/utils/mongoPane';
   import SourceNode from '$lib/domains/database/components/SourceNode.svelte';
 
@@ -46,18 +47,14 @@
     enabled: !!sel && !sel.db,
   }));
 
-  // Query tab runs against the selected source, else the first one.
-  // SQL only: Mongo / Redis sources never take it.
+  // Query tab runs against the selected source, else the first SQL one. SQL only: Mongo / Redis
+  // sources never take it, and the tab says so rather than answering from another source (QA-247).
   const selectedSource = $derived(sources.data?.find((s) => s.id === sel?.sourceId));
-  const isSql = (engine: string) => ['sqlite', 'postgres', 'mysql'].includes(engine);
-  const querySourceId = $derived(
-    (selectedSource && isSql(selectedSource.engine)
-      ? selectedSource
-      : sources.data?.find((s) => isSql(s.engine))
-    )?.id ?? ''
-  );
+  const queryTarget = $derived(querySource(sources.data ?? [], sel?.sourceId));
+  const querySourceId = $derived(queryTarget.target?.id ?? '');
   const run = createMutation(() => ({
-    mutationFn: () => runQuery(querySourceId, sql),
+    // The source id is the variable so the result can be tied to the source that produced it.
+    mutationFn: (sourceId: string) => runQuery(sourceId, sql),
     onError: (e: unknown) => toast.error('Query failed', String(e)),
   }));
   const openDb = createMutation(() => ({
@@ -203,6 +200,14 @@
           </Tabs.Content>
 
           <Tabs.Content value="query" class="space-y-3">
+            <p
+              role="status"
+              class="text-xs {queryTarget.declined || !queryTarget.target
+                ? 'font-medium text-foreground'
+                : 'text-muted-foreground'}"
+            >
+              {queryTarget.note}
+            </p>
             <!-- Grows with a long query, up to a cap, then scrolls (field-sizing-content). -->
             <Textarea
               bind:value={sql}
@@ -212,12 +217,13 @@
             />
             <Button
               size="sm"
-              onclick={() => run.mutate()}
+              onclick={() => run.mutate(querySourceId)}
               disabled={run.isPending || !sql.trim() || !querySourceId}
             >
               Run
             </Button>
-            {#if run.data}
+            <!-- A result belongs to the source that ran it: show it only while that is the target. -->
+            {#if run.data && run.variables === querySourceId}
               <ResultGrid result={run.data} />
             {/if}
           </Tabs.Content>

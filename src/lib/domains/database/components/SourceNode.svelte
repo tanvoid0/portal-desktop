@@ -20,7 +20,9 @@
     redisListDatabases,
     setEditable,
   } from '../api/databaseApi';
-  import { tableList } from '../utils/tableList';
+  import { ENGINES } from '../utils/engines';
+  import { isSqlEngine } from '../utils/querySource';
+  import { listView, tableList } from '../utils/tableList';
   import type { DbSource } from '../generated';
 
   interface Props {
@@ -33,18 +35,11 @@
   const uid = $props.id();
   let { source, selected = null, selectedDb = null, onSelect }: Props = $props();
 
-  const ENGINES: Record<string, { label: string; devicon: string }> = {
-    sqlite: { label: 'SQLite', devicon: 'devicon-sqlite-plain' },
-    postgres: { label: 'Postgres', devicon: 'devicon-postgresql-plain' },
-    mysql: { label: 'MySQL', devicon: 'devicon-mysql-original' },
-    mongodb: { label: 'MongoDB', devicon: 'devicon-mongodb-plain' },
-    redis: { label: 'Redis', devicon: 'devicon-redis-plain' },
-  };
   const engine = $derived(ENGINES[source.engine] ?? { label: source.engine, devicon: '' });
 
   const isMongo = $derived(source.engine === 'mongodb');
   const isRedis = $derived(source.engine === 'redis');
-  const isSql = $derived(!isMongo && !isRedis);
+  const isSql = $derived(isSqlEngine(source.engine));
   // Mongo servers can have hundreds of collections: one database open at a time.
   let openDb = $state<string | null>(null);
 
@@ -79,6 +74,28 @@
     filter = ''; // collapsing a filtered list ends the filter too, or it would just reopen
   }
 
+  // Mongo / Redis: the whole source folds away (QA-246), and the open Mongo database's
+  // collections get the same filter a big SQL table list has.
+  let sourceOpen = $state(true);
+  let collFilter = $state('');
+  const collView = $derived(listView(collections.data ?? [], (c) => c, collFilter));
+  const listOpen = $derived(isSql ? expanded : sourceOpen);
+  // `aria-controls` only while the element it names exists (not collapsed, not still loading).
+  const listId = $derived(`${uid}-${isSql ? 'tables' : 'list'}`);
+  const listMounted = $derived(
+    isSql ? !tables.isPending && !tables.isError && expanded : sourceOpen
+  );
+
+  function toggleList() {
+    if (isSql) toggle();
+    else sourceOpen = !sourceOpen;
+  }
+
+  function toggleDb(d: string) {
+    openDb = openDb === d ? null : d;
+    collFilter = '';
+  }
+
   const client = useQueryClient();
   const toggleEdit = createMutation(() => ({
     mutationFn: (editable: boolean) => setEditable(source.id, editable),
@@ -89,19 +106,17 @@
 
 <div class="space-y-1">
   <div class="flex items-center gap-2 px-2 py-1 text-sm font-medium" title={source.detail}>
-    {#if isSql}
-      <Button
-        variant="ghost"
-        size="icon"
-        class="size-5"
-        aria-label="{source.label} tables"
-        aria-expanded={expanded}
-        aria-controls="{uid}-tables"
-        onclick={toggle}
-      >
-        <ChevronRight class="h-3 w-3 transition-transform {expanded ? 'rotate-90' : ''}" />
-      </Button>
-    {/if}
+    <Button
+      variant="ghost"
+      size="icon"
+      class="size-5"
+      aria-label="{source.label} {isSql ? 'tables' : 'databases'}"
+      aria-expanded={listOpen}
+      aria-controls={listMounted ? listId : undefined}
+      onclick={toggleList}
+    >
+      <ChevronRight class="h-3 w-3 transition-transform {listOpen ? 'rotate-90' : ''}" />
+    </Button>
     {#if engine.devicon}
       <TechIcon icon={engine.devicon} size="sm" class="shrink-0" />
     {:else}
@@ -125,76 +140,99 @@
       </Label>
     </div>
   {/if}
-  {#if isRedis}
-    {#if redisDbs.isPending}
-      <p class="px-6 text-xs text-muted-foreground">Loading...</p>
-    {:else if redisDbs.isError}
-      <p class="px-6 text-xs break-words text-destructive">{getErrorMessage(redisDbs.error)}</p>
-    {:else}
-      {#each redisDbs.data ?? [] as d (d.index)}
-        <Button
-          variant={selected === `db${d.index}` ? 'secondary' : 'ghost'}
-          size="sm"
-          class="h-7 w-full justify-start gap-2 pl-6"
-          onclick={() => onSelect(source.id, `db${d.index}`, String(d.index))}
-        >
-          <span class="truncate">db{d.index}</span>
-          <span
-            class="ml-auto text-xs text-muted-foreground tabular-nums"
-            title={d.keys === null ? 'Key count unavailable' : undefined}
-          >
-            {d.keys ?? '—'}
-          </span>
-        </Button>
-      {/each}
-      {#if redisDbs.data?.some((d) => d.keys === null)}
-        <p class="px-6 text-xs text-muted-foreground">
-          Key counts unavailable: this user may not run INFO. A database listed here may be empty,
-          or may not exist on this server.
-        </p>
-      {/if}
-    {/if}
-  {:else if isMongo}
-    {#if dbs.isPending}
-      <p class="px-6 text-xs text-muted-foreground">Loading...</p>
-    {:else if dbs.isError}
-      <p class="px-6 text-xs break-words text-destructive">{getErrorMessage(dbs.error)}</p>
-    {:else}
-      {#each dbs.data ?? [] as d (d)}
-        <Button
-          variant="ghost"
-          size="sm"
-          class="h-7 w-full justify-start gap-2 pl-4"
-          aria-expanded={openDb === d}
-          onclick={() => (openDb = openDb === d ? null : d)}
-        >
-          <ChevronRight
-            class="h-3 w-3 shrink-0 transition-transform {openDb === d ? 'rotate-90' : ''}"
-          />
-          <span class="truncate">{d}</span>
-        </Button>
-        {#if openDb === d}
-          {#if collections.isPending}
-            <p class="px-9 text-xs text-muted-foreground">Loading...</p>
-          {:else if collections.isError}
-            <p class="px-9 text-xs break-words text-destructive">
-              {getErrorMessage(collections.error)}
+  {#if isRedis || isMongo}
+    {#if sourceOpen}
+      <div id="{uid}-list" class="space-y-1">
+        {#if isRedis}
+          {#if redisDbs.isPending}
+            <p class="px-6 text-xs text-muted-foreground">Loading...</p>
+          {:else if redisDbs.isError}
+            <p class="px-6 text-xs break-words text-destructive">
+              {getErrorMessage(redisDbs.error)}
             </p>
           {:else}
-            {#each collections.data ?? [] as c (c)}
+            {#each redisDbs.data ?? [] as d (d.index)}
               <Button
-                variant={selectedDb === d && selected === c ? 'secondary' : 'ghost'}
+                variant={selected === `db${d.index}` ? 'secondary' : 'ghost'}
                 size="sm"
-                class="h-7 w-full justify-start gap-2 pl-9"
-                onclick={() => onSelect(source.id, c, d)}
+                class="h-7 w-full justify-start gap-2 pl-6"
+                onclick={() => onSelect(source.id, `db${d.index}`, String(d.index))}
               >
-                <Table2 class="h-3.5 w-3.5 shrink-0" />
-                <span class="truncate">{c}</span>
+                <span class="truncate">db{d.index}</span>
+                <span
+                  class="ml-auto text-xs text-muted-foreground tabular-nums"
+                  title={d.keys === null ? 'Key count unavailable' : undefined}
+                >
+                  {d.keys ?? '—'}
+                </span>
               </Button>
             {/each}
+            {#if redisDbs.data?.some((d) => d.keys === null)}
+              <p class="px-6 text-xs text-muted-foreground">
+                Key counts unavailable: this user may not run INFO. A database listed here may be
+                empty, or may not exist on this server.
+              </p>
+            {/if}
           {/if}
+        {:else if dbs.isPending}
+          <p class="px-6 text-xs text-muted-foreground">Loading...</p>
+        {:else if dbs.isError}
+          <p class="px-6 text-xs break-words text-destructive">{getErrorMessage(dbs.error)}</p>
+        {:else}
+          {#each dbs.data ?? [] as d (d)}
+            <Button
+              variant="ghost"
+              size="sm"
+              class="h-7 w-full justify-start gap-2 pl-4"
+              aria-expanded={openDb === d}
+              onclick={() => toggleDb(d)}
+            >
+              <ChevronRight
+                class="h-3 w-3 shrink-0 transition-transform {openDb === d ? 'rotate-90' : ''}"
+              />
+              <span class="truncate">{d}</span>
+            </Button>
+            {#if openDb === d}
+              {#if collections.isPending}
+                <p class="px-9 text-xs text-muted-foreground">Loading...</p>
+              {:else if collections.isError}
+                <p class="px-9 text-xs break-words text-destructive">
+                  {getErrorMessage(collections.error)}
+                </p>
+              {:else}
+                {#if collView.big}
+                  <div class="pr-2 pl-9">
+                    <Input
+                      bind:value={collFilter}
+                      placeholder="Filter {collections.data?.length} collections..."
+                      aria-label="Filter {d} collections"
+                      class="h-7 text-xs md:text-xs"
+                    />
+                  </div>
+                  {#if collView.query}
+                    <p class="px-9 text-xs text-muted-foreground tabular-nums">
+                      {collView.visible.length
+                        ? `${collView.visible.length} of ${collections.data?.length} collections`
+                        : 'No collections match'}
+                    </p>
+                  {/if}
+                {/if}
+                {#each collView.visible as c (c)}
+                  <Button
+                    variant={selectedDb === d && selected === c ? 'secondary' : 'ghost'}
+                    size="sm"
+                    class="h-7 w-full justify-start gap-2 pl-9"
+                    onclick={() => onSelect(source.id, c, d)}
+                  >
+                    <Table2 class="h-3.5 w-3.5 shrink-0" />
+                    <span class="truncate">{c}</span>
+                  </Button>
+                {/each}
+              {/if}
+            {/if}
+          {/each}
         {/if}
-      {/each}
+      </div>
     {/if}
   {:else if tables.isPending}
     <p class="px-6 text-xs text-muted-foreground">Loading...</p>
