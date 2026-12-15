@@ -4,14 +4,19 @@
   import Table2 from '~icons/fa6-solid/table';
   import Eye from '~icons/fa6-solid/eye';
   import ChevronRight from '~icons/fa6-solid/chevron-right';
+  import KeyRound from '~icons/fa6-solid/key';
+  import RotateCw from '~icons/fa6-solid/rotate-right';
+  import Spinner from '~icons/fa6-solid/spinner';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
   import { Input } from '$lib/components/ui/input';
   import { Label } from '$lib/components/ui/label';
   import { Switch } from '$lib/components/ui/switch';
   import TechIcon from '$lib/components/ui/tech-icon.svelte';
+  import { backend, VAULT_LOCKED_MESSAGE } from '$lib/backend';
   import { toast } from '$lib/utils/toast';
   import { getErrorMessage } from '$lib/utils/errorMessage';
+  import { vaultGate } from '$lib/domains/credentials/state/vault.svelte';
   import { queryKeys } from '$lib/domains/shared/query/keys';
   import {
     listTables,
@@ -43,26 +48,65 @@
   // Mongo servers can have hundreds of collections: one database open at a time.
   let openDb = $state<string | null>(null);
 
+  const client = useQueryClient();
+
+  const isLocked = (error: unknown) => getErrorMessage(error).includes(VAULT_LOCKED_MESSAGE);
+
+  /**
+   * A cached failure is tried again on mount only when it was the locked vault and that is no
+   * longer so (unlocked meanwhile, or a browser client, where nothing can prompt). Any other
+   * failure stays until Retry: each attempt waits out a connect timeout.
+   */
+  function retryFailedOnMount(queryKey: readonly unknown[]): boolean {
+    const failure = client.getQueryState(queryKey)?.error;
+    if (!failure) return true;
+    if (!isLocked(failure)) return false;
+    return (
+      !backend.can('vault_status') ||
+      client.getQueryData<{ state?: string }>(queryKeys.credentials.status)?.state === 'unlocked'
+    );
+  }
+
+  /**
+   * A source that cannot be reached is shown as failed, with Retry (and Unlock when the vault is
+   * what is locked), rather than tried again behind the owner's back: every attempt waits out a
+   * connect timeout (about 8 s) or opens the vault prompt again, which is why a failing source sat
+   * on "Loading..." for twice that and the unlock dialog came back after "Not now" (QA-252).
+   */
+  const connect = (queryKey: readonly unknown[]) => ({
+    queryKey,
+    retry: false,
+    retryOnMount: retryFailedOnMount(queryKey),
+    refetchOnWindowFocus: (q: { state: { status: string } }) => q.state.status !== 'error',
+  });
+
   const tables = createQuery(() => ({
-    queryKey: queryKeys.database.tables(source.id),
+    ...connect(queryKeys.database.tables(source.id)),
     queryFn: () => listTables(source.id),
     enabled: isSql,
   }));
   const redisDbs = createQuery(() => ({
-    queryKey: queryKeys.database.redisDatabases(source.id),
+    ...connect(queryKeys.database.redisDatabases(source.id)),
     queryFn: () => redisListDatabases(source.id),
     enabled: isRedis,
   }));
   const dbs = createQuery(() => ({
-    queryKey: queryKeys.database.mongoDatabases(source.id),
+    ...connect(queryKeys.database.mongoDatabases(source.id)),
     queryFn: () => mongoListDatabases(source.id),
     enabled: isMongo,
   }));
   const collections = createQuery(() => ({
-    queryKey: queryKeys.database.mongoCollections(source.id, openDb ?? ''),
+    ...connect(queryKeys.database.mongoCollections(source.id, openDb ?? '')),
     queryFn: () => mongoListCollections(source.id, openDb!),
     enabled: isMongo && !!openDb,
   }));
+
+  type Connect = { isPending: boolean; isError: boolean; isFetching: boolean; data: unknown };
+  /** Nothing to show yet: the first attempt, or a Retry on a source that never connected. */
+  const working = (q: Connect) =>
+    q.isPending || (q.isError && q.isFetching && q.data === undefined);
+  /** The connect failed and there is no list to fall back on. */
+  const failedEmpty = (q: Connect) => q.isError && q.data === undefined;
 
   let toggled = $state<boolean>(); // the user's choice; unset follows the size default
   let filter = $state('');
@@ -83,7 +127,7 @@
   // `aria-controls` only while the element it names exists (not collapsed, not still loading).
   const listId = $derived(`${uid}-${isSql ? 'tables' : 'list'}`);
   const listMounted = $derived(
-    isSql ? !tables.isPending && !tables.isError && expanded : sourceOpen
+    isSql ? !tables.isPending && !failedEmpty(tables) && expanded : sourceOpen
   );
 
   function toggleList() {
@@ -96,13 +140,67 @@
     collFilter = '';
   }
 
-  const client = useQueryClient();
+  // The unlock prompt lives in the desktop window: a browser client can only Retry.
+  const canUnlock = $derived(backend.can('vault_status'));
+
+  /** Asks once, on the click: nothing here prompts by itself. Once open, every source that was
+   *  waiting on the vault connects, not only this one. */
+  async function unlock() {
+    try {
+      if (!(await vaultGate.ensureUnlocked('Unlock to connect to your databases.'))) return;
+    } catch (e) {
+      toast.error('Could not unlock the vault', getErrorMessage(e));
+      return;
+    }
+    await client.refetchQueries({
+      type: 'active',
+      // Only what failed on the vault: a bad Mongo filter or a source that is down would just fail
+      // again, after waiting out its timeout once more.
+      predicate: (q) => q.queryKey[0] === 'database' && isLocked(q.state.error),
+    });
+  }
+
   const toggleEdit = createMutation(() => ({
     mutationFn: (editable: boolean) => setEditable(source.id, editable),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.database.sources }),
     onError: (e: unknown) => toast.error('Could not toggle editing', String(e)),
   }));
 </script>
+
+{#snippet pending(text: string, pad: string)}
+  <p role="status" class="flex items-center gap-1.5 text-xs text-muted-foreground {pad}">
+    <Spinner class="size-3 shrink-0 animate-spin" />
+    {text}
+  </p>
+{/snippet}
+
+<!-- A source that failed to connect: the reason, Retry, and Unlock when the vault is what is locked.
+     Also the banner over a list that was loaded and then failed to refresh. -->
+{#snippet failed(q: { error: unknown; isFetching: boolean }, retry: () => unknown, pad: string)}
+  <div role="alert" class="space-y-1 pr-2 {pad}">
+    <p class="text-xs break-words text-destructive">
+      {getErrorMessage(q.error, 'Could not connect')}
+    </p>
+    <div class="flex flex-wrap gap-1">
+      {#if canUnlock && isLocked(q.error)}
+        <Button variant="outline" size="sm" class="h-6 gap-1 px-2 text-xs" onclick={unlock}>
+          <KeyRound class="size-3" />
+          Unlock vault
+        </Button>
+      {/if}
+      <Button
+        variant="outline"
+        size="sm"
+        class="h-6 gap-1 px-2 text-xs"
+        aria-disabled={q.isFetching}
+        onclick={() => !q.isFetching && retry()}
+      >
+        <RotateCw class="size-3 {q.isFetching ? 'animate-spin' : ''}" />
+        Retry
+      </Button>
+    </div>
+  </div>
+{/snippet}
 
 <div class="space-y-1">
   <div class="flex items-center gap-2 px-2 py-1 text-sm font-medium" title={source.detail}>
@@ -144,16 +242,18 @@
     {#if sourceOpen}
       <div id="{uid}-list" class="space-y-1">
         {#if isRedis}
-          {#if redisDbs.isPending}
-            <p class="px-6 text-xs text-muted-foreground">Loading...</p>
-          {:else if redisDbs.isError}
-            <p class="px-6 text-xs break-words text-destructive">
-              {getErrorMessage(redisDbs.error)}
-            </p>
+          {#if working(redisDbs)}
+            {@render pending('Connecting...', 'px-6')}
+          {:else if failedEmpty(redisDbs)}
+            {@render failed(redisDbs, () => redisDbs.refetch(), 'px-6')}
           {:else}
+            {#if redisDbs.isError}
+              {@render failed(redisDbs, () => redisDbs.refetch(), 'px-6')}
+            {/if}
             {#each redisDbs.data ?? [] as d (d.index)}
               <Button
                 variant={selected === `db${d.index}` ? 'secondary' : 'ghost'}
+                aria-current={selected === `db${d.index}` ? 'true' : undefined}
                 size="sm"
                 class="h-7 w-full justify-start gap-2 pl-6"
                 onclick={() => onSelect(source.id, `db${d.index}`, String(d.index))}
@@ -174,11 +274,14 @@
               </p>
             {/if}
           {/if}
-        {:else if dbs.isPending}
-          <p class="px-6 text-xs text-muted-foreground">Loading...</p>
-        {:else if dbs.isError}
-          <p class="px-6 text-xs break-words text-destructive">{getErrorMessage(dbs.error)}</p>
+        {:else if working(dbs)}
+          {@render pending('Connecting...', 'px-6')}
+        {:else if failedEmpty(dbs)}
+          {@render failed(dbs, () => dbs.refetch(), 'px-6')}
         {:else}
+          {#if dbs.isError}
+            {@render failed(dbs, () => dbs.refetch(), 'px-6')}
+          {/if}
           {#each dbs.data ?? [] as d (d)}
             <Button
               variant="ghost"
@@ -193,13 +296,14 @@
               <span class="truncate">{d}</span>
             </Button>
             {#if openDb === d}
-              {#if collections.isPending}
-                <p class="px-9 text-xs text-muted-foreground">Loading...</p>
-              {:else if collections.isError}
-                <p class="px-9 text-xs break-words text-destructive">
-                  {getErrorMessage(collections.error)}
-                </p>
+              {#if working(collections)}
+                {@render pending('Loading collections...', 'px-9')}
+              {:else if failedEmpty(collections)}
+                {@render failed(collections, () => collections.refetch(), 'px-9')}
               {:else}
+                {#if collections.isError}
+                  {@render failed(collections, () => collections.refetch(), 'px-9')}
+                {/if}
                 {#if collView.big}
                   <div class="pr-2 pl-9">
                     <Input
@@ -220,6 +324,7 @@
                 {#each collView.visible as c (c)}
                   <Button
                     variant={selectedDb === d && selected === c ? 'secondary' : 'ghost'}
+                    aria-current={selectedDb === d && selected === c ? 'true' : undefined}
                     size="sm"
                     class="h-7 w-full justify-start gap-2 pl-9"
                     onclick={() => onSelect(source.id, c, d)}
@@ -234,11 +339,14 @@
         {/if}
       </div>
     {/if}
-  {:else if tables.isPending}
-    <p class="px-6 text-xs text-muted-foreground">Loading...</p>
-  {:else if tables.isError}
-    <p class="px-6 text-xs text-destructive">{String(tables.error)}</p>
+  {:else if working(tables)}
+    {@render pending('Connecting...', 'px-6')}
+  {:else if failedEmpty(tables)}
+    {@render failed(tables, () => tables.refetch(), 'px-6')}
   {:else}
+    {#if tables.isError}
+      {@render failed(tables, () => tables.refetch(), 'px-6')}
+    {/if}
     {#if big}
       <div class="px-2">
         <Input
@@ -259,6 +367,7 @@
         {#each visible as t (t.name)}
           <Button
             variant={selected === t.name ? 'secondary' : 'ghost'}
+            aria-current={selected === t.name ? 'true' : undefined}
             size="sm"
             class="h-7 w-full justify-start gap-2 pl-6"
             onclick={() => onSelect(source.id, t.name)}

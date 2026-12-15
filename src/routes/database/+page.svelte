@@ -18,7 +18,7 @@
   import MongoPane from '$lib/domains/database/components/MongoPane.svelte';
   import RedisPane from '$lib/domains/database/components/RedisPane.svelte';
   import { redisEditable } from '$lib/domains/database/utils/editScope';
-  import { querySource } from '$lib/domains/database/utils/querySource';
+  import { isSqlEngine, querySource } from '$lib/domains/database/utils/querySource';
   import { confirmDiscardEdits } from '$lib/domains/database/utils/mongoPane';
   import SourceNode from '$lib/domains/database/components/SourceNode.svelte';
 
@@ -81,6 +81,18 @@
     tab = 'data';
   }
 
+  // What the empty Data tab asks for: named after the sources there are, not always "a table" (QA-250).
+  const pickPrompt = $derived.by(() => {
+    const engines = (sources.data ?? []).map((s) => s.engine);
+    const nouns: string[] = [];
+    if (engines.some(isSqlEngine)) nouns.push('table', 'view');
+    if (engines.includes('mongodb')) nouns.push('collection');
+    if (engines.includes('redis')) nouns.push('Redis database');
+    const last = nouns.pop();
+    if (!last) return 'Select a source.';
+    return `Select a ${nouns.length ? `${nouns.join(', ')} or ` : ''}${last}.`;
+  });
+
   let picker = $state<ReturnType<typeof PathPickerButton> | null>(null);
 
   function pickedFile(path: string) {
@@ -92,7 +104,9 @@
   <title>Database - Portal Desktop</title>
 </svelte:head>
 
-<div class="space-y-6">
+<!-- @container: the source list / pane split follows the room the page has, not the window's width,
+     because the app's own sidebar already takes a share of it (QA-251). -->
+<div class="@container space-y-6">
   <PageHeader
     title="Database Explorer"
     description="SQLite, Postgres, MySQL, MongoDB and Redis sources"
@@ -128,8 +142,11 @@
       onAction={() => picker?.pick()}
     />
   {:else}
-    <div class="grid grid-cols-1 gap-4 md:grid-cols-[clamp(16rem,22vw,24rem)_1fr]">
-      <aside class="max-h-[calc(100vh-14rem)] space-y-3 overflow-y-auto rounded-md border p-2">
+    <div class="grid grid-cols-1 gap-4 @2xl:grid-cols-[clamp(16rem,22cqw,24rem)_minmax(0,1fr)]">
+      <aside
+        aria-label="Database sources"
+        class="max-h-64 space-y-3 overflow-y-auto rounded-md border p-2 @2xl:max-h-[calc(100vh-14rem)]"
+      >
         {#each sources.data as source (source.id)}
           <SourceNode
             {source}
@@ -149,7 +166,7 @@
 
           <Tabs.Content value="data" class="space-y-3">
             {#if !sel}
-              <p class="text-sm text-muted-foreground">Select a table or view.</p>
+              <p class="text-sm text-muted-foreground">{pickPrompt}</p>
             {:else if selectedSource?.engine === 'redis'}
               {#key `${sel.sourceId}/${sel.db}`}
                 <RedisPane

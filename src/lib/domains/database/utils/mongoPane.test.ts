@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { idProblem, isDirty, lastPageIndex, nextPage, pageWhenEmpty } from './mongoPane';
+import {
+  documentCount,
+  idLabel,
+  idProblem,
+  isDirty,
+  lastPageIndex,
+  nextPage,
+  pageWhenEmpty,
+} from './mongoPane';
 
 describe('lastPageIndex', () => {
   it('is the page that holds the last document', () => {
@@ -86,5 +94,68 @@ describe('idProblem', () => {
     expect(idProblem({ id: '{"$oid":"507f1f77bcf86cd799439011"}' })).toBeNull();
     expect(idProblem({ id: '"null"' })).toBeNull();
     expect(idProblem({ id: '0' })).toBeNull();
+  });
+});
+
+describe('idLabel', () => {
+  it('reads an ObjectId as its hex', () => {
+    expect(idLabel('{"$oid":"507f1f77bcf86cd799439011"}')).toBe('507f1f77bcf86cd799439011');
+  });
+
+  it('reads numbers, strings and dates as a person would write them (QA-250)', () => {
+    expect(idLabel('{"$numberInt":"-4"}')).toBe('-4');
+    expect(idLabel('{"$numberLong":"7"}')).toBe('7');
+    expect(idLabel('{"$numberDouble":"1.5"}')).toBe('1.5');
+    expect(idLabel('"str-id"')).toBe('str-id');
+    expect(idLabel('{"$date":{"$numberLong":"1620191105000"}}')).toBe('2021-05-05T05:05:05Z');
+  });
+
+  it('simplifies the types inside a compound _id and quotes its strings', () => {
+    expect(idLabel('{"k":{"$numberLong":"5"},"n":{"$numberInt":"-1"}}')).toBe('{"k":5,"n":-1}');
+    expect(idLabel('{"a":"x"}')).toBe('{"a":"x"}');
+  });
+
+  it('shows what has no id, a null id and an empty string distinctly', () => {
+    expect(idLabel(null)).toBe('(no _id)');
+    expect(idLabel('null')).toBe('null');
+    expect(idLabel('""')).toBe('""');
+  });
+
+  it('keeps the quotes on a string that would read as another type', () => {
+    expect(idLabel('"5"')).toBe('"5"');
+    expect(idLabel('5')).toBe('5');
+    expect(idLabel('{"$numberInt":"5"}')).toBe('5');
+    expect(idLabel('"null"')).toBe('"null"');
+    expect(idLabel('"true"')).toBe('"true"');
+    expect(idLabel('"507f1f77bcf86cd799439011"')).toBe('"507f1f77bcf86cd799439011"');
+    expect(idLabel('"2021-05-05"')).toBe('"2021-05-05"');
+    expect(idLabel('"{x}"')).toBe('"{x}"');
+    expect(idLabel('"-1.5e3"')).toBe('"-1.5e3"');
+  });
+
+  it('reads a $date given as an ISO string as it is', () => {
+    expect(idLabel('{"$date":"2021-05-05T05:05:05.123Z"}')).toBe('2021-05-05T05:05:05.123Z');
+  });
+
+  it('does not invent a date for one out of range', () => {
+    expect(idLabel('{"$date":{"$numberLong":"99999999999999999"}}')).toBe(
+      '{"$date":99999999999999999}'
+    );
+    expect(idLabel('{"$date":{"$numberLong":"abc"}}')).toBe('{"$date":abc}');
+  });
+
+  it('keeps a type it does not know as its JSON text, and text that is not JSON as is', () => {
+    expect(idLabel('{"$binary":{"base64":"AAEC","subType":"00"}}')).toBe(
+      '{"$binary":{"base64":"AAEC","subType":"00"}}'
+    );
+    expect(idLabel('not json')).toBe('not json');
+  });
+});
+
+describe('documentCount', () => {
+  it('is singular for exactly one (QA-250)', () => {
+    expect(documentCount(0)).toBe('0 documents');
+    expect(documentCount(1)).toBe('1 document');
+    expect(documentCount(2)).toBe('2 documents');
   });
 });

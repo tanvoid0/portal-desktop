@@ -70,3 +70,63 @@ export function idProblem(d: Pick<MongoDoc, 'id'>): string | null {
     return 'This document has a null _id, so it cannot be edited or deleted here.';
   return null;
 }
+
+/** The type wrappers of canonical extended JSON whose single value is the thing itself. */
+const NUMBER_WRAPPERS = ['$numberInt', '$numberLong', '$numberDouble', '$numberDecimal'];
+
+/** The date a `$date` value stands for, or `null` when it is not one (out of range, not a number). */
+function dateLabel(v: unknown): string | null {
+  if (typeof v === 'string') return v;
+  const ms =
+    typeof v === 'object' && v !== null ? Number((v as Record<string, unknown>).$numberLong) : NaN;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString().replace('.000Z', 'Z');
+}
+
+/**
+ * A string `_id` that would read as another type without its quotes: a number, `null`, a
+ * boolean, an ObjectId's 24 hex digits, a date, or JSON. Those keep them, so the string `"5"` and
+ * the int `5`, or the string `"null"` and a null `_id`, are not the same label.
+ */
+const LOOKS_LIKE_OTHER_TYPE =
+  /^(?:-?\d[\d.]*(?:[eE][-+]?\d+)?|null|true|false|NaN|-?Infinity|[0-9a-fA-F]{24}|\d{4}-\d\d-\d\d[\s\S]*|[{["][\s\S]*)$/;
+
+function valueLabel(v: unknown, top: boolean): string {
+  if (v === null) return 'null';
+  if (typeof v === 'string') {
+    return top && v !== '' && !LOOKS_LIKE_OTHER_TYPE.test(v) ? v : JSON.stringify(v);
+  }
+  if (typeof v !== 'object') return String(v);
+  if (Array.isArray(v)) return `[${v.map((x) => valueLabel(x, false)).join(',')}]`;
+  const entries = Object.entries(v);
+  if (entries.length === 1) {
+    const [key, inner] = entries[0];
+    if (key === '$oid' && typeof inner === 'string') return inner;
+    if (NUMBER_WRAPPERS.includes(key) && typeof inner === 'string') return inner;
+    if (key === '$date') {
+      const date = dateLabel(inner);
+      if (date !== null) return date;
+    }
+  }
+  return `{${entries.map(([k, x]) => `${JSON.stringify(k)}:${valueLabel(x, false)}`).join(',')}}`;
+}
+
+/**
+ * What a document row says: its `_id` as a person would write it. `id` is the `_id` in canonical
+ * extended JSON (`MongoDoc.id`), where an ObjectId is `{"$oid":"..."}`, an int32 is
+ * `{"$numberInt":"-4"}` and a date `{"$date":{"$numberLong":"..."}}` (QA-250). Anything it cannot
+ * simplify (a binary id, an unfamiliar wrapper) stays as its JSON text, never hidden.
+ */
+export function idLabel(id: string | null): string {
+  if (id === null) return '(no _id)';
+  try {
+    return valueLabel(JSON.parse(id), true);
+  } catch {
+    return id;
+  }
+}
+
+/** "1 document", "2 documents". */
+export function documentCount(total: number): string {
+  return `${total} ${total === 1 ? 'document' : 'documents'}`;
+}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import EditScopeSwitch from './EditScopeSwitch.svelte';
   import { isSystemCollection, systemScope } from '../utils/editScope';
-  import { createQuery, useQueryClient } from '@tanstack/svelte-query';
+  import { createQuery, keepPreviousData, useQueryClient } from '@tanstack/svelte-query';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import { Textarea } from '$lib/components/ui/textarea';
@@ -21,6 +21,8 @@
   import { mongoDelete, mongoFind, mongoInsert, mongoReplace } from '../api/databaseApi';
   import {
     confirmDiscardEdits,
+    documentCount,
+    idLabel,
     idProblem,
     isDirty,
     NEW_DOCUMENT_TEXT,
@@ -73,6 +75,9 @@
     queryKey: queryKeys.database.mongoDocs(sourceId, db, collection, filter, page),
     queryFn: () => mongoFind(sourceId, db, collection, filter, PAGE_SIZE, page * PAGE_SIZE),
     retry: false,
+    // The previous page stays on screen while the next one loads, so Prev / Next (and the focus on
+    // them) are not torn down by a "Loading..." in between, and the new page is announced in place.
+    placeholderData: keepPreviousData,
   }));
 
   // An empty page reached while the total claimed there was more (a stale or lower-bound total):
@@ -88,14 +93,37 @@
   // is not in the list any more; an unsaved edit stays, so it is not lost behind the owner's back.
   $effect(() => {
     const d = docs.data;
-    if (!d || d.docs.length > 0 || page === 0) return;
+    // Not the placeholder: that is the page before this one, and says nothing about this page.
+    if (!d || docs.isPlaceholderData || d.docs.length > 0 || page === 0) return;
     dry = page;
     page = pageWhenEmpty(page, d.total, PAGE_SIZE);
     if (selected !== 'new' && !dirty) selected = null;
   });
 
   const ns = $derived(`${db}.${collection}`);
-  const idLabel = (d: MongoDoc) => d.id?.replace(/^\{"\$oid":"(.*)"\}$/, '$1') ?? '(no _id)';
+
+  // The list is one Tab stop (roving tabindex), not one per document: Tab reaches the editor in a
+  // press, and the arrow keys move within the list (QA-248). `stopRow` is the row Tab lands on.
+  let listEl = $state<HTMLElement | null>(null);
+  let stopRow = $state(0);
+
+  function rowKey(e: KeyboardEvent, i: number, count: number) {
+    const to =
+      e.key === 'ArrowDown'
+        ? i + 1
+        : e.key === 'ArrowUp'
+          ? i - 1
+          : e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? count - 1
+              : null;
+    if (to === null) return;
+    e.preventDefault();
+    listEl
+      ?.querySelectorAll<HTMLElement>('[role="option"]')
+      [Math.min(Math.max(to, 0), count - 1)]?.focus();
+  }
 
   /**
    * Runs `action` now, or once the owner agrees to lose the unsaved text in the editor (QA-253).
@@ -113,12 +141,14 @@
     void unlessDirty(() => {
       filter = filterText.trim();
       page = 0;
+      stopRow = 0;
       dry = null;
       selected = null;
     });
   }
 
   function pick(d: MongoDoc | 'new') {
+    if (d !== 'new' && docs.isPlaceholderData) return; // a row of the list that is being replaced
     void unlessDirty(() => {
       const text = d === 'new' ? NEW_DOCUMENT_TEXT : d.json;
       selected = d;
@@ -129,8 +159,10 @@
 
   /** A page change closes the open document: it is no longer in the list (QA-245). */
   function goToPage(delta: number) {
+    if (docs.isPlaceholderData) return; // the last step has not arrived yet
     void unlessDirty(() => {
       page += delta;
+      stopRow = 0;
       selected = null;
     });
   }
@@ -224,7 +256,10 @@
   }
 </script>
 
-<div class="space-y-3">
+<!-- @container: the list / editor split follows this pane's own width, not the window's, so it
+     stacks when the app's sidebar leaves little room (QA-251). -->
+<div class="@container space-y-3">
+  <h2 class="truncate font-mono text-sm font-semibold" title={ns}>{ns}</h2>
   <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
     <EditScopeSwitch {sourceId} scope={db} target="database {db}" checked={dbEditable} />
     {#if isSystemCollection(collection)}
@@ -240,12 +275,14 @@
     <Input
       bind:value={filterText}
       class="min-w-48 flex-1 font-mono text-sm"
+      aria-label="Filter documents (JSON)"
       placeholder={'Filter, e.g. {"status": "active"} — Enter to apply'}
       onkeydown={(e: KeyboardEvent) => e.key === 'Enter' && applyFilter()}
     />
-    {#if docs.data}
-      <span class="text-xs text-muted-foreground tabular-nums">{docs.data.total} documents</span>
-    {/if}
+    <!-- A live region, so a write's new total is announced; always rendered so its updates are. -->
+    <span role="status" class="text-xs text-muted-foreground tabular-nums">
+      {#if docs.data}{documentCount(docs.data.total)}{/if}
+    </span>
     {#if editable}
       <Button variant="outline" size="sm" onclick={() => pick('new')}>New document</Button>
     {/if}
@@ -254,26 +291,49 @@
   {#if docs.isPending}
     <PageLoading message="Loading documents..." />
   {:else if docs.isError}
-    <PageError
-      title="Query failed"
-      message={getErrorMessage(docs.error, 'The query failed')}
-      onRetry={() => docs.refetch()}
-    />
+    <div role="alert">
+      <PageError
+        title="Query failed"
+        message={getErrorMessage(docs.error, 'The query failed')}
+        onRetry={() => docs.refetch()}
+      />
+    </div>
   {:else}
-    <div class="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
-      <div class="max-h-[calc(100vh-18rem)] space-y-1 overflow-y-auto rounded-md border p-1">
-        {#each docs.data.docs as d, i (d.id ?? i)}
-          <Button
-            variant={selected === d ? 'secondary' : 'ghost'}
-            size="sm"
-            class="h-7 w-full justify-start font-mono text-xs"
-            onclick={() => pick(d)}
-          >
-            <span class="truncate">{idLabel(d)}</span>
-          </Button>
-        {:else}
-          <p class="p-2 text-sm text-muted-foreground">No documents.</p>
-        {/each}
+    <div class="grid grid-cols-1 gap-3 @2xl:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
+      <div
+        aria-busy={docs.isPlaceholderData}
+        class="max-h-48 overflow-y-auto rounded-md border p-1 @2xl:max-h-[calc(100vh-18rem)] {docs.isPlaceholderData
+          ? 'opacity-60'
+          : ''}"
+      >
+        {#if docs.data.docs.length > 0}
+          {@const count = docs.data.docs.length}
+          <div bind:this={listEl} role="listbox" aria-label="Documents in {ns}" class="space-y-1">
+            {#each docs.data.docs as d, i (d.id ?? i)}
+              <Button
+                role="option"
+                aria-selected={selected === d}
+                tabindex={i === Math.min(stopRow, count - 1) ? 0 : -1}
+                variant={selected === d ? 'secondary' : 'ghost'}
+                size="sm"
+                class="h-7 w-full justify-start font-mono text-xs"
+                title={d.id ?? undefined}
+                onfocus={() => (stopRow = i)}
+                onkeydown={(e: KeyboardEvent) => rowKey(e, i, count)}
+                onclick={() => pick(d)}
+              >
+                <span class="truncate">{idLabel(d.id)}</span>
+              </Button>
+            {/each}
+          </div>
+        {/if}
+        <!-- Always rendered and filled afterwards, so a page that turns out empty is announced. -->
+        <p
+          role="status"
+          class={docs.data.docs.length === 0 ? 'p-2 text-sm text-muted-foreground' : 'sr-only'}
+        >
+          {#if docs.data.docs.length === 0}No documents.{/if}
+        </p>
       </div>
 
       <div class="min-w-0 space-y-2">
@@ -282,6 +342,7 @@
         {:else}
           <Textarea
             bind:value={draft}
+            aria-label="Document JSON"
             readonly={!editable}
             class={EDITOR_CLASS}
             spellcheck={false}
@@ -322,7 +383,7 @@
       <Button variant="outline" size="sm" disabled={page === 0} onclick={() => goToPage(-1)}>
         Prev
       </Button>
-      <span class="text-xs text-muted-foreground tabular-nums">Page {page + 1}</span>
+      <span role="status" class="text-xs text-muted-foreground tabular-nums">Page {page + 1}</span>
       <Button
         variant="outline"
         size="sm"
