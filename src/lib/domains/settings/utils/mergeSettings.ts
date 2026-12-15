@@ -1,11 +1,12 @@
+import { normalizeDateTimePrefs } from '$lib/domains/shared/utils/dateTime';
 import type { AppSettings } from '../types';
 
 export const defaultSettings: AppSettings = {
   theme: 'system',
   language: 'en',
-  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  dateFormat: 'YYYY-MM-DD',
-  timeFormat: '24h',
+  timezone: 'system',
+  dateFormat: 'system',
+  timeFormat: 'system',
   windowState: {
     width: 1280,
     height: 720,
@@ -57,6 +58,7 @@ export function mergeSettings(s: AppSettings | null): AppSettings {
   return {
     ...d,
     ...s,
+    ...normalizeDateTimePrefs(s),
     windowState: { ...d.windowState, ...(s.windowState || {}) },
     startupBehavior: { ...d.startupBehavior, ...(s.startupBehavior || {}) },
     notifications: {

@@ -4,6 +4,7 @@
 
 import { invoke } from '$lib/backend';
 import { logger } from '$lib/domains/shared';
+import { normalizeDateTimePrefs } from '$lib/domains/shared/utils/dateTime';
 import type {
   AppSettings,
   EditorSettings,
@@ -49,9 +50,9 @@ const DEFAULT_GITHUB_INTEGRATION_SETTINGS: GitHubIntegrationSettings = {
 const DEFAULT_APP_SETTINGS: AppSettings = {
   theme: 'system',
   language: 'en',
-  timezone: 'UTC',
-  dateFormat: '%Y-%m-%d',
-  timeFormat: '24h',
+  timezone: 'system',
+  dateFormat: 'system',
+  timeFormat: 'system',
   windowState: {
     width: 1200,
     height: 800,
@@ -117,19 +118,17 @@ type RawAppSettings = Partial<AppSettings> & Record<string, unknown>;
 
 function normalizeAppSettings(raw: RawAppSettings | null | undefined): AppSettings {
   const app = raw ?? {};
+  // Stored values from before these preferences were applied (UTC / %Y-%m-%d / 24h) become 'system'.
+  const dateTime = normalizeDateTimePrefs({
+    timezone: app.timezone,
+    dateFormat: app.dateFormat ?? app.date_format,
+    timeFormat: app.timeFormat ?? app.time_format,
+  });
 
   return {
     theme: (app.theme as AppSettings['theme'] | undefined) ?? DEFAULT_APP_SETTINGS.theme,
     language: (app.language as string | undefined) ?? DEFAULT_APP_SETTINGS.language,
-    timezone: (app.timezone as string | undefined) ?? DEFAULT_APP_SETTINGS.timezone,
-    dateFormat:
-      (app.dateFormat as string | undefined) ??
-      (app.date_format as string | undefined) ??
-      DEFAULT_APP_SETTINGS.dateFormat,
-    timeFormat:
-      (app.timeFormat as AppSettings['timeFormat'] | undefined) ??
-      (app.time_format as AppSettings['timeFormat'] | undefined) ??
-      DEFAULT_APP_SETTINGS.timeFormat,
+    ...dateTime,
     windowState: {
       ...DEFAULT_APP_SETTINGS.windowState,
       ...((app.windowState as Record<string, unknown> | undefined) ?? {}),

@@ -3,6 +3,13 @@
  */
 
 import type { BaseEntity } from '../types';
+import {
+  calendarDaysAgo,
+  formatDate,
+  formatDateTime,
+  formatDateTimeFull,
+  formatTime,
+} from './dateTime';
 
 /**
  * A v4 UUID. `crypto.randomUUID` exists only in secure contexts, and a browser client of the
@@ -41,45 +48,19 @@ export function formatCount(count: number, singular: string, plural?: string): s
 }
 
 /**
- * Readable session timestamp: "Today, 3:42 PM", "Yesterday, 9:15 AM", "Jul 5, 2:30 PM".
+ * Readable session timestamp: "Today, 3:42 PM", "Yesterday, 9:15 AM", else the short date and
+ * time. Days are counted in the timezone chosen in Settings > General.
  */
 export function formatSessionDateTime(iso: string | Date): string {
-  const date = iso instanceof Date ? iso : new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-
-  const now = new Date();
-  const time = date.toLocaleTimeString(undefined, {
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-
-  if (date.toDateString() === now.toDateString()) {
-    return `Today, ${time}`;
-  }
-
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (date.toDateString() === yesterday.toDateString()) {
-    return `Yesterday, ${time}`;
-  }
-
-  const sameYear = date.getFullYear() === now.getFullYear();
-  const datePart = date.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  });
-  return `${datePart}, ${time}`;
+  const ago = calendarDaysAgo(iso);
+  if (ago === 0) return `Today, ${formatTime(iso)}`;
+  if (ago === 1) return `Yesterday, ${formatTime(iso)}`;
+  return formatDateTime(iso);
 }
 
-/** Full locale datetime for tooltips. */
+/** Full datetime for tooltips. */
 export function formatSessionDateTimeFull(iso: string | Date): string {
-  const date = iso instanceof Date ? iso : new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString(undefined, {
-    dateStyle: 'full',
-    timeStyle: 'short',
-  });
+  return formatDateTimeFull(iso);
 }
 
 /**
@@ -98,7 +79,7 @@ export function formatRelativeTime(date: Date): string {
   if (hours < 24) return `${hours}h ago`;
   if (days < 7) return `${days}d ago`;
 
-  return date.toLocaleDateString();
+  return formatDate(date);
 }
 
 /**

@@ -4,9 +4,17 @@
 
 <script lang="ts">
   import { Label } from '$lib/components/ui/label';
-  import { Input } from '$lib/components/ui/input';
   import Select from '$lib/components/ui/select.svelte';
   import { Separator } from '$lib/components/ui/separator';
+  import {
+    SYSTEM_DATE_TIME_PREFS,
+    formatDateTimeWith,
+    formatDateWith,
+    formatTimeWith,
+    systemTimeZone,
+    type DateStyle,
+    type TimeFormat,
+  } from '$lib/domains/shared/utils/dateTime';
   import { settingsService } from '../services/settingsService';
   import { mergeSettings } from '../utils/mergeSettings';
   import type { AppSettings } from '../types';
@@ -22,14 +30,59 @@
 
   const settings = $derived(mergeSettings(settingsProp));
 
-  // Reactive local state for inputs
-  let timezone = $state('');
-  let dateFormat = $state('YYYY-MM-DD');
-
-  // Update local state when settings change
+  // The preview shows the picks (even before Save) and ticks forward so it never goes stale.
+  let now = $state(new Date());
   $effect(() => {
-    timezone = settings.timezone || '';
-    dateFormat = settings.dateFormat || 'YYYY-MM-DD';
+    const timer = setInterval(() => (now = new Date()), 30_000);
+    return () => clearInterval(timer);
+  });
+  const preview = $derived(
+    formatDateTimeWith(
+      {
+        timezone: settings.timezone,
+        dateFormat: settings.dateFormat,
+        timeFormat: settings.timeFormat,
+      },
+      now
+    )
+  );
+
+  // Option labels carry a fixed example (9:10 PM UTC on 4 Dec 2026) so a style is recognised on sight.
+  const sample = new Date(Date.UTC(2026, 11, 4, 21, 10));
+  const sampleDate = (dateFormat: DateStyle) =>
+    formatDateWith({ ...SYSTEM_DATE_TIME_PREFS, timezone: 'UTC', dateFormat }, sample);
+  const sampleTime = (timeFormat: TimeFormat) =>
+    formatTimeWith({ ...SYSTEM_DATE_TIME_PREFS, timezone: 'UTC', timeFormat }, sample);
+
+  const dateStyleOptions = [
+    { value: 'system', label: `Same as this computer (${sampleDate('system')})` },
+    { value: 'iso', label: `Year-month-day (${sampleDate('iso')})` },
+    { value: 'dmy', label: `Day/month/year (${sampleDate('dmy')})` },
+    { value: 'mdy', label: `Month/day/year (${sampleDate('mdy')})` },
+    { value: 'long', label: `Month name (${sampleDate('long')})` },
+  ];
+  const timeFormatOptions = [
+    { value: 'system', label: `Same as this computer (${sampleTime('system')})` },
+    { value: '12h', label: `12-hour (${sampleTime('12h')})` },
+    { value: '24h', label: `24-hour (${sampleTime('24h')})` },
+  ];
+
+  /** This computer's zone first, then every zone the runtime knows (UTC is not always listed). */
+  function listTimezones(): string[] {
+    const known =
+      typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+    return known.includes('UTC') ? known : ['UTC', ...known];
+  }
+  const timezoneIds = listTimezones();
+  const timezoneOptions = $derived.by(() => {
+    const ids =
+      timezoneIds.includes(settings.timezone) || settings.timezone === 'system'
+        ? timezoneIds
+        : [settings.timezone, ...timezoneIds];
+    return [
+      { value: 'system', label: `System (${systemTimeZone()})` },
+      ...ids.map((id) => ({ value: id, label: id.replace(/_/g, ' ') })),
+    ];
   });
 
   const availableLanguages = settingsService.getAvailableLanguages();
@@ -116,30 +169,42 @@
 
     <div class="space-y-2">
       <Label for="timezone">Timezone</Label>
-      <Input id="timezone" bind:value={timezone} onchange={() => onUpdate({ timezone })} />
+      <Select
+        id="timezone"
+        defaultValue={settings.timezone}
+        options={timezoneOptions}
+        onSelect={(value) => onUpdate({ timezone: value })}
+        placeholder="Select timezone"
+      />
     </div>
 
-    <div class="grid grid-cols-2 gap-4">
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <div class="space-y-2">
-        <Label for="dateFormat">Date Format</Label>
-        <Input
-          id="dateFormat"
-          bind:value={dateFormat}
-          onchange={() => onUpdate({ dateFormat })}
-          placeholder="YYYY-MM-DD"
-        />
-      </div>
-
-      <div class="space-y-2">
-        <Label for="timeFormat">Time Format</Label>
+        <Label for="dateFormat">Date style</Label>
         <Select
+          id="dateFormat"
+          defaultValue={settings.dateFormat}
+          options={dateStyleOptions}
+          onSelect={(value) => onUpdate({ dateFormat: value as DateStyle })}
+          placeholder="Select date style"
+        />
+      </div>
+
+      <div class="space-y-2">
+        <Label for="timeFormat">Time format</Label>
+        <Select
+          id="timeFormat"
           defaultValue={settings.timeFormat}
-          options={['12h', '24h']}
-          onSelect={(value) => onUpdate({ timeFormat: value as '12h' | '24h' })}
-          placeholder="Select format"
+          options={timeFormatOptions}
+          onSelect={(value) => onUpdate({ timeFormat: value as TimeFormat })}
+          placeholder="Select time format"
         />
       </div>
     </div>
+
+    <p class="text-sm text-muted-foreground">
+      Preview: <span class="font-medium text-foreground">{preview}</span>
+    </p>
   </SettingsSection>
 
   <SettingsSection title="Startup Behavior" description="Configure how the application starts">

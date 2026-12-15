@@ -5,6 +5,8 @@
 import { writable, derived, get } from 'svelte/store';
 import { loadingState, loadingActions } from '$lib/domains/shared/stores/loadingState';
 import { resolvedTheme } from '$lib/domains/shared/stores/themeStore';
+import { setDateTimePrefs } from '$lib/domains/shared/state/dateTimePrefs.svelte';
+import { normalizeDateTimePrefs } from '$lib/domains/shared/utils/dateTime';
 import { settingsService } from '../services/settingsService';
 import { logger } from '$lib/domains/shared';
 import type { AppSettings, EditorSettings, TerminalSettings, ThemeSettings } from '../types';
@@ -18,6 +20,10 @@ if (typeof window !== 'undefined') {
   settings.subscribe((settingsData) => {
     if (settingsData?.theme) {
       applyCustomTheme(settingsData.theme);
+    }
+    // Dates and times across the app follow Settings > General (a pick shows at once, like theme).
+    if (settingsData?.app) {
+      setDateTimePrefs(normalizeDateTimePrefs(settingsData.app));
     }
   });
 

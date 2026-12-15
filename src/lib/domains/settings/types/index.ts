@@ -2,13 +2,17 @@
  * Settings Domain Types
  */
 
+import type { DateStyle, TimeFormat } from '$lib/domains/shared/utils/dateTime';
+
 export interface AppSettings {
   // General settings
   theme: 'light' | 'dark' | 'system';
   language: string;
+  /** 'system' or an IANA zone id such as 'Europe/Paris'. */
   timezone: string;
-  dateFormat: string;
-  timeFormat: '12h' | '24h';
+  /** A preset: 'system' | 'iso' | 'dmy' | 'mdy' | 'long'. */
+  dateFormat: DateStyle;
+  timeFormat: TimeFormat;
 
   // Window settings
   windowState: WindowState;
