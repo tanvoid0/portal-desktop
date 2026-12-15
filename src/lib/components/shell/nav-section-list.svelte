@@ -3,6 +3,7 @@
   import {
     MenuAction as SidebarMenuAction,
     MenuButton as SidebarMenuButton,
+    Menu as SidebarMenu,
     MenuItem as SidebarMenuItem,
     MenuSub,
     MenuSubButton,
@@ -63,7 +64,9 @@
     >
       {section.title}
     </h2>
-    <div class="space-y-1">
+    <!-- A real <ul>: the entries below are <li>, and an <li> with no <ul> parent
+         falls outside Tailwind's list reset and draws a browser-default bullet. -->
+    <SidebarMenu>
       {#each section.items as item}
         {#if item.submenu && item.submenu.length > 0}
           <Collapsible
@@ -71,80 +74,84 @@
             onOpenChange={(open) => handleSubmenuOpenChange(item, open)}
             class="group/collapsible"
           >
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                size="lg"
-                isActive={isSubmenuActive(item, currentPath)}
-                tooltipContent={item.title}
-                tooltipContentProps={sidebarTooltipProps}
-              >
-                {#snippet child({ props })}
-                  <a {...props} href={item.url} onclick={() => expandOnNavigate(item)}>
-                    <NavIcon icon={item.icon} />
-                    <span class="group-data-[collapsible=icon]:hidden">{item.title}</span>
-                    {#if item.badge}
-                      <Badge
-                        variant="secondary"
-                        title={item.badgeTitle}
-                        class="mr-6 ml-auto text-xs group-data-[collapsible=icon]:hidden"
-                      >
-                        {item.badge}
-                      </Badge>
-                    {/if}
-                  </a>
-                {/snippet}
-              </SidebarMenuButton>
-              <CollapsibleTrigger>
-                {#snippet child({ props })}
-                  <SidebarMenuAction {...props} aria-label="Toggle {item.title} submenu">
-                    <ChevronDown
-                      class="transition-transform group-data-[state=open]/collapsible:rotate-180"
-                    />
-                  </SidebarMenuAction>
-                {/snippet}
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <MenuSub>
-                  {#each item.submenu as subItem}
-                    <MenuSubItem>
-                      <MenuSubButton
-                        isActive={isNavItemActive(subItem.url, currentPath)}
-                        href={subItem.url}
-                      >
-                        <NavIcon icon={subItem.icon} />
-                        <span>{subItem.title}</span>
-                      </MenuSubButton>
-                    </MenuSubItem>
-                  {/each}
-                </MenuSub>
-              </CollapsibleContent>
-            </SidebarMenuItem>
+            {#snippet child({ props })}
+              <SidebarMenuItem {...props}>
+                <SidebarMenuButton
+                  size="lg"
+                  isActive={isSubmenuActive(item, currentPath)}
+                  tooltipContent={item.title}
+                  tooltipContentProps={sidebarTooltipProps}
+                >
+                  {#snippet child({ props })}
+                    <a {...props} href={item.url} onclick={() => expandOnNavigate(item)}>
+                      <NavIcon icon={item.icon} />
+                      <span class="group-data-[collapsible=icon]:hidden">{item.title}</span>
+                      {#if item.badge}
+                        <Badge
+                          variant="secondary"
+                          title={item.badgeTitle}
+                          class="mr-6 ml-auto text-xs group-data-[collapsible=icon]:hidden"
+                        >
+                          {item.badge}
+                        </Badge>
+                      {/if}
+                    </a>
+                  {/snippet}
+                </SidebarMenuButton>
+                <CollapsibleTrigger>
+                  {#snippet child({ props })}
+                    <SidebarMenuAction {...props} aria-label="Toggle {item.title} submenu">
+                      <ChevronDown
+                        class="transition-transform group-data-[state=open]/collapsible:rotate-180"
+                      />
+                    </SidebarMenuAction>
+                  {/snippet}
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <MenuSub>
+                    {#each item.submenu as subItem}
+                      <MenuSubItem>
+                        <MenuSubButton
+                          isActive={isNavItemActive(subItem.url, currentPath)}
+                          href={subItem.url}
+                        >
+                          <NavIcon icon={subItem.icon} />
+                          <span>{subItem.title}</span>
+                        </MenuSubButton>
+                      </MenuSubItem>
+                    {/each}
+                  </MenuSub>
+                </CollapsibleContent>
+              </SidebarMenuItem>
+            {/snippet}
           </Collapsible>
         {:else}
-          <SidebarMenuButton
-            size="lg"
-            isActive={isNavItemActive(item.url, currentPath)}
-            tooltipContent={item.title}
-            tooltipContentProps={sidebarTooltipProps}
-          >
-            {#snippet child({ props })}
-              <a {...props} href={item.url}>
-                <NavIcon icon={item.icon} />
-                <span class="group-data-[collapsible=icon]:hidden">{item.title}</span>
-                {#if item.badge}
-                  <Badge
-                    variant="secondary"
-                    title={item.badgeTitle}
-                    class="ml-auto text-xs group-data-[collapsible=icon]:hidden"
-                  >
-                    {item.badge}
-                  </Badge>
-                {/if}
-              </a>
-            {/snippet}
-          </SidebarMenuButton>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              size="lg"
+              isActive={isNavItemActive(item.url, currentPath)}
+              tooltipContent={item.title}
+              tooltipContentProps={sidebarTooltipProps}
+            >
+              {#snippet child({ props })}
+                <a {...props} href={item.url}>
+                  <NavIcon icon={item.icon} />
+                  <span class="group-data-[collapsible=icon]:hidden">{item.title}</span>
+                  {#if item.badge}
+                    <Badge
+                      variant="secondary"
+                      title={item.badgeTitle}
+                      class="ml-auto text-xs group-data-[collapsible=icon]:hidden"
+                    >
+                      {item.badge}
+                    </Badge>
+                  {/if}
+                </a>
+              {/snippet}
+            </SidebarMenuButton>
+          </SidebarMenuItem>
         {/if}
       {/each}
-    </div>
+    </SidebarMenu>
   </div>
 {/each}
