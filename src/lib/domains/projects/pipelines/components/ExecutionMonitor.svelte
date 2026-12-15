@@ -18,6 +18,7 @@
   import Check from '~icons/fa6-solid/check';
   import ArrowsRotate from '~icons/fa6-solid/arrows-rotate';
   import { toast } from '$lib/utils/toast';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import { PageHeader, PageError, PageLoading } from '$lib/components/shell';
   import type { PipelineExecution, StepExecution } from '../types';
   import { executionService } from '../services/executionService';
@@ -295,9 +296,9 @@
   <PageHeader
     title="Pipeline Run"
     description={execution
-      ? `Started ${new Date(execution.startedAt).toLocaleString()}${
+      ? `Started ${formatDateTime(execution.startedAt, { seconds: true })}${
           execution.finishedAt
-            ? ` · Finished ${new Date(execution.finishedAt).toLocaleString()}`
+            ? ` · Finished ${formatDateTime(execution.finishedAt, { seconds: true })}`
             : ''
         }`
       : undefined}

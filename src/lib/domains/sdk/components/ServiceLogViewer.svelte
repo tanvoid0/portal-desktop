@@ -13,6 +13,7 @@
   import { Input } from '$lib/components/ui/input';
   import Select from '$lib/components/ui/select.svelte';
   import { ScrollArea } from '$lib/components/ui/scroll-area';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import Download from '~icons/fa6-solid/download';
   import Trash2 from '~icons/fa6-solid/trash';
   import Search from '~icons/fa6-solid/magnifying-glass';
@@ -274,7 +275,7 @@
               </div>
               <div class="min-w-0 flex-1">
                 <div class="mb-1 text-xs text-muted-foreground">
-                  {new Date(log.timestamp).toLocaleString()}
+                  {formatDateTime(log.timestamp, { seconds: true })}
                 </div>
                 <div class="break-words">{log.message}</div>
               </div>

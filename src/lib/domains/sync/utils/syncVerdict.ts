@@ -1,3 +1,4 @@
+import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
 import type { SyncStatus, SyncVerdict } from '../types';
 
 /** Compare what this machine last synced against the cloud head and local edits since. */
@@ -19,8 +20,7 @@ export function formatBytes(n: number): string {
 }
 
 export function formatAbsolute(iso: string | null): string {
-  if (!iso || Number.isNaN(Date.parse(iso))) return 'unknown';
-  return new Date(iso).toLocaleString();
+  return formatDateTime(iso, { seconds: true }) || 'unknown';
 }
 
 export function formatRelative(iso: string | null, now = Date.now()): string {

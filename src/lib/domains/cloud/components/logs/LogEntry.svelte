@@ -3,6 +3,7 @@
   import { Button } from '$lib/components/ui/button';
   import Copy from '~icons/fa6-solid/copy';
   import { toastActions } from '$lib/domains/shared/stores/toastStore';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import ExpandableText from '$lib/components/shared/ExpandableText.svelte';
   import { getSeverityColor } from '../../utils/logSeverity';
   import LogSeverityBadge from './LogSeverityBadge.svelte';
@@ -58,12 +59,9 @@
     };
   });
 
+  /** Text that is not a date is shown as written. */
   function formatTimestamp(timestamp: string): string {
-    try {
-      return new Date(timestamp).toLocaleString();
-    } catch {
-      return timestamp;
-    }
+    return formatDateTime(timestamp, { seconds: true }) || timestamp;
   }
 
   async function copyToClipboard(text: string) {

@@ -63,10 +63,6 @@ export function topProcesses(processes: ProcessLoad[], by: ProcessSort, limit = 
     .slice(0, limit);
 }
 
-export function fmtDate(unixSecs: number): string {
-  return new Date(unixSecs * 1000).toLocaleString();
-}
-
 export function fmtDuration(ms: number): string {
   if (ms < 1000) return '<1s';
   const s = Math.round(ms / 1000);

@@ -9,6 +9,7 @@
   import XCircle from '~icons/fa6-solid/circle-xmark';
   import Clock from '~icons/fa6-solid/clock';
   import Loader2 from '~icons/fa6-solid/spinner';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
 
   interface Props {
     executionId: string;
@@ -127,13 +128,13 @@
 
       {#if execution.started_at}
         <div class="mt-2 text-xs text-muted-foreground">
-          Started: {new Date(execution.started_at).toLocaleString()}
+          Started: {formatDateTime(execution.started_at, { seconds: true })}
         </div>
       {/if}
 
       {#if execution.finished_at}
         <div class="mt-1 text-xs text-muted-foreground">
-          Finished: {new Date(execution.finished_at).toLocaleString()}
+          Finished: {formatDateTime(execution.finished_at, { seconds: true })}
         </div>
       {/if}
     </CardContent>

@@ -5,6 +5,8 @@
   import { Badge } from '$lib/components/ui/badge';
   import { taskActions } from '../stores/taskStore';
   import { toastActions } from '$lib/utils/toast';
+  import { dateTimePrefs } from '$lib/domains/shared/state/dateTimePrefs.svelte';
+  import { formatDate, formatDateWith } from '$lib/domains/shared/utils/dateTime';
   import { taskStatusLabel, type Task } from '../types';
   import { getStatusBadgeColor } from '../utils/taskDisplay';
 
@@ -18,14 +20,27 @@
 
   let { tasks, onSelect, projectLabel, onProjectClick }: Props = $props();
 
-  const monthFmt = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric' });
-  const dayFmt = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' });
+  const monthFmt = new Intl.DateTimeFormat('en', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+
+  /** `2026-12`: the month a task falls in under the timezone Settings picks, so a heading and the date on its rows agree. */
+  function monthKey(date: Date): string {
+    return formatDateWith({ ...dateTimePrefs.current, dateFormat: 'iso' }, date).slice(0, 7);
+  }
+
+  function monthLabel(key: string): string {
+    const [year, month] = key.split('-').map(Number);
+    return month ? monthFmt.format(new Date(Date.UTC(year, month - 1, 1))) : 'Unknown date';
+  }
 
   // `tasks` arrives newest-first, so insertion order keeps months newest-first too.
   const groups = $derived.by(() => {
     const map = new Map<string, Task[]>();
     for (const t of tasks) {
-      const key = monthFmt.format(t.completedAt ?? t.updatedAt);
+      const key = monthKey(t.completedAt ?? t.updatedAt);
       map.set(key, [...(map.get(key) ?? []), t]);
     }
     return [...map.entries()];
@@ -48,10 +63,10 @@
 </script>
 
 <div class="space-y-6">
-  {#each groups as [month, items] (month)}
+  {#each groups as [key, items] (key)}
     <section class="space-y-2">
       <h3 class="text-sm font-semibold text-muted-foreground">
-        {month} <span class="font-normal">({items.length})</span>
+        {monthLabel(key)} <span class="font-normal">({items.length})</span>
       </h3>
       <Card class="gap-0 py-0">
         <CardContent class="divide-y divide-border p-0">
@@ -82,8 +97,8 @@
                 </Badge>
               {/if}
               <Badge class={getStatusBadgeColor(task.status)}>{taskStatusLabel(task.status)}</Badge>
-              <span class="w-14 shrink-0 text-right text-xs text-muted-foreground">
-                {dayFmt.format(task.completedAt ?? task.updatedAt)}
+              <span class="w-24 shrink-0 text-right text-xs text-muted-foreground">
+                {formatDate(task.completedAt ?? task.updatedAt)}
               </span>
               <Button variant="outline" size="sm" class="shrink-0" onclick={() => restore(task)}>
                 <FaRotateLeft class="mr-1 h-3 w-3" />

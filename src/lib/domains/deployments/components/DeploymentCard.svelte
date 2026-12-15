@@ -15,6 +15,7 @@
   import { host } from '$lib/host';
   import ContextMenuList from '$lib/components/menu/ContextMenuList.svelte';
   import { copyText } from '$lib/domains/shared/utils/clipboard';
+  import { formatDate } from '$lib/domains/shared/utils/dateTime';
   import { buildDeploymentMenu } from '../utils/deploymentMenu';
 
   interface Props {
@@ -154,7 +155,7 @@
           {/if}
           <div class="flex items-center justify-between">
             <span class="text-sm text-muted-foreground">Created:</span>
-            <span class="text-sm">{new Date(deployment.createdAt).toLocaleDateString()}</span>
+            <span class="text-sm">{formatDate(deployment.createdAt)}</span>
           </div>
         </div>
 

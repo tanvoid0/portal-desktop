@@ -2,6 +2,7 @@
   import { Badge } from '$lib/components/ui/badge';
   import { Card, CardContent } from '$lib/components/ui/card';
   import type { DiscoveryChange } from '$lib/domains/projects/generated/DiscoveryChange';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
 
   interface Props {
     changes: DiscoveryChange[];
@@ -27,7 +28,7 @@
           <!-- Same id, new folder: the old absolute path is the whole story. -->
           <span class="truncate font-mono text-xs text-muted-foreground">was {c.detail}</span>
         {/if}
-        <span class="text-xs text-muted-foreground">{new Date(c.at).toLocaleString()}</span>
+        <span class="text-xs text-muted-foreground">{formatDateTime(c.at, { seconds: true })}</span>
       </div>
     {:else}
       <p class="py-8 text-center text-sm text-muted-foreground">

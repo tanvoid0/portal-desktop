@@ -5,6 +5,7 @@
   import GitHubError from './GitHubError.svelte';
   import { PageEmpty, PageLoading } from '$lib/components/shell';
   import { createGitHubWorkflowRunsQuery, type GitHubWorkflowRun } from '$lib/domains/github';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import {
     formatWorkflowDuration,
     getWorkflowDisplayStatus,
@@ -128,7 +129,7 @@
               {formatWorkflowDuration(run.runStartedAt, run.updatedAt)}
             </span>
             {#if run.createdAt}
-              <span>{new Date(run.createdAt).toLocaleString()}</span>
+              <span>{formatDateTime(run.createdAt, { seconds: true })}</span>
             {/if}
           </div>
         </Button>

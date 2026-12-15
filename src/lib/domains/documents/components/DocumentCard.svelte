@@ -10,6 +10,7 @@
   } from '$lib/components/ui/card';
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
+  import { formatDate } from '$lib/domains/shared/utils/dateTime';
   import type { Document } from '../types';
 
   interface Props {
@@ -65,7 +66,7 @@
         </div>
         <div class="flex items-center gap-2 text-xs text-muted-foreground">
           <FaClock class="h-3 w-3" />
-          {new Date(document.updatedAt).toLocaleDateString()}
+          {formatDate(document.updatedAt)}
         </div>
       </div>
       {#if onDelete}

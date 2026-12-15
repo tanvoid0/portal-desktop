@@ -4,6 +4,7 @@
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
   import Network from '~icons/fa6-solid/network-wired';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import Loading from '$lib/components/ui/loading.svelte';
   import type { PortForwardInfo } from '$lib/domains/cloud/providers/gcp/GCPTypes';
 
@@ -46,7 +47,7 @@
                 localhost:{forward.local_port} → {forward.pod_name}:{forward.remote_port}
               </p>
               <p class="mt-1 text-xs text-muted-foreground">
-                Started: {new Date(forward.created_at).toLocaleString()}
+                Started: {formatDateTime(forward.created_at, { seconds: true })}
               </p>
             </div>
             <Button variant="destructive" size="sm" onclick={() => onStop(forward.id)}>Stop</Button>

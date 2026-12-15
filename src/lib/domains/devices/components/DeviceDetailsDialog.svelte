@@ -7,6 +7,7 @@
   import CapabilityChecklist from './CapabilityChecklist.svelte';
   import { setDeviceLifetime, updateDeviceCapabilities } from '../api/deviceApi';
   import { toast } from '$lib/utils/toast';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import { sameCapabilities } from '../utils/duplicateDevices';
   import type { ApprovalType, CapabilityInfo, DeviceSummary } from '../types';
   import Loader2 from '~icons/fa6-solid/spinner';
@@ -51,8 +52,8 @@
     if (!device.expires_at) return 'Access does not expire';
     const at = new Date(device.expires_at);
     return expired
-      ? `Expired ${at.toLocaleString()} — pick a lifetime below to restore access`
-      : `Expires ${at.toLocaleString()}`;
+      ? `Expired ${formatDateTime(at, { seconds: true })} — pick a lifetime below to restore access`
+      : `Expires ${formatDateTime(at, { seconds: true })}`;
   });
 
   const canEditLifetime = $derived(device.approved && EDITABLE.has(device.approval_type));

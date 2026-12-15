@@ -11,6 +11,7 @@
   import { Badge } from '$lib/components/ui/badge';
   import { Progress } from '$lib/components/ui/progress';
   import { Button } from '$lib/components/ui/button';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import HeartOff from '~icons/fa6-solid/heart-crack';
   import MemoryStick from '~icons/fa6-solid/memory';
   import Cpu from '~icons/fa6-solid/microchip';
@@ -218,7 +219,7 @@
     <!-- Last Check Time -->
     {#if lastUpdate}
       <div class="text-xs text-muted-foreground">
-        Last checked: {new Date(lastUpdate).toLocaleString()}
+        Last checked: {formatDateTime(lastUpdate, { seconds: true })}
       </div>
     {/if}
 

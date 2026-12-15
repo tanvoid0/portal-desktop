@@ -12,6 +12,7 @@
   import ContextMenuList from '$lib/components/menu/ContextMenuList.svelte';
   import type { MenuItem } from '$lib/components/menu/types';
   import { copyText } from '$lib/domains/shared/utils/clipboard';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import ArrowLeft from '~icons/fa6-solid/arrow-left';
   import ChevronUp from '~icons/fa6-solid/chevron-up';
   import ChevronDown from '~icons/fa6-solid/chevron-down';
@@ -142,7 +143,7 @@
               class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 px-3 text-sm sm:grid-cols-[auto_1fr_auto_1fr]"
             >
               <dt class="text-muted-foreground">Time</dt>
-              <dd>{new Date(entry.ts).toLocaleString()}</dd>
+              <dd>{formatDateTime(entry.ts, { seconds: true })}</dd>
               <dt class="text-muted-foreground">UTC</dt>
               <dd class="font-mono text-xs break-all">{entry.ts}</dd>
               <dt class="text-muted-foreground">Source</dt>

@@ -10,6 +10,7 @@
   import Trash2 from '~icons/fa6-solid/trash';
   import Cpu from '~icons/fa6-solid/microchip';
   import MemoryStick from '~icons/fa6-solid/memory';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
 
   interface Props {
     container: DockerContainer;
@@ -91,20 +92,11 @@
             </span>
           </div>
           {#if container.createdAt}
-            {@const createdDate =
-              container.createdAt instanceof Date
-                ? container.createdAt
-                : new Date(container.createdAt)}
-            {#if !isNaN(createdDate.getTime())}
+            {@const created = formatDateTime(container.createdAt)}
+            {#if created}
               <div class="col-span-2 flex items-center gap-2">
                 <span class="shrink-0 font-medium text-foreground/70">Created</span>
-                <span class="text-xs">
-                  {createdDate.toLocaleDateString()}
-                  {createdDate.toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
+                <span class="text-xs">{created}</span>
               </div>
             {/if}
           {/if}

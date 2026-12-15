@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SYSTEM_DATE_TIME_PREFS, type DateTimePrefs } from '$lib/domains/shared/utils/dateTime';
+import { setDateTimePrefs } from '$lib/domains/shared/state/dateTimePrefs.svelte';
 import type { LogRecord } from '../types';
-import { filterLogs, formatLogLine, splitMessage, type LogFilter } from './logLines';
+import { filterLogs, formatClock, formatLogLine, splitMessage, type LogFilter } from './logLines';
 
 const entry = (seq: number, over: Partial<LogRecord>): LogRecord => ({
   seq,
@@ -70,5 +72,30 @@ describe('formatLogLine', () => {
     expect(formatLogLine(entries[1])).toBe(
       '2026-12-01T05:50:00.123Z WARN  backend/rpc: rpc failed'
     );
+  });
+});
+
+describe('formatClock', () => {
+  afterEach(() => setDateTimePrefs({ ...SYSTEM_DATE_TIME_PREFS }));
+
+  const at = (over: Partial<DateTimePrefs>) => {
+    setDateTimePrefs({ ...SYSTEM_DATE_TIME_PREFS, timezone: 'UTC', ...over });
+    return formatClock('2026-12-04T21:10:05.007Z');
+  };
+
+  it('puts the milliseconds after the seconds in a 24-hour clock', () => {
+    expect(at({ timeFormat: '24h' })).toBe('21:10:05.007');
+  });
+
+  it('keeps the AM/PM marker last in a 12-hour clock', () => {
+    expect(at({ timeFormat: '12h' })).toBe('9:10:05.007 PM');
+  });
+
+  it('follows the timezone setting', () => {
+    expect(at({ timeFormat: '24h', timezone: 'Asia/Tokyo' })).toBe('06:10:05.007');
+  });
+
+  it('is empty for a time that is not one', () => {
+    expect(formatClock('not a time')).toBe('');
   });
 });

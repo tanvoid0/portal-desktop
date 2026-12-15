@@ -5,6 +5,7 @@
   import { Badge } from '$lib/components/ui/badge';
   import Icon from '@iconify/svelte';
   import MarkdownView from '$lib/components/ui/markdown-view.svelte';
+  import { formatDate } from '$lib/domains/shared/utils/dateTime';
   import {
     getTaskStatusColor,
     getStatusBadgeColor,
@@ -67,7 +68,7 @@
     <TaskDetailField label="Due Date">
       <div class="mt-1 flex items-center gap-2">
         <FaCalendar class="h-4 w-4 text-muted-foreground" />
-        <span class="text-sm">{new Date(task.dueDate).toLocaleDateString()}</span>
+        <span class="text-sm">{formatDate(task.dueDate)}</span>
       </div>
     </TaskDetailField>
   {/if}

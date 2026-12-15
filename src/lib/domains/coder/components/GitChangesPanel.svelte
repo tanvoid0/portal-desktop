@@ -8,6 +8,7 @@
   import RefreshCw from '~icons/fa6-solid/rotate';
   import RotateLeft from '~icons/fa6-solid/rotate-left';
   import { queryKeys } from '$lib/domains/shared/query/keys';
+  import { formatTime } from '$lib/domains/shared/utils/dateTime';
   import { threadStore } from '$lib/domains/threads/state/threadStore.svelte';
   import { confirmAction } from '$lib/utils/confirm';
   import { toast } from '$lib/utils/toast';
@@ -35,7 +36,7 @@
       .reverse()
       .map((c) => ({
         value: String(c.turn),
-        label: `Turn ${c.turn}, ${new Date(c.at).toLocaleTimeString([], { timeStyle: 'short' })}`,
+        label: `Turn ${c.turn}, ${formatTime(c.at)}`,
       })),
     { value: 'uncommitted', label: 'Uncommitted' },
     { value: 'base', label: 'vs base branch' },

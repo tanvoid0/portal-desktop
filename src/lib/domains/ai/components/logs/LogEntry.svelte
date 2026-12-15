@@ -8,6 +8,7 @@
   } from '$lib/components/ui/collapsible';
   import ChevronUp from '~icons/fa6-solid/chevron-up';
   import ChevronDown from '~icons/fa6-solid/chevron-down';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import type { AILog } from '../../types/index.js';
 
   interface Props {
@@ -42,7 +43,7 @@
             </Badge>
             <Badge variant="outline">{log.provider}</Badge>
             <span class="text-sm text-muted-foreground">
-              {new Date(log.timestamp).toLocaleString()}
+              {formatDateTime(log.timestamp, { seconds: true })}
             </span>
           </div>
           {#if isOpen}

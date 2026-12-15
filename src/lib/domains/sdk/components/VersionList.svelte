@@ -16,6 +16,7 @@
   import { Button } from '$lib/components/ui/button';
   import { Progress } from '$lib/components/ui/progress';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
+  import { formatDate } from '$lib/domains/shared/utils/dateTime';
   import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
   import Download from '~icons/fa6-solid/download';
   import Trash2 from '~icons/fa6-solid/trash';
@@ -210,7 +211,7 @@
                   </div>
                   {#if version.releaseDate}
                     <div class="mt-1 text-xs text-muted-foreground">
-                      Released: {new Date(version.releaseDate).toLocaleDateString()}
+                      Released: {formatDate(version.releaseDate)}
                     </div>
                   {/if}
                   {#if version.error}
@@ -284,7 +285,7 @@
                   </div>
                   {#if version.releaseDate}
                     <div class="mt-1 text-xs text-muted-foreground">
-                      Released: {new Date(version.releaseDate).toLocaleDateString()}
+                      Released: {formatDate(version.releaseDate)}
                     </div>
                   {/if}
                   {#if version.error}

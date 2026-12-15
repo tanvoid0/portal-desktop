@@ -5,6 +5,7 @@
   import { Badge } from '$lib/components/ui/badge';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { PageHeader, PageLoading, PageEmpty } from '$lib/components/shell';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import {
     createGitHubLinkedRepositoriesQuery,
     createGitHubRepositoriesQuery,
@@ -126,7 +127,7 @@
               </div>
               <div class="flex items-center justify-between">
                 <div class="text-xs text-muted-foreground">
-                  Updated {repo.updatedAt ? new Date(repo.updatedAt).toLocaleString() : 'recently'}
+                  Updated {formatDateTime(repo.updatedAt, { seconds: true }) || 'recently'}
                 </div>
                 <a
                   href={repo.htmlUrl}

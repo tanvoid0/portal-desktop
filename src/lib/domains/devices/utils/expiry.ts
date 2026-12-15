@@ -1,7 +1,7 @@
 import { formatRelativeTime } from '$lib/domains/shared/utils';
 
 /** "in 3d" / "3d ago" — one relative form for both directions; pair with an
- * absolute `title` (`date.toLocaleString()`). */
+ * absolute `title` (`formatDateTimeFull(date)`). */
 export function relativeExpiry(date: Date): string {
   const ms = date.getTime() - Date.now();
   if (ms <= 0) return formatRelativeTime(date);

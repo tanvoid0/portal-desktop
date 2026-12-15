@@ -5,6 +5,7 @@
 <script lang="ts">
   import { credentialService } from '../services/credentialService';
   import { logger } from '$lib/domains/shared';
+  import { formatDate } from '$lib/domains/shared/utils/dateTime';
   import { toast } from '$lib/utils/toast';
   import type { Credential, CredentialType } from '../types';
   import {
@@ -126,14 +127,6 @@
 
   function getTypeColor(type: CredentialType): string {
     return credentialService.getCredentialTypeColor(type);
-  }
-
-  function formatDate(date: Date): string {
-    return new Intl.DateTimeFormat('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    }).format(date);
   }
 
   function isExpired(): boolean {

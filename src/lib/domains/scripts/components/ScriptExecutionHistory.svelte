@@ -5,6 +5,7 @@
   import { Button } from '$lib/components/ui/button';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import RefreshCw from '~icons/fa6-solid/rotate';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import { scriptExecutionService, type ScriptExecutionInfo } from '../services';
   import { getStatusIcon, getStatusColor, formatDuration } from '../utils/executionStatus';
 
@@ -60,7 +61,7 @@
                 <span class="text-sm font-medium">{execution.status}</span>
               </div>
               <span class="text-xs text-muted-foreground">
-                {new Date(execution.startedAt).toLocaleString()}
+                {formatDateTime(execution.startedAt, { seconds: true })}
               </span>
             </div>
             {#if execution.finishedAt}

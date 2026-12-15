@@ -34,6 +34,7 @@
   import { copyRunText, deleteRun, isActive, rerun, stopRun } from '../runActions';
   import { runRequester } from '../runOutput';
   import { runDisplayStatus } from '../runStatus';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
 
   interface Props {
     executions: RunSummary[];
@@ -213,7 +214,7 @@
               <span class="truncate text-sm font-medium">{execution.title}</span>
             </div>
             <span class="text-xs text-muted-foreground">
-              {new Date(execution.startedAt).toLocaleString()}
+              {formatDateTime(execution.startedAt, { seconds: true })}
             </span>
           </div>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">

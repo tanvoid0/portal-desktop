@@ -1,3 +1,4 @@
+import { formatTime } from '$lib/domains/shared/utils/dateTime';
 import type { LogLevelName, LogRecord, LogSource } from '../types';
 
 export interface LogFilter {
@@ -60,10 +61,14 @@ export function splitMessage(message: string): LogMessageParts {
   return { text, stack, data: null };
 }
 
-/** `HH:MM:SS.mmm` in local time. */
+/**
+ * The time of a line as Settings > General shows it (`21:10:05.123`, or `9:10:05.123 PM`). The
+ * date helper has no milliseconds, so they go in right after the seconds; a zone never changes them.
+ */
 export function formatClock(ts: string): string {
-  const d = new Date(ts);
-  const two = (n: number) => String(n).padStart(2, '0');
-  const ms = String(d.getMilliseconds()).padStart(3, '0');
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${ms}`;
+  const time = formatTime(ts, { seconds: true });
+  if (!time) return '';
+  const ms = String(new Date(ts).getUTCMilliseconds()).padStart(3, '0');
+  const withMs = time.replace(/\d{2}(?!.*\d)/, (seconds) => `${seconds}.${ms}`);
+  return withMs === time ? `${time}.${ms}` : withMs;
 }

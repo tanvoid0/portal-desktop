@@ -8,6 +8,7 @@
   import { confirmAction } from '$lib/utils/confirm';
   import { toast } from '$lib/utils/toast';
   import { formatRelativeTime } from '$lib/domains/shared/utils';
+  import { formatDateTimeFull } from '$lib/domains/shared/utils/dateTime';
   import { relativeExpiry } from '../utils/expiry';
   import { devicesUi } from '../state/devicesUi.svelte';
   import type { CapabilityInfo, DeviceSummary } from '../types';
@@ -135,7 +136,7 @@
       <span class="shrink-0 text-xs text-muted-foreground">{lastSeenLabel}</span>
       {#if expiryLabel}
         <span
-          title={expiresAt?.toLocaleString()}
+          title={formatDateTimeFull(expiresAt)}
           class="shrink-0 text-xs {expired || expiringSoon
             ? 'font-medium text-destructive'
             : 'text-muted-foreground'}"

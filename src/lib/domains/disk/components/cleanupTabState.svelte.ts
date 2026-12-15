@@ -10,7 +10,8 @@ import type {
   VerificationResult,
   VerifyProgress,
 } from '../types';
-import { buildTree, flattenTree, folderPaths, fmtBytes, fmtDate, verdictMap } from '../utils';
+import { buildTree, flattenTree, folderPaths, fmtBytes, verdictMap } from '../utils';
+import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
 import { confirmAction } from '$lib/utils/confirm';
 import { backgroundJobs } from '$lib/domains/shared/jobs/backgroundJobs.svelte';
 
@@ -121,8 +122,8 @@ class CleanupTabState {
     this.selected = new Set();
     this.status =
       cached.status === 'partial'
-        ? `Loaded interrupted scan from ${fmtDate(cached.ts)} — partial results. Resume for a full scan.`
-        : `Loaded cached scan from ${fmtDate(cached.ts)} — rescan for fresh results.`;
+        ? `Loaded interrupted scan from ${formatDateTime(cached.ts * 1000)} — partial results. Resume for a full scan.`
+        : `Loaded cached scan from ${formatDateTime(cached.ts * 1000)} — rescan for fresh results.`;
   };
 
   discardCached = async () => {

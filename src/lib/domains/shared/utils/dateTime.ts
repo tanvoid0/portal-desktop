@@ -42,11 +42,12 @@ export interface TimeOptions {
 // -- Reading stored settings ---------------------------------------------------------------------
 
 /**
- * Settings written before these preferences did anything hold free text (`%Y-%m-%d`,
- * `YYYY-MM-DD`). Those two spellings are what the old build stored by default and the new pickers
- * cannot write, so next to one of them `UTC` and `24h` are the unset defaults, not choices: they
- * were never applied, and honouring them now would shift every timestamp for people who never
- * picked them. Any other timezone or `12h` is kept. An unknown date format becomes `system`.
+ * Settings written before these preferences did anything hold a free-text date pattern
+ * (`%Y-%m-%d` by default, or whatever the user typed, such as `DD/MM/YYYY`, or nothing). The new
+ * pickers only ever write one of `DATE_STYLES`, so any other value means the old build wrote
+ * the settings, and next to it `UTC` and `24h` are the stored defaults, not choices: they were
+ * never applied, and honouring them now would shift every timestamp for people who never picked
+ * them. Any other timezone or `12h` is kept. An unknown date format becomes `system`.
  */
 export function normalizeDateTimePrefs(
   raw: { timezone?: unknown; dateFormat?: unknown; timeFormat?: unknown } | null | undefined
@@ -56,7 +57,7 @@ export function normalizeDateTimePrefs(
   const dateFormat = raw?.dateFormat;
   const timeFormat = raw?.timeFormat;
 
-  const legacy = dateFormat === '%Y-%m-%d' || dateFormat === 'YYYY-MM-DD';
+  const legacy = !DATE_STYLES.some((style) => style === dateFormat);
 
   return {
     timezone: legacy && timezone === 'UTC' ? 'system' : timezone,

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fmtBytes } from '$lib/domains/disk/utils';
   import type { DiscoveredProject } from '$lib/domains/projects/generated/DiscoveredProject';
+  import { formatDate } from '$lib/domains/shared/utils/dateTime';
   import AuditStatusBadge from './AuditStatusBadge.svelte';
 
   interface Props {
@@ -25,7 +26,7 @@
       <dt class="text-muted-foreground">Last commit</dt>
       <dd>
         {focused.git.lastCommit
-          ? new Date(focused.git.lastCommit).toLocaleDateString()
+          ? formatDate(focused.git.lastCommit)
           : focused.git.repos
             ? 'no commits'
             : 'not a repo'}

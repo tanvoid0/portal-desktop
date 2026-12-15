@@ -10,6 +10,7 @@
   import { openInExplorer } from '$lib/domains/projects/utils/launch';
   import { toast } from '$lib/utils/toast';
   import { formatRelativeTime } from '$lib/domains/shared/utils';
+  import { formatDateTimeFull } from '$lib/domains/shared/utils/dateTime';
   import { isMobileShell } from '$lib/host';
   import type { FactKind, InboxItem } from '../state/notificationInbox.svelte';
   import Robot from '~icons/fa6-solid/robot';
@@ -120,7 +121,7 @@
         <time
           class="flex items-center gap-1 text-xs text-muted-foreground"
           datetime={new Date(item.at).toISOString()}
-          title={new Date(item.at).toLocaleString()}
+          title={formatDateTimeFull(item.at)}
         >
           <Clock class="h-3 w-3" aria-hidden="true" />
           {formatRelativeTime(new Date(item.at))}

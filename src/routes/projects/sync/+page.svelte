@@ -24,6 +24,7 @@
   import CircleXmark from '~icons/fa6-solid/circle-xmark';
   import Sparkles from '~icons/fa6-solid/wand-magic-sparkles';
   import { confirmAction } from '$lib/utils/confirm';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import { breadcrumbActions } from '$lib/domains/shared/stores/breadcrumbStore';
   import { vaultGate } from '$lib/domains/credentials';
   import { createSyncStatusQuery } from '$lib/domains/sync/queries/syncQueries';
@@ -260,7 +261,7 @@
     {#if syncAll.report}
       {@const report = syncAll.report}
       <div class="space-y-1 text-xs text-muted-foreground">
-        <p>Last sync: {new Date(report.finishedAt).toLocaleString()}</p>
+        <p>Last sync: {formatDateTime(report.finishedAt, { seconds: true })}</p>
         {#if report.cancelled}<p>Cancelled before every project was synced.</p>{/if}
         {#if report.envNote}<p>Env: {report.envNote}</p>{/if}
         <p>

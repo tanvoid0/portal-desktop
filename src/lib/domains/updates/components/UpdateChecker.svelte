@@ -34,6 +34,7 @@
   } from '../services/updateService';
   import { toast } from '$lib/utils/toast';
   import { logger } from '$lib/domains/shared';
+  import { formatDate } from '$lib/domains/shared/utils/dateTime';
   import { settingsService } from '$lib/domains/settings/services/settingsService';
   import type { UpdateSettings } from '$lib/domains/settings/types';
   import { saveUpdatePrefs } from '../services/startupUpdate';
@@ -252,7 +253,7 @@
                 </p>
                 {#if updateInfo.date}
                   <p class="text-sm text-muted-foreground">
-                    Released: {new Date(updateInfo.date).toLocaleDateString()}
+                    Released: {formatDate(updateInfo.date)}
                   </p>
                 {/if}
                 {#if updateInfo.body}

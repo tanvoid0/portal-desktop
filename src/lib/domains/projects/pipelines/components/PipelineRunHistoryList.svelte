@@ -11,6 +11,7 @@
   import { PageEmpty, PageLoading } from '$lib/components/shell';
   import type { PipelineExecutionListItem } from '../types';
   import { runDisplayStatus } from '$lib/domains/actions/runStatus';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import {
     formatExecutionDuration,
     getExecutionStatusBadgeVariant,
@@ -109,7 +110,7 @@
                 {/if}
               </div>
               <span class="text-xs text-muted-foreground">
-                {execution.startedAt.toLocaleString()}
+                {formatDateTime(execution.startedAt, { seconds: true })}
               </span>
             </div>
 

@@ -17,6 +17,7 @@
   import Palette from '~icons/fa6-solid/palette';
   import Download from '~icons/fa6-solid/download';
   import RotateCcw from '~icons/fa6-solid/rotate-left';
+  import { formatDate } from '$lib/domains/shared/utils/dateTime';
   import type { ThemeSettings, CustomTheme } from '../types';
 
   interface Props {
@@ -304,7 +305,7 @@
                   </p>
                 {/if}
                 <p class="mt-1 text-xs text-muted-foreground">
-                  Created: {new Date(theme.createdAt).toLocaleDateString()}
+                  Created: {formatDate(theme.createdAt)}
                 </p>
               </div>
               <div class="flex gap-2">

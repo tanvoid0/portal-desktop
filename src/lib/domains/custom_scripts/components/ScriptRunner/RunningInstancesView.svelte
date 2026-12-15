@@ -12,6 +12,7 @@
   import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
   import Square from '~icons/fa6-solid/square';
   import X from '~icons/fa6-solid/xmark';
+  import { formatTime } from '$lib/domains/shared/utils/dateTime';
   import { useRunningScripts, type RunningScript } from '../../hooks/useRunningScripts';
   import { TerminalService, type TerminalOutput } from '$lib/domains/terminal';
 
@@ -136,7 +137,7 @@
               <TabsTrigger value={instance.id}>
                 Instance {runningInstances.indexOf(instance) + 1}
                 <Badge variant="outline" class="ml-2">
-                  {new Date(instance.startTime).toLocaleTimeString()}
+                  {formatTime(instance.startTime, { seconds: true })}
                 </Badge>
               </TabsTrigger>
             {/each}

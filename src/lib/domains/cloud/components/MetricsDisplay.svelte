@@ -2,6 +2,7 @@
 <script lang="ts">
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import Progress from '$lib/components/ui/progress/progress.svelte';
+  import { formatTime } from '$lib/domains/shared/utils/dateTime';
 
   export interface Metrics {
     cpu_usage?: number | null;
@@ -117,7 +118,7 @@
       {#if showDetails && metrics.timestamp}
         <div class="divider-edge-t divider-edge-full pt-2">
           <p class="text-xs text-muted-foreground">
-            Last updated: {new Date(metrics.timestamp).toLocaleTimeString()}
+            Last updated: {formatTime(metrics.timestamp, { seconds: true })}
           </p>
         </div>
       {/if}

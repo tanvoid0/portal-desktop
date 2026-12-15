@@ -21,6 +21,7 @@
     type CleanupPreview,
   } from '$lib/domains/learning';
   import { logger } from '$lib/domains/shared/services/logger';
+  import { formatTime } from '$lib/domains/shared/utils/dateTime';
   import { toast } from '$lib/utils/toast';
   import { warnAndUse } from '$lib/utils/failureToasts';
   import { getErrorMessage } from '$lib/utils/errorMessage';
@@ -319,7 +320,7 @@
 
     {#if lastUpdate}
       <div class="text-xs text-muted-foreground">
-        Last updated: {lastUpdate.toLocaleTimeString()}
+        Last updated: {formatTime(lastUpdate, { seconds: true })}
       </div>
     {/if}
   </SettingsSection>

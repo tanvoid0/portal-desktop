@@ -11,6 +11,7 @@
   import * as Dialog from '$lib/components/ui/dialog';
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
+  import { formatDateTime, formatTime } from '$lib/domains/shared/utils/dateTime';
 
   interface Props {
     tabId: string;
@@ -36,10 +37,6 @@
   const averageDuration = $derived(calculateAverageDuration(tabHistory));
   // Looked up by id on every change, so an open dialog follows its command (running, then ended).
   const selectedEntry = $derived(tabHistory.find((entry) => entry.id === selectedId) ?? null);
-
-  function formatTimestamp(date: Date): string {
-    return date.toLocaleTimeString();
-  }
 
   function showEntryDetails(entry: CommandHistoryEntry) {
     selectedId = entry.id;
@@ -119,7 +116,7 @@
             <span
               class="shrink-0 pt-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
             >
-              {formatTimestamp(entry.timestamp)}
+              {formatTime(entry.timestamp, { seconds: true })}
             </span>
           </div>
 
@@ -163,7 +160,9 @@
         <div class="grid grid-cols-2 gap-4 text-sm">
           <div>
             <span class="text-muted-foreground">Timestamp:</span>
-            <span class="ml-2 text-foreground">{selectedEntry.timestamp.toLocaleString()}</span>
+            <span class="ml-2 text-foreground"
+              >{formatDateTime(selectedEntry.timestamp, { seconds: true })}</span
+            >
           </div>
           <div>
             <span class="text-muted-foreground">Status:</span>

@@ -29,6 +29,7 @@
   import { queryClient, queryKeys } from '$lib/domains/shared/query';
   import { projectService } from '$lib/domains/projects';
   import { logger } from '$lib/domains/shared/services/logger';
+  import { formatDateTimeFull } from '$lib/domains/shared/utils/dateTime';
   import { toast } from '$lib/utils/toast';
   import type { Project } from '$lib/domains/projects/types';
   import {
@@ -379,7 +380,7 @@
               {@const last = lastRuns[row.kind]!}
               <p
                 class="text-xs text-muted-foreground"
-                title="Started {new Date(last.startedAt).toLocaleString()}"
+                title="Started {formatDateTimeFull(last.startedAt)}"
               >
                 Last run: {runStatusWord(last)}, {formatExecutionDuration(
                   last.startedAt,

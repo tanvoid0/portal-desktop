@@ -1,7 +1,8 @@
 <script lang="ts">
   import { invoke } from '$lib/backend';
   import type { AuditEntry } from '../types';
-  import { fmtBytes, fmtDate } from '../utils';
+  import { fmtBytes } from '../utils';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import StatTiles from './shared/StatTiles.svelte';
   import { Card } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
@@ -93,7 +94,9 @@
     <TableBody>
       {#each entries as e (e.id)}
         <TableRow>
-          <TableCell class="whitespace-nowrap text-muted-foreground">{fmtDate(e.ts)}</TableCell>
+          <TableCell class="whitespace-nowrap text-muted-foreground"
+            >{formatDateTime(e.ts * 1000)}</TableCell
+          >
           <TableCell class="font-mono text-xs break-all">{e.path}</TableCell>
           <TableCell class="text-muted-foreground">{e.kind}</TableCell>
           <TableCell class="text-right whitespace-nowrap">{fmtBytes(e.sizeBytes)}</TableCell>

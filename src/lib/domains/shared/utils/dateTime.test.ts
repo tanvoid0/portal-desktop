@@ -205,6 +205,18 @@ describe('normalizeDateTimePrefs', () => {
     ).toEqual({ timezone: 'Europe/Paris', dateFormat: 'system', timeFormat: '12h' });
   });
 
+  it('treats UTC and 24h as defaults next to any free-text or missing date pattern', () => {
+    const system = { timezone: 'system', dateFormat: 'system', timeFormat: 'system' };
+    // Typed their own pattern in the old date field and changed nothing else.
+    expect(
+      normalizeDateTimePrefs({ timezone: 'UTC', dateFormat: 'DD/MM/YYYY', timeFormat: '24h' })
+    ).toEqual(system);
+    expect(normalizeDateTimePrefs({ timezone: 'UTC', dateFormat: '', timeFormat: '24h' })).toEqual(
+      system
+    );
+    expect(normalizeDateTimePrefs({ timezone: 'UTC', timeFormat: '24h' })).toEqual(system);
+  });
+
   it('keeps a real UTC choice made with the new presets', () => {
     expect(
       normalizeDateTimePrefs({ timezone: 'UTC', dateFormat: 'iso', timeFormat: '24h' })

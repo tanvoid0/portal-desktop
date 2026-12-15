@@ -3,7 +3,8 @@
   import { warnAndUse } from '$lib/utils/failureToasts';
   import { toast } from '$lib/utils/toast';
   import type { AuditEntry, DiskUsage, Location } from '../types';
-  import { fmtBytes, fmtDate, DISK_DRIVE_GRID, DISK_PANEL_GRID } from '../utils';
+  import { fmtBytes, DISK_DRIVE_GRID, DISK_PANEL_GRID } from '../utils';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import StatTiles from './shared/StatTiles.svelte';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
@@ -233,7 +234,7 @@
     {
       label: 'Actions logged',
       value: String(audit.length),
-      sub: audit.length ? `last ${fmtDate(audit[0].ts)}` : 'none yet',
+      sub: audit.length ? `last ${formatDateTime(audit[0].ts * 1000)}` : 'none yet',
     },
     { label: 'Drives', value: String(disks.length), sub: `${fmtBytes(freeTotal)} free total` },
   ]}

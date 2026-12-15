@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { CachedScan } from '../types';
-  import { fmtBytes, fmtDate, fmtAgo } from '../utils';
+  import { fmtBytes, fmtAgo } from '../utils';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import { Button } from '$lib/components/ui/button';
   import { Card, CardContent } from '$lib/components/ui/card';
   import { Badge } from '$lib/components/ui/badge';
@@ -51,7 +52,7 @@
         </Badge>
       </div>
       <div class="mt-1 text-xs text-muted-foreground">
-        {fmtAgo(cached.ts)} · {fmtDate(cached.ts)} · {cached.scannedFiles.toLocaleString()}{partial &&
+        {fmtAgo(cached.ts)} · {formatDateTime(cached.ts * 1000)} · {cached.scannedFiles.toLocaleString()}{partial &&
         cached.totalFiles > 0
           ? ` / ${cached.totalFiles.toLocaleString()}`
           : ''} files · {fmtBytes(reclaimable)} reclaimable

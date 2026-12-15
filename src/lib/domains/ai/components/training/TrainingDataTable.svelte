@@ -11,6 +11,7 @@
     TableRow,
   } from '$lib/components/ui/table';
   import { Button } from '$lib/components/ui/button';
+  import { formatDate } from '$lib/domains/shared/utils/dateTime';
   import type { TrainingData } from '../../types/index.js';
 
   interface Props {
@@ -48,8 +49,8 @@
             <TableCell>
               <span class="rounded bg-muted px-2 py-1 text-xs">{item.type}</span>
             </TableCell>
-            <TableCell>{new Date(item.created_at).toLocaleDateString()}</TableCell>
-            <TableCell>{new Date(item.updated_at).toLocaleDateString()}</TableCell>
+            <TableCell>{formatDate(item.created_at)}</TableCell>
+            <TableCell>{formatDate(item.updated_at)}</TableCell>
             <TableCell class="text-right">
               <div class="flex items-center justify-end gap-2">
                 {#if onView}

@@ -36,6 +36,7 @@
   import { toast } from '$lib/utils/toast';
   import { getErrorMessage } from '$lib/utils/errorMessage';
   import { host } from '$lib/host';
+  import { formatDateTime } from '$lib/domains/shared/utils/dateTime';
   import { copyRunText, isActive, rerun, stopRun } from '../runActions';
   import { runErrorNote, runRequester, toTerminalText } from '../runOutput';
   import { isStoppedRun, runDisplayStatus } from '../runStatus';
@@ -300,7 +301,7 @@
         {exec.command}
       </code>
       <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span>Started {new Date(exec.startedAt).toLocaleString()}</span>
+        <span>Started {formatDateTime(exec.startedAt, { seconds: true })}</span>
         <span>Duration: {formatExecutionDuration(exec.startedAt, exec.finishedAt)}</span>
       </div>
 

@@ -10,6 +10,7 @@
   import { Button } from '$lib/components/ui/button';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
   import { Label } from '$lib/components/ui/label';
+  import { formatDate } from '$lib/domains/shared/utils/dateTime';
   import { createProjectsQuery } from '$lib/domains/projects/queries/projectQueries';
   import { ResourceType } from '$lib/domains/shared/types/resourceType';
   import { agentSessionsQuery } from '$lib/domains/agents/queries/agentsQueries';
@@ -47,7 +48,7 @@
       <Label class="text-sm font-medium text-muted-foreground">Created</Label>
       <div class="mt-1 flex items-center gap-2">
         <FaCalendarPlus class="h-4 w-4 text-muted-foreground" />
-        <span class="text-sm">{new Date(task.createdAt).toLocaleDateString()}</span>
+        <span class="text-sm">{formatDate(task.createdAt)}</span>
       </div>
     </div>
 
@@ -55,7 +56,7 @@
       <Label class="text-sm font-medium text-muted-foreground">Last Updated</Label>
       <div class="mt-1 flex items-center gap-2">
         <FaCalendarDays class="h-4 w-4 text-muted-foreground" />
-        <span class="text-sm">{new Date(task.updatedAt).toLocaleDateString()}</span>
+        <span class="text-sm">{formatDate(task.updatedAt)}</span>
       </div>
     </div>
 
@@ -64,7 +65,7 @@
         <Label class="text-sm font-medium text-muted-foreground">Completed</Label>
         <div class="mt-1 flex items-center gap-2">
           <FaCircleCheck class="h-4 w-4 text-green-500" />
-          <span class="text-sm">{new Date(task.completedAt).toLocaleDateString()}</span>
+          <span class="text-sm">{formatDate(task.completedAt)}</span>
         </div>
       </div>
     {/if}
