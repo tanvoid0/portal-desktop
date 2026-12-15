@@ -6,6 +6,7 @@ import { toast } from '$lib/utils/toast';
 import type { TerminalConfig, TerminalOutput, TerminalProcess } from '../types';
 import { sessionStore } from '../stores/sessionStore';
 import { injectOsc8Links } from '../utils/osc8';
+import { commandPayload } from '../utils/commandPayload';
 import { describeSendFailure } from '../utils/sendFailure';
 import { resolveXtermTheme } from '../theme';
 import {
@@ -395,13 +396,7 @@ export class XtermSession {
   async sendCommand(command: string): Promise<void> {
     if (!this.currentProcess) return;
     const trimmed = command.replace(/\r?\n$/, '');
-    const lineEnding = navigator.userAgent.includes('Windows') ? '\r\n' : '\n';
-    // Bracketed paste for multi-line commands so the shell takes the block
-    // as one unit instead of stalling at continuation prompts.
-    const payload = trimmed.includes('\n')
-      ? `\x1b[200~${trimmed}\x1b[201~\r`
-      : `${trimmed}${lineEnding}`;
-    await sendProcessInput(this.currentProcess.id, payload, this.opts.tabId);
+    await sendProcessInput(this.currentProcess.id, commandPayload(trimmed), this.opts.tabId);
   }
 
   async destroy(): Promise<void> {

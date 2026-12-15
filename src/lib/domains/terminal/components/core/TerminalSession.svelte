@@ -11,6 +11,7 @@
   import { aiChatService } from '$lib/domains/ai/services/aiChatService';
   import { buildTerminalContext, buildExplainPrompt } from '../../services/terminalAiContext';
   import { inputBarAddsBlock, shellSupportsIntegration } from '../../utils/resolveSessionSettings';
+  import { commandPayload } from '../../utils/commandPayload';
   import { describeExitedShell, describeSendFailure } from '../../utils/sendFailure';
   import { toast } from '$lib/utils/toast';
 
@@ -97,13 +98,8 @@
         })
       : null;
 
-    // Multi-line commands (AI-suggested scripts) via bracketed paste, so the
-    // shell (PSReadLine, zsh, …) takes the block as one unit instead of
-    // stalling at continuation prompts line by line.
-    const lineEnding = navigator.userAgent.includes('Windows') ? '\r\n' : '\n';
-    const payload = command.includes('\n')
-      ? `\x1b[200~${command}\x1b[201~\r`
-      : `${command}${lineEnding}`;
+    // The line and one Enter (`\r`) for every shell, a multi-line command as a bracketed paste.
+    const payload = commandPayload(command);
 
     try {
       // Listed as running, then completed (output, exit code, duration) when the shell reports

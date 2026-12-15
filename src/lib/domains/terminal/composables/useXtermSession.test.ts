@@ -234,12 +234,8 @@ describe('input from an interactive session', () => {
     await session.sendCommand('ls');
 
     expect(mocks.sendProcessInput).toHaveBeenNthCalledWith(1, 'p1', 'e', 't1', { coalesce: true });
-    expect(mocks.sendProcessInput).toHaveBeenNthCalledWith(
-      2,
-      'p1',
-      expect.stringMatching(/^ls\r?\n$/),
-      't1'
-    );
+    // One Enter, `\r`, as the terminal sends it (QA-319).
+    expect(mocks.sendProcessInput).toHaveBeenNthCalledWith(2, 'p1', 'ls\r', 't1');
   });
 });
 
