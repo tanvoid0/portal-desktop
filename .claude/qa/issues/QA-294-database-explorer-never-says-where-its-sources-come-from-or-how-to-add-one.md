@@ -1,7 +1,7 @@
 ---
 id: QA-294
 title: Database Explorer never says where its sources come from or how to add one; the only button is "Open .db file..."
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: database
@@ -43,7 +43,9 @@ Manual, steps above. Related: QA-233, QA-231, UX-021.
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Commit 9df07eae. `SourceNode.svelte`, `src/routes/database/+page.svelte` and the new `utils/sourceHints.ts` (with tests): the Explorer now says where its sources come from and how to add one (Rescan re-runs discovery, `db_list_sources` rediscovers on each call), and a failed login for Postgres, MySQL or Redis names what to check (`DEFAULT_CREDS_HINT`). A reviewer asked for an extra sentence about the Query tab to be removed because it is wrong for Mongo and Redis sources (QA-231 and QA-247 territory).
+
+Checks 2026-12-15: svelte-check 0 errors 0 warnings, eslint and prettier clean, full pnpm lint exit 0, vitest 149 files / 1380 tests pass (2 unhandled errors from terminalStore.test.ts, a teardown race in wide runs only, in no changed file). A reviewer read the diff; its findings were fixed. Not yet tried in the running app.
 
 ## Verification
 

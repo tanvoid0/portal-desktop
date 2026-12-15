@@ -1,7 +1,7 @@
 ---
 id: QA-298
 title: A dev server I stopped on purpose is labelled "cancelled" (warning icon), with no confirmation, and the project Overview forgets it ever ran
-status: open
+status: fixed
 severity: minor
 kind: copy
 area: projects/[id] / pipeline-runs
@@ -43,7 +43,11 @@ Manual, steps above. QA fixtures: project "qa-enduser-app" (folder under scratch
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Commit 29224251. New `actions/runStatus.ts` (`runDisplayStatus`: a run the user stopped reads "stopped" with the CircleStop icon; a cancel that carries its own reason keeps "cancelled" with Ban) and `actions/lastRun.ts` (the project Overview keeps and shows the last run, a stopped one included). Used by `ActionRunDetail`, `ActionRunList`, `LastRunCard`, `ReleaseCard`, `RunHistoryCard`, `WorkflowTree`, `RunProgressBar` (new `errors` prop so badge, tree and tooltips agree), `ExecutionMonitor`, `PipelineRunHistoryList`, `StepLogViewer`, `ProjectCommands`, the `/pipeline-runs` page (Stopped and a new Cancelled filter) and the release page. `stepGraph.ts` carries each step's error. Compact bar keeps the step name; the meaningless "0%" for a one-step run with no estimate is gone.
+
+Not checked: whether the issue's "with no confirmation" part needs a confirm before a stop. The tester should read Expected and say.
+
+Checks 2026-12-15: svelte-check 0 errors 0 warnings, eslint and prettier clean, full pnpm lint exit 0, vitest 149 files / 1380 tests pass (2 unhandled errors from terminalStore.test.ts, a teardown race in wide runs only, in no changed file). A reviewer read the diff; its findings were fixed. Not yet tried in the running app.
 
 ## Verification
 

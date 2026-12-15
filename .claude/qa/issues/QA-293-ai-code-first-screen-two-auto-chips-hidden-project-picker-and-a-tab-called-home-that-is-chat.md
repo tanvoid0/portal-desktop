@@ -1,7 +1,7 @@
 ---
 id: QA-293
 title: AI > Code first screen: two chips both say "Auto", the project picker is tiny at the top right, and the AI "Home" tab is the chat page
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: ai/coder
@@ -43,7 +43,11 @@ Manual, steps above. Did not send a prompt (would start an agent). Overlaps QA-1
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Commit d68b4379. The AI tab "Home" is now "Chat" (id, label and icon `message-square` in `src/lib/config/ai-tabs.ts`, comment in `src/routes/ai/+layout.svelte`). On Code, the project picker gets primary emphasis, a first-step line and the composer is held until a project is chosen (`CoderPanel`, `CoderComposer`, `CoderProjectSelector`, `CoderSessionHeader`, `coderPanel.svelte.ts`). The two chips that both read "Auto" now read "Mode" and "Permissions", with matching titles and aria-labels (`CoderAgentModeSelector`, `CoderPermissionModeSelector`).
+
+Residuals for the tester to judge against Expected: the second tab strip (Portal | Claude Code | Codex | Cursor | Overview) is still unlabelled and on the same line; the orange stars on the folder list are untouched; the picker is still `w-44 sm:w-64` at the top right (it only gained the border and the line above it); the two "Loading..." selects with the agent platform down were not looked at.
+
+Checks 2026-12-15: svelte-check 0 errors 0 warnings, eslint and prettier clean, full pnpm lint exit 0, vitest 149 files / 1380 tests pass (2 unhandled errors from terminalStore.test.ts, a teardown race in wide runs only, in no changed file). A reviewer read the diff; its findings were fixed. Not yet tried in the running app.
 
 ## Verification
 

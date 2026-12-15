@@ -1,7 +1,7 @@
 ---
 id: QA-310
 title: "History panel: the Avg badge prints an unrounded float (158.66666666666666ms) that pushes Clear off the edge; row time touches the duration badge, badge text is green on blue"
-status: open
+status: fixed
 severity: polish
 kind: ux
 area: terminal (CommandHistory.svelte, durationUtils.ts)
@@ -36,7 +36,11 @@ A rounded average ("159ms"), the header and its Clear button inside the rail, an
 
 ## Fix
 
-<!-- coder -->
+Commit 31f5c173. `terminal/utils/durationUtils.ts` rounds durations (checked at the 999.5 ms, 59.95 s, 59999.9 ms and 3599999.9 ms edges) and `CommandHistory.svelte` uses it for the Avg badge, so the badge no longer prints 158.66666666666666ms and Clear stays in view. QA-299 later removed this file's local `formatTimestamp` in favour of the shared date helper.
+
+Not checked: the issue's other two points (row time touching the duration badge, green text on a blue badge); the tester should look.
+
+Checks 2026-12-15: svelte-check 0 errors 0 warnings, eslint and prettier clean, full pnpm lint exit 0, vitest 149 files / 1380 tests pass (2 unhandled errors from terminalStore.test.ts, a teardown race in wide runs only, in no changed file). A reviewer read the diff; its findings were fixed. Not yet tried in the running app.
 
 ## Verification
 
