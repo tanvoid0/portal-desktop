@@ -2,6 +2,7 @@
 // portal_disk_utility's App.tsx, with the recursive tree flattened to a linear
 // row list (depth-tagged) so Svelte can render it without markup recursion.
 
+import type { ProcessLoad } from './generated';
 import type { Proposal, ItemVerdict } from './types';
 
 export function fmtBytes(n: number): string {
@@ -22,19 +23,44 @@ export function usedPct(used: number, total: number): number {
   return Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0;
 }
 
+/** Usage % from which a bar turns amber, and from which it turns red. */
+export const PRESSURE_WARN_PCT = 75;
+export const PRESSURE_CRITICAL_PCT = 90;
+
 /** Progress-bar fill for a usage %: amber from 75, red from 90 — the steps the Dashboard drive
  *  cards use. */
 export function pressureClass(pct: number): string {
-  if (pct >= 90) return '[&>[data-slot=progress-indicator]]:bg-status-error';
-  if (pct >= 75) return '[&>[data-slot=progress-indicator]]:bg-status-warning';
+  if (pct >= PRESSURE_CRITICAL_PCT) return '[&>[data-slot=progress-indicator]]:bg-status-error';
+  if (pct >= PRESSURE_WARN_PCT) return '[&>[data-slot=progress-indicator]]:bg-status-warning';
   return '';
 }
 
 /** Text colour for a usage %: the same steps as `pressureClass`, with green below them. */
 export function pressureTextClass(pct: number): string {
-  if (pct >= 90) return 'text-status-error';
-  if (pct >= 75) return 'text-status-warning';
+  if (pct >= PRESSURE_CRITICAL_PCT) return 'text-status-error';
+  if (pct >= PRESSURE_WARN_PCT) return 'text-status-warning';
   return 'text-status-success';
+}
+
+/** Background for a bar that fills with a usage %: the CPU series colour, amber and red on the
+ *  same steps as `pressureClass`. */
+export function pressureBarClass(pct: number): string {
+  if (pct >= PRESSURE_CRITICAL_PCT) return 'bg-status-error';
+  if (pct >= PRESSURE_WARN_PCT) return 'bg-status-warning';
+  return 'bg-primary';
+}
+
+export type ProcessSort = 'cpu' | 'memory';
+
+/** The `limit` heaviest processes by the chosen column, the other column breaking ties. The
+ *  backend sends the leaders of both rankings, so either choice finds its real top. */
+export function topProcesses(processes: ProcessLoad[], by: ProcessSort, limit = 5): ProcessLoad[] {
+  const cpu = (p: ProcessLoad) => p.cpuPercent;
+  const memory = (p: ProcessLoad) => p.memoryBytes;
+  const [first, second] = by === 'cpu' ? [cpu, memory] : [memory, cpu];
+  return [...processes]
+    .sort((a, b) => first(b) - first(a) || second(b) - second(a))
+    .slice(0, limit);
 }
 
 export function fmtDate(unixSecs: number): string {

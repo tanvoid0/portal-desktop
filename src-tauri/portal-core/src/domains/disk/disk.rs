@@ -274,8 +274,36 @@ pub struct SystemDetails {
     pub core_percents: Vec<f32>,
     pub net_down_bytes_per_sec: f64,
     pub net_up_bytes_per_sec: f64,
-    /// The five busiest processes.
+    /// The five busiest processes by CPU together with the five heaviest by memory, each once.
+    /// In no promised order: the page ranks them by the column it is sorted on.
     pub processes: Vec<ProcessLoad>,
+}
+
+/// Rows each ranking (CPU, memory) contributes. The System page sorts the union either way and
+/// shows this many, so neither ranking is missing a row the other would have shown.
+const PROCESSES_PER_RANKING: usize = 5;
+
+/// The heaviest processes by CPU plus the heaviest by memory, each process once. A list ranked by
+/// CPU alone cannot say what is filling the memory.
+fn busiest_processes(mut all: Vec<(u32, ProcessLoad)>) -> Vec<ProcessLoad> {
+    all.sort_by(|a, b| {
+        b.1.cpu_percent
+            .total_cmp(&a.1.cpu_percent)
+            .then(b.1.memory_bytes.cmp(&a.1.memory_bytes))
+    });
+    let mut keep: Vec<u32> = all
+        .iter()
+        .take(PROCESSES_PER_RANKING)
+        .map(|(pid, _)| *pid)
+        .collect();
+    all.sort_by(|a, b| {
+        b.1.memory_bytes
+            .cmp(&a.1.memory_bytes)
+            .then(b.1.cpu_percent.total_cmp(&a.1.cpu_percent))
+    });
+    keep.extend(all.iter().take(PROCESSES_PER_RANKING).map(|(pid, _)| *pid));
+    all.retain(|(pid, _)| keep.contains(pid));
+    all.into_iter().map(|(_, p)| p).collect()
 }
 
 struct DetailSampler {
@@ -329,24 +357,24 @@ pub fn system_details() -> SystemDetails {
     let rate = |bytes: u64| seconds.map_or(0.0, |s| bytes as f64 / s);
 
     let cores = s.system.cpus().len().max(1) as f32;
-    let mut processes: Vec<ProcessLoad> = s
-        .system
-        .processes()
-        .iter()
-        // Pid 0 is Windows' idle process.
-        .filter(|(pid, _)| pid.as_u32() != 0)
-        .map(|(_, p)| ProcessLoad {
-            name: p.name().to_string(),
-            cpu_percent: p.cpu_usage() / cores,
-            memory_bytes: p.memory(),
-        })
-        .collect();
-    processes.sort_by(|a, b| {
-        b.cpu_percent
-            .total_cmp(&a.cpu_percent)
-            .then(b.memory_bytes.cmp(&a.memory_bytes))
-    });
-    processes.truncate(5);
+    let processes = busiest_processes(
+        s.system
+            .processes()
+            .iter()
+            // Pid 0 is Windows' idle process.
+            .filter(|(pid, _)| pid.as_u32() != 0)
+            .map(|(pid, p)| {
+                (
+                    pid.as_u32(),
+                    ProcessLoad {
+                        name: p.name().to_string(),
+                        cpu_percent: p.cpu_usage() / cores,
+                        memory_bytes: p.memory(),
+                    },
+                )
+            })
+            .collect(),
+    );
 
     let details = SystemDetails {
         cpu_name: s
@@ -369,7 +397,39 @@ pub fn system_details() -> SystemDetails {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_drive_temperature, parse_gpu};
+    use super::{busiest_processes, parse_drive_temperature, parse_gpu, ProcessLoad};
+
+    fn load(name: &str, cpu_percent: f32, memory_mb: u64) -> ProcessLoad {
+        ProcessLoad {
+            name: name.to_string(),
+            cpu_percent,
+            memory_bytes: memory_mb * 1024 * 1024,
+        }
+    }
+
+    #[test]
+    fn busiest_processes_keeps_the_top_of_both_rankings_once() {
+        // busy1-5 lead on CPU, ram-hog and busy3-6 lead on memory: busy3-5 sit in both and count
+        // once. "tiny" is in neither.
+        let mut all: Vec<(u32, ProcessLoad)> = (1..=6)
+            .map(|pid| (pid, load(&format!("busy{pid}"), 50.0 - pid as f32, 900 + pid as u64)))
+            .collect();
+        all.push((7, load("ram-hog", 0.0, 9000)));
+        all.push((8, load("tiny", 0.0, 17)));
+        let names: Vec<String> = busiest_processes(all).into_iter().map(|p| p.name).collect();
+        assert!(names.contains(&"ram-hog".to_string()));
+        assert!(!names.contains(&"tiny".to_string()));
+        // CPU top five (busy1..busy5) and memory top five (ram-hog, busy6..busy3) share rows.
+        assert_eq!(names.len(), 7);
+        assert!(names.contains(&"busy6".to_string()));
+    }
+
+    #[test]
+    fn busiest_processes_returns_short_lists_whole() {
+        let all = vec![(1, load("a", 1.0, 10)), (2, load("b", 2.0, 20))];
+        assert_eq!(busiest_processes(all).len(), 2);
+        assert!(busiest_processes(Vec::new()).is_empty());
+    }
 
     #[test]
     fn gpu_takes_the_busiest_gpu_and_tolerates_unavailable_fields() {

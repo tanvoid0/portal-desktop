@@ -11,6 +11,7 @@ export type SystemDetails = { cpuName: string, osName: string, uptimeSecs: numbe
  */
 measured: boolean, corePercents: Array<number>, netDownBytesPerSec: number, netUpBytesPerSec: number, 
 /**
- * The five busiest processes.
+ * The five busiest processes by CPU together with the five heaviest by memory, each once.
+ * In no promised order: the page ranks them by the column it is sorted on.
  */
 processes: Array<ProcessLoad>, };

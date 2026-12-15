@@ -12,6 +12,7 @@
     PageHeader,
     PageLoading,
   } from '$lib/components/shell';
+  import { Button } from '$lib/components/ui/button';
   import { Card, CardContent } from '$lib/components/ui/card';
   import { Progress } from '$lib/components/ui/progress';
   import { Skeleton } from '$lib/components/ui/skeleton';
@@ -23,8 +24,19 @@
     createSystemDetailsQuery,
   } from '$lib/domains/disk/queries/hostStats';
   import { history } from '$lib/domains/disk/state/history.svelte';
-  import { fmtBytes, pressureClass, pressureTextClass, usedPct } from '$lib/domains/disk/utils';
+  import {
+    fmtBytes,
+    PRESSURE_CRITICAL_PCT,
+    PRESSURE_WARN_PCT,
+    pressureBarClass,
+    pressureClass,
+    pressureTextClass,
+    topProcesses,
+    usedPct,
+    type ProcessSort,
+  } from '$lib/domains/disk/utils';
   import { getErrorMessage } from '$lib/utils/errorMessage';
+  import ArrowDown from '~icons/fa6-solid/arrow-down';
   import HardDrive from '~icons/fa6-solid/hard-drive';
 
   const hostQ = createHostStatsQuery();
@@ -92,6 +104,18 @@
     return list;
   });
 
+  // The CPU series colour, then the same amber and red steps the meters above use.
+  const coreLegend = [
+    { color: 'bg-primary', label: 'Load' },
+    { color: 'bg-status-warning', label: `Busy ${PRESSURE_WARN_PCT}%+` },
+    { color: 'bg-status-error', label: `Saturated ${PRESSURE_CRITICAL_PCT}%+` },
+  ];
+
+  // The backend sends the leaders of both rankings, so either column can be the one to rank by.
+  let processSort = $state<ProcessSort>('cpu');
+  const processes = $derived(details ? topProcesses(details.processes, processSort) : []);
+  const processSortLabel: Record<ProcessSort, string> = { cpu: 'CPU', memory: 'memory' };
+
   const heading = 'text-xs font-medium tracking-wide text-muted-foreground uppercase';
 </script>
 
@@ -108,6 +132,20 @@
       <span class="size-2 rounded-full bg-status-warning"></span>{second}
     </span>
   </div>
+{/snippet}
+
+{#snippet sortHead(by: ProcessSort, label: string, width: string)}
+  <Table.Head class="text-right {width}" aria-sort={processSort === by ? 'descending' : 'none'}>
+    <Button
+      variant="ghost"
+      size="sm"
+      class="-mr-2 h-8 gap-1.5 px-2"
+      onclick={() => (processSort = by)}
+    >
+      {label}
+      {#if processSort === by}<ArrowDown class="size-3" />{/if}
+    </Button>
+  </Table.Head>
 {/snippet}
 
 <!-- px-0: the app shell's own PageContainer already sets the gutter. -->
@@ -178,7 +216,16 @@
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <Card class="gap-0 py-4">
         <CardContent class="space-y-2 px-4">
-          <h2 class={heading}>{details.corePercents.length} logical cores</h2>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class={heading}>{details.corePercents.length} logical cores</h2>
+            <div class="flex flex-wrap gap-x-4 text-xs text-muted-foreground tabular-nums">
+              {#each coreLegend as item (item.label)}
+                <span class="flex items-center gap-1.5">
+                  <span class="size-2 rounded-full {item.color}"></span>{item.label}
+                </span>
+              {/each}
+            </div>
+          </div>
           <div
             class="flex h-24 items-stretch gap-0.5"
             role="img"
@@ -190,11 +237,7 @@
                 title="Core {i}: {pct.toFixed(0)}%"
               >
                 <div
-                  class="w-full {pct >= 90
-                    ? 'bg-status-error'
-                    : pct >= 75
-                      ? 'bg-status-warning'
-                      : 'bg-primary'}"
+                  class="w-full {pressureBarClass(pct)}"
                   style:height="{Math.min(100, pct)}%"
                 ></div>
               </div>
@@ -295,25 +338,31 @@
 
   {#if details?.measured && details.processes.length}
     <section class="space-y-2">
-      <h2 class={heading}>Top processes</h2>
+      <h2 class={heading}>Top processes by {processSortLabel[processSort]}</h2>
       <Card class="gap-0 py-2">
         <CardContent class="px-2">
           <Table.Root class="table-fixed">
             <Table.Header>
               <Table.Row>
                 <Table.Head>Process</Table.Head>
-                <Table.Head class="w-28 text-right">Memory</Table.Head>
-                <Table.Head class="w-20 text-right">CPU</Table.Head>
+                {@render sortHead('memory', 'Memory', 'w-32')}
+                {@render sortHead('cpu', 'CPU', 'w-24')}
               </Table.Row>
             </Table.Header>
             <Table.Body class="tabular-nums">
-              {#each details.processes as p, i (i)}
+              {#each processes as p, i (i)}
                 <Table.Row>
                   <Table.Cell class="truncate" title={p.name}>{p.name}</Table.Cell>
-                  <Table.Cell class="text-right text-muted-foreground">
+                  <Table.Cell
+                    class="text-right {processSort === 'memory' ? '' : 'text-muted-foreground'}"
+                  >
                     {fmtBytes(p.memoryBytes)}
                   </Table.Cell>
-                  <Table.Cell class="text-right">{p.cpuPercent.toFixed(1)}%</Table.Cell>
+                  <Table.Cell
+                    class="text-right {processSort === 'cpu' ? '' : 'text-muted-foreground'}"
+                  >
+                    {p.cpuPercent.toFixed(1)}%
+                  </Table.Cell>
                 </Table.Row>
               {/each}
             </Table.Body>
