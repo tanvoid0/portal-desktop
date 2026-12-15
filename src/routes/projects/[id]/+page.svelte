@@ -22,6 +22,7 @@
   import ProjectGitCard from '$lib/domains/projects/components/ProjectGitCard.svelte';
   import ProjectEnv from '$lib/domains/projects/components/ProjectEnv.svelte';
   import EnvBackupSection from '$lib/domains/projects/components/EnvBackupSection.svelte';
+  import ProjectDriveCopyCard from '$lib/domains/projects/components/ProjectDriveCopyCard.svelte';
   import ProjectActionsPanel from '$lib/domains/actions/components/ProjectActionsPanel.svelte';
   import ReleaseButton from '$lib/domains/actions/components/ReleaseButton.svelte';
   import { PageHeader, PageLoading, PageError, ResponsivePanel } from '$lib/components/shell';
@@ -35,6 +36,19 @@
   } from '$lib/domains/projects/state/projectDetail.svelte';
 
   const d = new ProjectDetailState();
+
+  // The facts rail (w-80) and the tab strip share this row, and the row is the pane, not the
+  // window (the app nav takes ~16rem of it). The rail docks only while the strip keeps its whole
+  // width beside it, or it sits on top of the last tabs. Strip 29rem (36rem with the Apps tab) +
+  // rail 20rem + gap 1.5rem; otherwise the rail folds into the Details Sheet. 0 = not measured yet.
+  let rowWidth = $state(0);
+  const railFits = $derived(rowWidth === 0 || rowWidth >= (d.hasModules ? 58 : 51) * 16);
+  const railDocked = $derived(d.displayTab === 'overview' && railFits);
+
+  // Docking unmounts the Sheet, so an open flag left behind would reopen it on the next narrowing.
+  $effect(() => {
+    if (railDocked) d.factsOpen = false;
+  });
 </script>
 
 <svelte:head>
@@ -72,7 +86,7 @@
           {githubUrl}
           isDeploying={d.isDeploying}
           refreshing={d.refreshing}
-          railDocked={d.displayTab === 'overview'}
+          {railDocked}
           onShowDetails={() => (d.factsOpen = true)}
           onOpenEditor={d.handleOpenInEditor}
           onOpenFolder={d.handleOpenInExplorer}
@@ -86,14 +100,15 @@
       {/snippet}
     </PageHeader>
 
-    <div class="flex items-start gap-6">
+    <div class="flex items-start gap-6" bind:clientWidth={rowWidth}>
       <div class="min-w-0 flex-1">
         <Tabs
           value={d.displayTab}
           onValueChange={(v) => d.setActiveTab(v as ProjectTab)}
           class="w-full"
         >
-          <TabsList>
+          <!-- Scrolls rather than spilling under the rail when even the Sheet case is narrow. -->
+          <TabsList class="max-w-full justify-start overflow-x-auto">
             <TabsTrigger value="overview" class="gap-2">
               <FolderOpen class="h-4 w-4" />
               Overview
@@ -168,18 +183,21 @@
           </TabsContent>
 
           <TabsContent value="backup" class="mt-6">
-            <DesktopOnly
-              command="env_backup_scan"
-              what="Env file backup"
-              why="Backups are encrypted with the vault's master key, which only the Portal window holds."
-            >
-              <EnvBackupSection
-                projectId={Number(currentProject.id)}
-                projectName={currentProject.name}
-                title="Env file backup"
-                description="Back up this project's .env files into the vault, encrypted, and restore them on this or another machine. They are never sent anywhere unencrypted."
-              />
-            </DesktopOnly>
+            <div class="space-y-6">
+              <ProjectDriveCopyCard />
+              <DesktopOnly
+                command="env_backup_scan"
+                what="Env file backup"
+                why="Backups are encrypted with the vault's master key, which only the Portal window holds."
+              >
+                <EnvBackupSection
+                  projectId={Number(currentProject.id)}
+                  projectName={currentProject.name}
+                  title="Env file backup"
+                  description="Back up this project's .env files into the vault, encrypted, and restore them on this or another machine. They are never sent anywhere unencrypted."
+                />
+              </DesktopOnly>
+            </div>
           </TabsContent>
 
           <TabsContent value="terminal" class="mt-6">
@@ -200,13 +218,13 @@
         </Tabs>
       </div>
 
-      <!-- Docked on Overview; on work tabs it is a Sheet behind the header's Details button. -->
+      <!-- Docked on Overview when the row has room; otherwise a Sheet behind the header's Details button. -->
       <ResponsivePanel
         bind:open={d.factsOpen}
         side="right"
         desktopClass="w-80"
         title="Details"
-        collapsed={d.displayTab !== 'overview'}
+        collapsed={!railDocked}
       >
         <div class="space-y-4 overflow-y-auto p-4">
           {#if d.about}
