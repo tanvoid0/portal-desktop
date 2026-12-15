@@ -85,15 +85,16 @@
                     size="sm"
                     onclick={f.handleSync}
                     disabled={isLoading || f.isAnalyzing || !f.path.trim()}
+                    aria-label="Re-detect"
                     class="flex items-center gap-2"
                   >
                     <RefreshCw class="h-4 w-4 {f.isAnalyzing ? 'animate-spin' : ''}" />
-                    <span class="hidden sm:inline">Sync</span>
+                    <span class="hidden sm:inline">Re-detect</span>
                   </Button>
                 {/snippet}
               </TooltipTrigger>
               <TooltipContent>
-                <p>Sync and re-detect project properties</p>
+                <p>Re-read the name, stack and commands from the project folder</p>
               </TooltipContent>
             </Tooltip>
           </TooltipProvider>

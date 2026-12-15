@@ -1134,6 +1134,73 @@ mod tests {
         assert!(err.contains("Unsupported package manager 'pip'"), "{err}");
     }
 
+    /// QA-235: the suggested name is the folder as written, never re-cased
+    /// ("QA Notes" was becoming "Qa Notes", and API/AI/UI folders likewise).
+    #[test]
+    fn analysis_name_keeps_the_folder_name_as_written() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().to_string_lossy().into_owned();
+        for folder in [
+            "QA Notes",
+            "API",
+            "AI",
+            "UI",
+            "my_API-v2",
+            "camelCase",
+            "kebab-case",
+        ] {
+            assert_eq!(ProjectService::analysis_name(&path, folder), folder);
+        }
+    }
+
+    #[test]
+    fn analysis_name_prefers_a_trimmed_package_json_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().to_string_lossy().into_owned();
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{ "name": "  @acme/Web-UI  " }"#,
+        )
+        .expect("write package.json");
+        assert_eq!(
+            ProjectService::analysis_name(&path, "QA Notes"),
+            "@acme/Web-UI"
+        );
+    }
+
+    #[test]
+    fn analysis_name_falls_back_to_the_folder_when_package_json_has_no_usable_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().to_string_lossy().into_owned();
+        for body in [
+            r#"{ "name": "   " }"#,
+            r#"{ "version": "1.0.0" }"#,
+            "not json",
+        ] {
+            fs::write(dir.path().join("package.json"), body).expect("write package.json");
+            assert_eq!(ProjectService::analysis_name(&path, "QA Notes"), "QA Notes");
+        }
+    }
+
+    /// The path the New Project form takes: pick a folder, accept the suggested name.
+    #[tokio::test]
+    async fn analyze_project_directory_suggests_the_folder_name_as_written() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project_dir = dir.path().join("QA Notes");
+        fs::create_dir(&project_dir).expect("create project folder");
+        let db = Arc::new(
+            DatabaseManager::new(dir.path().to_path_buf())
+                .await
+                .expect("db init"),
+        );
+        let service = ProjectService::new(&db);
+        let analysis = service
+            .analyze_project_directory(&project_dir.to_string_lossy())
+            .await
+            .expect("analyze");
+        assert_eq!(analysis.name, "QA Notes");
+    }
+
     #[test]
     fn accepts_known_stages_and_none() {
         for s in ["idea", "in_progress", "stable", "released"] {
