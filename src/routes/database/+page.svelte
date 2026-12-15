@@ -1,11 +1,14 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
+  import RotateCw from '~icons/fa6-solid/rotate-right';
   import PathPickerButton from '$lib/components/path-picker-button.svelte';
   import { Button } from '$lib/components/ui/button';
   import { Textarea } from '$lib/components/ui/textarea';
   import * as Tabs from '$lib/components/ui/tabs';
   import { PageHeader, PageLoading, PageError, PageEmpty } from '$lib/components/shell';
+  import { backend, VAULT_LOCKED_MESSAGE } from '$lib/backend';
   import { toast } from '$lib/utils/toast';
+  import { getErrorMessage } from '$lib/utils/errorMessage';
   import { queryKeys } from '$lib/domains/shared/query/keys';
   import {
     describeTable,
@@ -18,6 +21,7 @@
   import MongoPane from '$lib/domains/database/components/MongoPane.svelte';
   import RedisPane from '$lib/domains/database/components/RedisPane.svelte';
   import { redisEditable } from '$lib/domains/database/utils/editScope';
+  import { isFailedSourceQuery } from '$lib/domains/database/utils/sourceHints';
   import { isSqlEngine, querySource } from '$lib/domains/database/utils/querySource';
   import { confirmDiscardEdits } from '$lib/domains/database/utils/mongoPane';
   import SourceNode from '$lib/domains/database/components/SourceNode.svelte';
@@ -98,6 +102,21 @@
   function pickedFile(path: string) {
     openDb.mutate(path);
   }
+
+  // A source that failed keeps its error until Retry (no automatic retries, see SourceNode), and a
+  // found source keeps its id from scan to scan: so Rescan also clears the errored per-source
+  // queries, or a service that has since come up would still show the old failure. A locked vault
+  // stays for its Unlock button: clearing it would open the unlock prompt again behind the owner.
+  async function rescan() {
+    await Promise.all([
+      client.resetQueries({
+        predicate: (q) =>
+          isFailedSourceQuery(q.queryKey, q.state.status) &&
+          !getErrorMessage(q.state.error).includes(VAULT_LOCKED_MESSAGE),
+      }),
+      sources.refetch(),
+    ]);
+  }
 </script>
 
 <svelte:head>
@@ -112,6 +131,12 @@
     description="SQLite, Postgres, MySQL, MongoDB and Redis sources"
   >
     {#snippet actions()}
+      <!-- Sources are listed once and kept for minutes: this is how a service or container started
+           since, or a credential just saved, gets in. -->
+      <Button variant="outline" size="sm" onclick={rescan} disabled={sources.isFetching}>
+        <RotateCw class="size-3 {sources.isFetching ? 'animate-spin' : ''}" />
+        Rescan sources
+      </Button>
       <PathPickerButton
         bind:this={picker}
         file
@@ -126,6 +151,26 @@
     {/snippet}
   </PageHeader>
 
+  <!-- Where the list comes from, and what to do when yours is not in it (QA-294). There is no
+       "Add connection" form: a server is added by saving a Database credential in the vault. -->
+  <div class="max-w-3xl space-y-1 text-sm text-muted-foreground">
+    <p>
+      Sources are found for you: database services running from the SDK Manager, running Docker
+      containers (Postgres, MySQL, MongoDB, Redis) and Database credentials saved in the vault.
+      SQLite files you open by hand with "Open .db file…".
+    </p>
+    <p>
+      Not listed? Start the service or container and Rescan sources, or save a Database credential
+      (engine, host, port, login)
+      {#if backend.can('vault_status')}
+        in the <a href="/credentials" class="underline underline-offset-2">vault</a>.
+      {:else}
+        in the vault (Portal's desktop window).
+      {/if}
+      It is listed as its own source.
+    </p>
+  </div>
+
   {#if sources.isPending}
     <PageLoading message="Loading sources..." />
   {:else if sources.isError}
@@ -137,7 +182,7 @@
   {:else if sources.data.length === 0}
     <PageEmpty
       title="No databases"
-      description="Open a SQLite file to start."
+      description="Nothing was found. Open a SQLite file, start a database service or container and rescan, or save a Database credential in the vault."
       actionLabel="Open .db file…"
       onAction={() => picker?.pick()}
     />
@@ -166,7 +211,9 @@
 
           <Tabs.Content value="data" class="space-y-3">
             {#if !sel}
-              <p class="text-sm text-muted-foreground">{pickPrompt}</p>
+              <p class="text-sm text-muted-foreground">
+                {pickPrompt}
+              </p>
             {:else if selectedSource?.engine === 'redis'}
               {#key `${sel.sourceId}/${sel.db}`}
                 <RedisPane

@@ -27,6 +27,7 @@
   } from '../api/databaseApi';
   import { ENGINES } from '../utils/engines';
   import { isSqlEngine } from '../utils/querySource';
+  import { PORTAL_SOURCE_ID, wantsVaultCredential } from '../utils/sourceHints';
   import { listView, tableList } from '../utils/tableList';
   import type { DbSource } from '../generated';
 
@@ -45,6 +46,7 @@
   const isMongo = $derived(source.engine === 'mongodb');
   const isRedis = $derived(source.engine === 'redis');
   const isSql = $derived(isSqlEngine(source.engine));
+  const isPortalSelf = $derived(source.id === PORTAL_SOURCE_ID);
   // Mongo servers can have hundreds of collections: one database open at a time.
   let openDb = $state<string | null>(null);
 
@@ -140,7 +142,8 @@
     collFilter = '';
   }
 
-  // The unlock prompt lives in the desktop window: a browser client can only Retry.
+  // The unlock prompt and the Credentials page live in the desktop window: a browser client can
+  // only Retry.
   const canUnlock = $derived(backend.can('vault_status'));
 
   /** Asks once, on the click: nothing here prompts by itself. Once open, every source that was
@@ -174,13 +177,13 @@
   </p>
 {/snippet}
 
-<!-- A source that failed to connect: the reason, Retry, and Unlock when the vault is what is locked.
-     Also the banner over a list that was loaded and then failed to refresh. -->
+<!-- A source that failed to connect: the reason, Retry, Unlock when the vault is what is locked, and
+     the vault when the server wanted a real login. Also the banner over a list that was loaded and
+     then failed to refresh. -->
 {#snippet failed(q: { error: unknown; isFetching: boolean }, retry: () => unknown, pad: string)}
+  {@const reason = getErrorMessage(q.error, 'Could not connect')}
   <div role="alert" class="space-y-1 pr-2 {pad}">
-    <p class="text-xs break-words text-destructive">
-      {getErrorMessage(q.error, 'Could not connect')}
-    </p>
+    <p class="text-xs break-words text-destructive">{reason}</p>
     <div class="flex flex-wrap gap-1">
       {#if canUnlock && isLocked(q.error)}
         <Button variant="outline" size="sm" class="h-6 gap-1 px-2 text-xs" onclick={unlock}>
@@ -198,6 +201,12 @@
         <RotateCw class="size-3 {q.isFetching ? 'animate-spin' : ''}" />
         Retry
       </Button>
+      {#if canUnlock && wantsVaultCredential(source.id, reason)}
+        <Button variant="outline" size="sm" class="h-6 gap-1 px-2 text-xs" href="/credentials">
+          <KeyRound class="size-3" />
+          Save a vault credential
+        </Button>
+      {/if}
     </div>
   </div>
 {/snippet}
@@ -224,6 +233,11 @@
     <Badge variant="outline" class="shrink-0 text-[10px] font-normal">{engine.label}</Badge>
   </div>
   {#if isSql}
+    {#if isPortalSelf}
+      <p class="px-2 text-xs text-muted-foreground">
+        Portal's own data, not a sample. Turn editing on only to change what Portal stores.
+      </p>
+    {/if}
     <div class="flex items-center gap-2 px-2 text-xs text-muted-foreground">
       <Switch
         id="{uid}-edit"
