@@ -79,7 +79,9 @@
 {#if !tooltipContent}
   {@render Button({})}
 {:else}
-  <Tooltip.Root>
+  <!-- Disabled (not just hidden) off the icon rail: a hidden tooltip still takes the Escape key
+       first, so Escape on a focused nav item in the mobile drawer did not close the drawer. -->
+  <Tooltip.Root disabled={sidebar.state !== 'collapsed' || sidebar.isMobile}>
     <Tooltip.Trigger>
       {#snippet child({ props })}
         {@render Button({ props })}

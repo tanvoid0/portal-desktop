@@ -65,10 +65,8 @@
   let isFillViewport = $derived(isViewportFillRoute(page.url.pathname));
   let isDomainLayout = $derived(isShellSidebarRoute(page.url.pathname));
   const isMobileViewport = new IsMobile();
-  // Starts collapsed on a phone-width viewport: the sidebar context mirrors
-  // this `open` value into the mobile Sheet's open state at construction, so
-  // defaulting to `true` meant the nav sidebar auto-opened as a full-page
-  // overlay on first mobile visit, before anyone touched it.
+  // Desktop sidebar state; starts collapsed on a phone-width viewport. The mobile drawer has its
+  // own state (sidebar context `openMobile`, closed until asked) and does not follow this one.
   let sidebarOpen = $state(!isMobileViewport.current);
 
   // Main application navigation sections — derived from dashboard query cache.

@@ -17,7 +17,11 @@
     OPEN_TASKS_HINT,
     openTaskCount,
   } from '$lib/domains/dashboard/utils/taskCounts';
-  import { PageHeader, PageLoading, PageStats } from '$lib/components/shell';
+  import { NavIcon, PageHeader, PageLoading, PageStats } from '$lib/components/shell';
+  import {
+    OVERVIEW_AREAS,
+    RUNNING_SERVICES_PATH,
+  } from '$lib/domains/dashboard/utils/overviewAreas';
 
   const dashboardQuery = createDashboardOverviewQuery();
   const overview = $derived(dashboardQuery.data);
@@ -25,61 +29,7 @@
   const openTasks = $derived(openTaskCount(overview?.task_stats));
   const archivedTasks = $derived(overview?.task_stats.archived ?? 0);
 
-  // Main navigation items
-  const mainNavItems = $derived([
-    {
-      title: 'Projects',
-      description: 'Manage your projects',
-      url: '/projects',
-      icon: 'folder',
-      badge: overview?.project_stats.total_projects ?? 0,
-      color: 'bg-primary/10 text-primary',
-    },
-    {
-      title: 'Tasks',
-      description: 'View and manage tasks',
-      url: '/tasks',
-      icon: 'check-square',
-      badge: openTasks,
-      color: 'bg-status-success-bg text-status-success',
-    },
-    {
-      title: 'Terminal',
-      description: 'Integrated terminal',
-      url: '/terminal',
-      icon: 'terminal',
-      color: 'bg-muted text-foreground',
-    },
-    {
-      title: 'Cloud',
-      description: 'Cloud resources',
-      url: '/cloud',
-      icon: 'cloud',
-      color: 'bg-status-info-bg text-status-info',
-    },
-  ]);
-
-  // Icon component helper
-  function getIcon(iconName: string) {
-    const icons: Record<string, string> = {
-      'folder-plus':
-        'M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z',
-      'check-square': 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z',
-      terminal:
-        'M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z',
-      code: 'M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4',
-      blocks:
-        'M4 5a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM14 5a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1v-4zM14 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z',
-      cloud:
-        'M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z',
-      lock: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z',
-      folder: 'M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z',
-      settings:
-        'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z',
-      container: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4',
-    };
-    return icons[iconName] || icons['folder'];
-  }
+  const projectCount = $derived(overview?.project_stats.total_projects ?? 0);
 </script>
 
 <svelte:head>
@@ -93,6 +43,38 @@
       <Button size="sm" variant="outline" onclick={() => goto('/tasks/create')}>New Task</Button>
     {/snippet}
   </PageHeader>
+
+  <!-- Orientation. Static copy, so it is on screen before the dashboard query answers. -->
+  <section class="space-y-1.5 rounded-md border bg-card px-4 py-3" aria-label="About Portal">
+    <p class="max-w-prose text-sm">
+      Portal Desktop keeps the development work on this computer in one place: projects and their
+      tasks, a terminal, language versions and local services, databases, Docker and Kubernetes, and
+      an AI coding agent.
+    </p>
+    {#if overview}
+      <p class="max-w-prose text-sm text-muted-foreground">
+        {#if projectCount === 0}
+          First step:
+          <Button
+            variant="link"
+            href="/projects/create"
+            class="h-auto p-0 align-baseline underline"
+          >
+            add a project
+          </Button>, a folder on this machine. Tasks can then be linked to it.
+        {:else}
+          Start from
+          <Button variant="link" href="/projects" class="h-auto p-0 align-baseline underline">
+            Projects
+          </Button>
+          or
+          <Button variant="link" href="/tasks" class="h-auto p-0 align-baseline underline"
+            >Tasks</Button
+          >. The areas below list the other main sections.
+        {/if}
+      </p>
+    {/if}
+  </section>
 
   {#if dashboardQuery.isPending && !overview}
     <PageLoading message="Loading dashboard..." />
@@ -115,6 +97,17 @@
         { label: 'Running services', value: overview?.running_services_count ?? 0 },
       ]}
     />
+    <p class="text-xs text-muted-foreground">
+      Running services are local services Portal finds running, such as Docker, Ollama or a database
+      server. Manage them under
+      <Button
+        variant="link"
+        href={RUNNING_SERVICES_PATH}
+        class="h-auto p-0 align-baseline text-xs underline"
+      >
+        SDK Manager &gt; Services
+      </Button>.
+    </p>
 
     <!-- Main Navigation -->
     <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -221,37 +214,33 @@
         </CardContent>
       </Card>
     </div>
+  {/if}
 
-    <!-- Additional Quick Links -->
-    <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-      {#each mainNavItems.slice(2) as item}
-        <Card
-          class="cursor-pointer transition-shadow hover:shadow-sm"
-          onclick={() => goto(item.url)}
+  <!-- The rest of the sidebar, one line each. Static, like the intro above. -->
+  <section class="space-y-2" aria-labelledby="overview-areas-heading">
+    <h2 id="overview-areas-heading" class="text-sm font-medium text-muted-foreground">
+      Areas of Portal
+    </h2>
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {#each OVERVIEW_AREAS as area (area.href)}
+        <Button
+          variant="outline"
+          href={area.href}
+          class="h-auto min-w-0 items-start justify-start gap-3 px-3 py-3 text-left whitespace-normal"
         >
-          <CardContent class="p-4">
-            <div class="flex items-center gap-4">
-              <div class="h-12 w-12 rounded-lg {item.color} flex items-center justify-center">
-                <svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d={getIcon(item.icon)}
-                  />
-                </svg>
-              </div>
-              <div class="flex-1">
-                <h3 class="mb-1 font-semibold">{item.title}</h3>
-                <p class="text-sm text-muted-foreground">{item.description}</p>
-              </div>
-              {#if item.badge}
-                <Badge variant="secondary">{item.badge}</Badge>
-              {/if}
-            </div>
-          </CardContent>
-        </Card>
+          <span
+            class="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+          >
+            <NavIcon icon={area.icon} class="size-4" />
+          </span>
+          <span class="min-w-0 space-y-0.5">
+            <span class="block font-medium">{area.title}</span>
+            <span class="block text-xs font-normal text-muted-foreground">
+              {area.description}
+            </span>
+          </span>
+        </Button>
       {/each}
     </div>
-  {/if}
+  </section>
 </div>

@@ -57,10 +57,8 @@
 
   const isMobile = new IsMobile();
 
-  // Starts collapsed on a phone-width viewport: the sidebar context mirrors
-  // this `open` value into the mobile Sheet's open state at construction, so
-  // defaulting to `true` meant the domain sidebar auto-opened as a full-page
-  // overlay on first mobile visit, before anyone touched it.
+  // Desktop state of the domain sidebar; starts collapsed on a phone-width viewport. The mobile
+  // drawer has its own state (sidebar context `openMobile`, closed until asked).
   let domainSidebarOpen = $state(!isMobile.current);
 
   function readDomainSidebarCookie(): boolean | null {

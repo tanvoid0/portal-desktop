@@ -32,15 +32,14 @@ class SidebarState {
     this.setOpen = props.setOpen;
     this.#isMobile = new IsMobile();
     this.props = props;
-    // Keep mobile sheet visibility consistent with the desktop `open` state.
-    // This avoids "sidebar not showing" when the viewport is considered mobile.
-    this.openMobile = props.open();
-
-    // Keep mobile drawer state aligned with canonical open state when in mobile mode.
-    $effect(() => {
-      if (this.#isMobile.current) {
-        this.openMobile = this.open;
-      }
+    // `openMobile` is the drawer's own state and starts closed. It is not mirrored from the
+    // desktop `open` (QA-288): narrowing the window used to open the drawer over the page by
+    // itself. The trigger, the keyboard shortcut and `setOpenMobile` are the only ways to open it.
+    // Crossing the breakpoint either way starts it closed again, so a drawer left open before
+    // widening does not reappear when the window narrows.
+    $effect.pre(() => {
+      void this.#isMobile.current;
+      this.openMobile = false;
     });
   }
 

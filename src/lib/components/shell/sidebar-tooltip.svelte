@@ -27,20 +27,19 @@
   let { label, side = 'right', trigger }: Props = $props();
 
   const sidebar = useSidebar();
+  // Labels only matter on the collapsed icon rail. A tooltip that is merely `hidden` still sits on
+  // the Escape stack, so inside the mobile drawer (first button focused on open) it swallowed the
+  // keys meant to close the drawer (QA-288): switch it off instead.
+  const tooltipOff = $derived(sidebar.state !== 'collapsed' || sidebar.isMobile);
 </script>
 
-<Tooltip.Root>
+<Tooltip.Root disabled={tooltipOff}>
   <Tooltip.Trigger>
     {#snippet child({ props })}
       {@render trigger({ props })}
     {/snippet}
   </Tooltip.Trigger>
-  <Tooltip.Content
-    {side}
-    align="center"
-    hidden={sidebar.state !== 'collapsed' || sidebar.isMobile}
-    {...sidebarTooltipProps}
-  >
+  <Tooltip.Content {side} align="center" hidden={tooltipOff} {...sidebarTooltipProps}>
     {label}
   </Tooltip.Content>
 </Tooltip.Root>
