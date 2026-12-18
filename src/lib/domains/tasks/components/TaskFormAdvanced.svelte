@@ -38,11 +38,13 @@
 
 <Collapsible bind:open>
   <CollapsibleTrigger>
-    <Button variant="outline" class="w-full">
-      <FaGear class="mr-2 h-4 w-4" />
-      Advanced Settings (optional)
-      <FaChevronDown class="ml-auto h-4 w-4" />
-    </Button>
+    {#snippet child({ props })}
+      <Button {...props} variant="outline" class="w-full">
+        <FaGear class="mr-2 h-4 w-4" />
+        Advanced Settings (optional)
+        <FaChevronDown class="ml-auto h-4 w-4" />
+      </Button>
+    {/snippet}
   </CollapsibleTrigger>
   <CollapsibleContent class="mt-4 space-y-4">
     <Separator />
