@@ -583,17 +583,7 @@ fn read_description(dir: &Path) -> Option<String> {
         }
         let raw = fs::read_to_string(&f).ok()?;
         let head: String = raw.chars().take(800).collect();
-        let mut cleaned = String::with_capacity(head.len());
-        for ch in head.chars() {
-            match ch {
-                // Markdown punctuation and link syntax collapse to a space;
-                // link *text* survives because only the delimiters are dropped.
-                '#' | '*' | '`' | '>' | '_' | '[' | ']' | '(' | ')' | '!' => cleaned.push(' '),
-                '\n' | '\r' | '\t' => cleaned.push(' '),
-                _ => cleaned.push(ch),
-            }
-        }
-        let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+        let collapsed = clean_markdown_head(&head);
         let trimmed: String = collapsed.chars().take(180).collect();
         if trimmed.is_empty() {
             return None;
@@ -601,6 +591,20 @@ fn read_description(dir: &Path) -> Option<String> {
         return Some(trimmed);
     }
     None
+}
+
+/// Strip markdown punctuation and collapse whitespace; link text survives.
+fn clean_markdown_head(head: &str) -> String {
+    let mut cleaned = String::with_capacity(head.len());
+    for ch in head.chars() {
+        match ch {
+            // Only the delimiters are dropped, so link *text* is kept.
+            '#' | '*' | '`' | '>' | '_' | '[' | ']' | '(' | ')' | '!' => cleaned.push(' '),
+            '\n' | '\r' | '\t' => cleaned.push(' '),
+            _ => cleaned.push(ch),
+        }
+    }
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn now_ms() -> i64 {
@@ -934,6 +938,13 @@ fn summarise(projects: &[DiscoveredProject], root_count: usize) -> DiscoveryStat
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn markdown_cleanup_keeps_link_text() {
+        let out = super::clean_markdown_head("# Title
+See [the docs](http://x) now");
+        assert_eq!(out, "Title See the docs http://x now");
+    }
+
     use super::*;
     use std::fs;
 
