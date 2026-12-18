@@ -1,7 +1,7 @@
 ---
 id: QA-328
 title: The plain Terminal view draws a solid black strip with a small arrow under the last row, in the light theme too
-status: fixed
+status: verified
 severity: polish
 kind: ux
 area: terminal (Terminal.svelte, plain Terminal view)
@@ -46,4 +46,32 @@ Terminal.svelte makes .xterm-viewport background transparent so the parent termi
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified.
+
+- Date: 2026-12-18
+- Mode: dev:web (UI http://localhost:1420, daemon 18421) in headless Edge via Playwright, not the Tauri window. Browser colour scheme set to light or dark; page `html.dark` matched in every run. Screenshots taken at 3x device scale, bottom edge cropped to 360x70 CSS px.
+
+**What I ran:** per window size and theme, a Command Prompt tab (plain Terminal view, `echo qa328-cmd`) and the PowerShell tab switched to "Terminal view (interactive apps)" (`echo qa328-ps`). Measured `.xterm-viewport` computed background, viewport bottom vs last text row bottom, the first opaque ancestor colour, and sampled screenshot pixels inside the strip area.
+
+**Results (all 12 combinations, cmd and ps tab identical):**
+
+| window | theme | viewport bg | viewport bottom / last row bottom | strip | strip pixels | panel colour |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1280x800 | light | rgba(0, 0, 0, 0) | 730 / 721 | 9 px | rgb(250, 250, 250) | rgb(250, 250, 250) |
+| 1280x800 | dark | rgba(0, 0, 0, 0) | 730 / 721 | 9 px | rgb(18, 18, 18) | rgb(18, 18, 18) |
+| 1024x600 | light | rgba(0, 0, 0, 0) | 530 / 517 | 13 px | rgb(250, 250, 250) | rgb(250, 250, 250) |
+| 1024x600 | dark | rgba(0, 0, 0, 0) | 530 / 517 | 13 px | rgb(18, 18, 18) | rgb(18, 18, 18) |
+| 1920x1080 | light | rgba(0, 0, 0, 0) | 1010 / 1010 | none (rows fill the pane) | n/a | rgb(250, 250, 250) |
+| 1920x1080 | dark | rgba(0, 0, 0, 0) | 1010 / 1010 | none | n/a | rgb(18, 18, 18) |
+
+At 1280x800 the numbers (730 / 721, 35 rows, 9 px) are exactly those of the original issue (`viewportBg rgb(0, 0, 0)` there), so the layout is unchanged and only the colour is fixed: the 9 px and 13 px bands are now the terminal's own background (`bg-[var(--terminal-background)]`), the same pixel value as the body of the terminal and as the area below the edge. No black strip, no arrow, in light or dark. Also `.xterm` itself is transparent.
+
+**Result:** verified at all three sizes, both themes, both the Command Prompt tab and the PowerShell tab in Terminal view.
+
+**Evidence (same folder):**
+- QA-328-after-cmd-<WxH>-<theme>.png and QA-328-after-ps-terminalview-<WxH>-<theme>.png (full window, 6 each)
+- QA-328-after-cmd-<WxH>-<theme>-zoom-bottom-edge.png and QA-328-after-ps-<WxH>-<theme>-zoom-bottom-edge.png (zoomed bottom edge, 6 each)
+
+**Residuals:** none for this issue. One unrelated thing in SEEN-terminal.md (grey scrollbar thumb at 1024x600 dark).
+
+**Cleanup:** the tabs these runs created were removed over rpc by tab id (cmd tabs also via the tab's close button). No running terminal process of mine is left and no History rows remain for my tab ids.
