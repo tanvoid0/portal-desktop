@@ -1,7 +1,7 @@
 ---
 id: QA-352
 title: '"Update drive" removes a branch made on the drive copy when it points at a commit this PC already has'
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: projects/drive-sync
@@ -44,4 +44,16 @@ probably decide them together.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified.
+
+Date 2026-12-18, mode dev:web, but NOT exercised in the running app: Update drive (drive_sync_*) is desktop-only and needs a mounted volume, so the dev:web browser cannot drive it. What was run instead is the Rust test that encodes this issue's exact steps against the working tree (HEAD 05a9ba5f, includes 3c28e506).
+
+Not covered: the live "Update and delete" confirm dialog in the window with a real drive; the UI side of that dialog is the same one used for other drive-only git data (DriveSync.svelte apply(), pendingRemovals > confirmAction), which this fix reuses unchanged.
+
+Steps
+1. From src-tauri/portal-core: `cargo test --lib drive_sync` (CARGO_TARGET_DIR/BUILD_DIR pointed at D:/build/cargo/portal-core-qa because the default I: path is missing on this machine; nothing in the repo touched).
+2. Included: a_drive_only_branch_at_a_known_commit_needs_confirmation: copy a repo, `git branch x` on the drive copy, change a file on the PC, Update drive without force.
+
+Saw
+- 73 passed, 0 failed (123 s).
+- That test asserts: the first update returns pending_removals containing "branch x", copies nothing (b.txt absent on the drive, branch x still there); after confirmation the update proceeds and removes it. Expected per the issue: "the update refuses and says why" (asks first).

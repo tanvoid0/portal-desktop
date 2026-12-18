@@ -1,7 +1,7 @@
 ---
 id: QA-380
 title: "Project header: a long folder path squeezes the project name down to \"QA run d...\""
-status: fixed
+status: verified
 severity: polish
 kind: ux
 area: projects/[id] (header)
@@ -42,4 +42,15 @@ Principle: hierarchy; secondary metadata must not outweigh the heading (same ide
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified.
+
+Date 2026-12-18, mode dev:web (headless Edge on http://localhost:1420, dev daemon 18421).
+
+Steps
+1. Created fixture "QA run details long path" (196-char folder, two 60-70 char segments) via the QA-214-218 setup contents.
+2. Opened /projects/64 at 1024x600, 1280x800 and 1600x900; measured the h1 (clientWidth vs scrollWidth) and screenshotted the header.
+
+Saw
+- All three widths: heading "QA run details long path" clientW 227 = scrollW 227, truncated false (before: 104/218 at 1024, 147 at 1280).
+- The path chip now shortens instead (`D:/.../segment-one-abcdefghij...`) with the copy button; name, "active" badge and chip fit on one row at 1024.
+- Shots: QA-380-after-1024.png, QA-380-after-1280.png, QA-380-after-1600.png.

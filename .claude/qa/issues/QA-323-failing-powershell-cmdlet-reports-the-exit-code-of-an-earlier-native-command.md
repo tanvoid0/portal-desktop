@@ -1,7 +1,7 @@
 ---
 id: QA-323
 title: A failing PowerShell cmdlet reports the exit code of an earlier native command (for example -1073741510 after an interrupted ping)
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: terminal (PowerShell hooks, exit code)
@@ -83,6 +83,42 @@ Cause, checked in a plain `powershell.exe` outside the app (5.1.26100): when `2>
 - QA-323-after-native-stderr-redirect-shows-exit-1-not-128.png (git 128, git 2>&1 exit 1, `$Error.Clear()` line exit 1, cmd exit 9)
 
 **Cleanup:** every tab I opened (26 over the whole run, including the ones for the other three issues) was removed over rpc by tab id: process killed, saved session deleted, History rows cleared (`clear_command_history` with that tab id only). Afterwards no running terminal process on the daemon and 0 History rows for my tab ids. Nothing else touched.
+
+
+### Batch 8 re-check (2026-12-18)
+
+Verified.
+
+Date: 2026-12-18
+Mode: dev:web (UI localhost:1420, dev daemon 18421), headless Edge via Playwright. Windows PowerShell 5.1 tab (a fresh "Terminal 2"), Block view; History read through `load_command_history` (called from inside the page).
+
+Steps
+1. Opened /terminal, chose Windows PowerShell in the shell picker, New tab.
+2. Block view: `(Get-Command prompt).ScriptBlock.ToString().Contains('NativeCommandError')` returned `True` (new hook loaded).
+3. Ran cases 1-6 in order, then the known residual.
+4. Terminal view: `ping -n 30 127.0.0.1`, Ctrl+C after 3 s. Back to Block view, `Get-Item C:\nope`.
+5. Read the block header badge and the History rows (RPC and the panel).
+6. Removed my tabs' process, session and history rows by tab id.
+
+What I saw
+
+| # | Case | Expected | Block header | History row |
+|---|------|----------|--------------|-------------|
+| 1 | `git -C C:\nope status` | 128 | 128 | 128 |
+| 2 | `git -C C:\nope status 2>&1` | 128 | 128 | 128 |
+| 3 | `cmd /c "echo oops 1>&2 & exit 5" 2>&1` | 5 | 5 | 5 |
+| 4a | `cmd /c exit 5` | 5 | 5 | 5 |
+| 4b | then `Get-Item C:\nope` | 1 | 1 | 1 |
+| 5a | `Get-Item C:\nope` | 1 | 1 | 1 |
+| 5b | then `cmd /c exit 7` | 7 | 7 | 7 |
+| 6 | `$Error.Clear(); cmd /c exit 9` | 9 | 9 | 9 |
+| 7 | ping Ctrl+C'd (Terminal view) | -1073741510 | -1073741510 | -1073741510 |
+| 7 | then `Get-Item C:\nope` (Block view) | 1 | 1 | 1 |
+| residual | `cmd /c "echo warn 1>&2" 2>&1` (real exit 0) | out of scope | exit 1, red failed block | 1 |
+
+All 7 pass. The residual is unchanged (successful command shown as failed); it needs its own issue if not already filed.
+
+Shots (this folder): QA-323-blocks-1.png, QA-323-terminal-view-ctrlc.png, QA-323-blocks-2.png
 
 ## Fix (second pass)
 
