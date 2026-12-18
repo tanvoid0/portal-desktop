@@ -1,7 +1,7 @@
 ---
 id: QA-313
 title: "Typing `exit` in any shell tab: the History row output is the echoed command plus stray backslashes plus the Process exited banner, and the `exit` block spins forever"
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: terminal (shell exit handling, blocks and history)
@@ -50,6 +50,46 @@ Files: `src/lib/domains/terminal/utils/textUtils.ts`, `src/lib/domains/terminal/
 
 Checks: `npx vitest run src/lib/domains/terminal` 267 passed; eslint --max-warnings 0 and prettier --check on the four files clean; `pnpm check` 0 errors, 0 warnings. Live (dev:web, input bar): `exit` row output is empty in Command Prompt and Windows PowerShell, and the shell's own text in Git Bash ("exit", bash prints it) and WSL ("logout"). Not run: PowerShell Core (dead, QA-314); the Terminal-view (xterm) typing variant of `exit`, which takes the same paths.
 
+Review residuals (a reviewer read 3915bd5a; no high or medium findings, nothing blocks the commit):
+
+- `dropCommandEcho` (`textUtils.ts`) drops the echo only when it is exactly the first output line. It stays for a multi-line command, for an echo that wraps past the terminal width, and for a prompt-prefixed echo (`PS C:\> exit`), so the symptom can remain in those cases. It never mangles output; the one real-output loss is a quine such as `cat f` where `f`'s first line is `cat f` and the shell does not echo. Fix if wanted: compare against the prompt-stripped first line.
+- The bare `]\d+;[^\x07\x1b]*` fallback in the OSC regex (`textUtils.ts:22`, older than this fix) swallows everything up to the next ESC or BEL: `a[1]2;ok\nmore lines` becomes `a[1`. No ReDoS risk (1M-character inputs ran in 31 ms or less). Fix if wanted: stop the fallback at `\n`, as `outputParser.ts:72` does.
+- The "Process exited" banner is gone from the History row only; the Terminal view and the coder terminal still show it.
+
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified. # QA-313 `exit` row has stray backslashes and banner, and the exit block spins
+
+- Date: 2026-12-18
+- Mode: dev:web (http://localhost:1420, daemon 18421) in headless Edge via Playwright. Not the Tauri window. Fix under test: 3915bd5a (plus fa36310f/4125f1a9 for the spinner, per the issue's Fix).
+- Scripts: `q313.mjs` (input bar), `q313x.mjs` (typed in the Terminal view), in the scratchpad `C:\Users\tanvo\AppData\Local\Temp\claude\s\086502835321\scratchpad`.
+
+## What I ran
+
+Per shell: New tab, History open, `echo qa313-a`, `echo qa313-b`, `exit` (input bar). Then read the stored `exit` row (`load_command_history`), checked it for a backslash or "Process exited", counted spinning `.command-block`s and any `animate-spin` on the page, and took a screenshot.
+
+| shell | exit row [code, duration ms, output] | stray `\` or banner | spinning blocks / any spinner |
+| ----- | ------------------------------------ | ------------------- | ----------------------------- |
+| Command Prompt | [0, 1169, ""] | none | 0 / 0 |
+| Windows PowerShell | [0, 493, ""] | none | 0 / 0 |
+| Git Bash | [0, 11, "exit"] (bash's own text) | none | 0 / 0 |
+| WSL | [0, 607, "logout"] (shell's own text) | none | 0 / 0 |
+
+Before the fix every one of these read `exit\n\\\\\nProcess exited with code: 0` with 2 spinners. The History panel row shows a check, duration and no garbage in all four. Blocks panel for Git Bash and Windows PowerShell: the `exit` block has a check mark, not a spinner (cmd and WSL have no shell integration, so no blocks, as before).
+
+Typed in the Terminal view (xterm) instead of the input bar (the coder did not run this): Git Bash exit row [0, "exit"], 1 exit row, no backslash or banner, 0 spinners. Command Prompt exit row [0, ""], 1 exit row, 0 spinners.
+
+Screenshots: `QA-313-after-exit-commandprompt.png`, `QA-313-after-exit-windowspowershell.png`, `QA-313-after-exit-gitbash.png`, `QA-313-after-exit-wsl.png`, `QA-313-after-exit-typed-in-terminal-view-gitbash.png`, `QA-313-after-exit-typed-in-terminal-view-commandprompt.png`.
+
+Console errors during the runs: none (the 503 gate noise filtered).
+
+## Residuals
+
+- PowerShell Core not run (dead, QA-314, as instructed).
+- Observation, not filed: in Command Prompt, a command typed into the Terminal view (`echo qa313x-b`) did not get a History row, while `exit` did. cmd has no shell integration (the Blocks panel says so) so this is probably the old behaviour, but I did not compare against the pre-fix build.
+- Observation: the Windows PowerShell `exit` block in the Blocks list has no duration badge (the other blocks do); the History row has 493ms. Cosmetic.
+- A transient "Portal's dev app stopped" gate dialog (see QA-311 notes) interfered with some runs; scripts wait it out.
+
+## Cleanup
+
+Tabs closed, shells I started killed by tab id; no leaks.
