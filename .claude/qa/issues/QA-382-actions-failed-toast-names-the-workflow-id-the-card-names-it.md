@@ -1,7 +1,7 @@
 ---
 id: QA-382
 title: "Actions: the failure toast says \"qa-ci failed\" (the id) while the failure card says \"QA CI failed at ...\" (the name)"
-status: fixed
+status: verified
 severity: polish
 kind: copy
 area: projects/[id] (Actions)
@@ -41,4 +41,13 @@ Cause in code (read, not guessed): `ProjectActionsState.runTarget` in `src/lib/d
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified.
+
+2026-12-18, mode: dev:web (headless Edge, localhost:1420, dev daemon 18421)
+
+1. Opened project "QA run details" (/projects/63) > Actions > Catalog.
+2. Ran workflow card "QA CI" (it fails at qa-mix). Toast: "QA CI failed / Exit code 1 · FAIL mix.js finished with errors". The failure card reads "QA CI failed at QA Mix Fail (exit 1)". Same name in both.
+3. Ran action card "QA Env Fail". Toast: "QA Env Fail failed / Exit code 1 · ERR_PNPM_...". Not "qa-env failed".
+4. Ran action "QA Mix Ok" (success). Toast: "Ran QA Mix Ok", not "Ran qa-mix-ok".
+Screenshots: QA-382-after-toast-workflow.png, QA-382-after-toast-action.png, QA-382-after-toast-success.png (same folder).
+Not covered: multi-action run toast ("Run failed" / "Ran N actions"), unchanged by the fix.

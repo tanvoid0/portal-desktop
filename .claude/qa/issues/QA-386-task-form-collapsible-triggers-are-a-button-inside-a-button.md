@@ -1,7 +1,7 @@
 ---
 id: QA-386
 title: Task form, "Advanced Settings (optional)" and "Link Document" are a button nested inside a button
-status: fixed
+status: verified
 severity: polish
 kind: a11y
 area: tasks/create, tasks/[id]/edit
@@ -50,4 +50,14 @@ TaskFormAdvanced and DocumentLinkSelector render the Button through the trigger 
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified.
+
+Date: 2026-12-18. Mode: dev:web (Edge headless via Playwright, :1420 / daemon :18421).
+
+Steps
+1. Cold load /tasks/create. getByRole('button', {name:/Advanced Settings/}) count = 1; /Link Document/ count = 1 (was 2 each).
+2. DOM query for button-in-button / role=button-in-button: none.
+3. Clicked Advanced Settings: aria-expanded=true. Focused it and pressed Enter: aria-expanded=false (keyboard works, one tab stop).
+4. Clicked Link Document: dialog opened (QA-386-after-linkdoc-dialog.png); Escape closed it.
+5. Widths 1024, 640, 480: still one button each, layout intact (QA-386-after-1024/640/480.png).
+Edit form (tasks/[id]/edit) uses the same components; not separately opened. Nothing saved.

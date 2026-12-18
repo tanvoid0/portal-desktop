@@ -1,7 +1,7 @@
 ---
 id: QA-385
 title: New Task "Project" picker lists only "No project" for several seconds while projects load, and a search says "No projects found."
-status: fixed
+status: reopened
 severity: minor
 kind: ux
 area: tasks/create
@@ -47,8 +47,23 @@ Principle: show the loading state, never an empty-state message for data still o
 
 ## Fix
 
-TaskProjectSelect: "Loading projects�" row and empty text while the query is pending. pnpm check clean; not seen live.
+TaskProjectSelect: "Loading projects�" row and empty text while the query is pending. pnpm check clean; not seen live.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Reopened.
+
+Date: 2026-12-18. Mode: dev:web (Edge headless via Playwright, UI :1420, dev daemon :18421).
+
+Steps
+1. Delayed `get_all_projects` by 8 s (route), cold-loaded /tasks/create, opened Project picker. Saw "No project" plus a "Loading projects?" row; trigger "No project"; typing `portal` shows the loading row, not "No projects found." (QA-385-after-loading.png, QA-385-after-loading-typed.png). The loading text is there.
+2. Same cold load with NO delay: request get_all_projects finished at ~0.8 s, but the picker stays on "Loading projects?" with only "No project" for 60 s+ (never lists the 2 projects).
+3. Client-side navigation Tasks > New Task (warm cache): list shows both projects (QA-385-after-spa-nav.png).
+
+Reopen repro
+1. Open http://localhost:1420/tasks/create directly (hard load).
+2. Click Project, wait 15-60 s. Expect the 2 projects; actual: only "No project" and role=status "Loading projects?" forever.
+
+Problems
+a) Text renders as "Loading projects" + U+FFFD (replacement char). TaskProjectSelect.svelte lines 120 and 138 contain a lone byte 0x85 (cp1252 ellipsis, invalid UTF-8) instead of the "…" used elsewhere in the file ("Loading project…"). Replace with a real ellipsis.
+b) On a cold load the picker's projectsQuery stays isPending even though the backend answered; likely the query observer in the picker is not updated/settled when the form mounts on the first navigation (not seen on warm nav). Could not tell from here whether this predates the fix; the old picker showed the list eventually per the issue.

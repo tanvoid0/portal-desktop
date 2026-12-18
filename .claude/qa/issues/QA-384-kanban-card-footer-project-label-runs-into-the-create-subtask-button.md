@@ -1,7 +1,7 @@
 ---
 id: QA-384
 title: Kanban card footer, the project label runs into the "Create subtask" (+) button at the new column width
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: tasks
@@ -48,4 +48,14 @@ KanbanTaskCard.svelte: project button/label now shrink (shrink + min-w-0 overrid
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified.
+
+2026-12-18, mode: dev:web (headless Edge)
+
+Fixtures: 3 tasks "QA card A/B/C" linked to "QA run details" and "QA run details long path" (created via New Task, project picker); all deleted afterwards (plus 3 project-less "QA card one/two/three"; those carried no project).
+1. Tasks > Kanban at 1280x800: footer shows folder icon + ellipsized project ("QA run det…") then + and the status circle. Nothing overlaps.
+2. Opened a card (right rail): board columns narrow further; label shrinks to "Q." with the + and circle intact. No overlap.
+3. 1024 and 800 wide, with and without rail: same, no overlap, footer meta not clipped (scrollWidth == clientWidth on all cards).
+Caveat: the old QA-384.mjs probe still prints "overlap" (47-111 px) because it measures the un-truncated text range; the screenshots show ellipsis and no collision.
+Screenshots: QA-384-after-kanban-1280.png, -800.png, -1024.png, QA-384-after-kanban-rail-1280.png, -1024, -800.
+Not tested: Tauri window.

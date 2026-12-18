@@ -1,7 +1,7 @@
 ---
 id: QA-383
 title: "Overview at 1024 wide: a failed Test row (Failed + View output + Run + Edit) squeezes its label into a five-line column"
-status: fixed
+status: verified
 severity: polish
 kind: ux
 area: projects/[id] (Overview)
@@ -42,4 +42,14 @@ Principle: hierarchy; the label outranks the controls.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified.
+
+2026-12-18, mode: dev:web (headless Edge)
+
+1. Project "QA run details" (/projects/63) Overview at 1024x600; Test > Run (test.js exits 1).
+2. Test row now: label "Test — checks that the code still works" on one line (413 px wide, 1 line); Failed badge, View output, Run, edit icon on the same line. No sideways scroll.
+3. 800x600: label stays one line; badge and buttons wrap to a second line under it, as expected.
+4. 1920: row fine, one line.
+5. Reloaded at 1024: Failed badge becomes the quiet "Last run: failed, 902ms · View output" line; row is normal.
+Screenshots: QA-383-after-failed-row-1024.png, -800.png, -1920.png, -1024-reload.png.
+Note: the "Edit" button is an icon-only pencil, no text label visible; not part of this issue.
