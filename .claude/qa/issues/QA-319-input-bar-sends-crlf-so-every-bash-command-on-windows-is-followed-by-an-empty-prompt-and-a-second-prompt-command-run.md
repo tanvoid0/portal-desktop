@@ -1,7 +1,7 @@
 ---
 id: QA-319
 title: "Input bar sends command + `\\r\\n` on Windows: in a Git Bash tab every command is followed by an extra empty prompt and a second PROMPT_COMMAND run"
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: terminal (input bar, TerminalSession.svelte)
@@ -39,7 +39,7 @@ Cause: `TerminalSession.svelte` `handleCommandSubmit`: `const lineEnding = navig
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Fixed in 5bdbc75e: input bar sends one `` for every shell via `commandPayload` (utils/commandPayload.ts); unit test passes (4 tests). Not exercised in a live bash tab.
 
 ## Verification
 
