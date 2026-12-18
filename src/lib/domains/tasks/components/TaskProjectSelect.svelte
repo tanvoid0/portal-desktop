@@ -117,7 +117,7 @@
         class="h-9"
       />
       <Command.Empty class="py-6 text-center text-sm text-muted-foreground">
-        No projects found.
+        {projectsQuery.isPending ? 'Loading projects…' : 'No projects found.'}
       </Command.Empty>
       <Command.List class="max-h-72 overflow-y-auto p-1">
         {#if showNone}
@@ -133,6 +133,9 @@
               <span class="text-sm">No project</span>
             </Command.Item>
           </Command.Group>
+        {/if}
+        {#if projectsQuery.isPending}
+          <p class="px-2 py-3 text-sm text-muted-foreground" role="status">Loading projects…</p>
         {/if}
         {@render projectGroup('Projects', active)}
         {@render projectGroup('Archived', archived)}

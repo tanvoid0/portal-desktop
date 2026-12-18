@@ -165,7 +165,7 @@
               <Button
                 variant="link"
                 size="sm"
-                class="flex h-auto min-w-0 items-center gap-1 p-0 text-xs text-muted-foreground hover:text-foreground"
+                class="flex h-auto min-w-0 shrink items-center gap-1 p-0 text-xs text-muted-foreground hover:text-foreground"
                 onclick={(e) => {
                   e.stopPropagation();
                   onProjectClick();
@@ -173,12 +173,12 @@
                 title={project}
               >
                 <FaFolder class="h-3 w-3 shrink-0" />
-                <span class="max-w-[10rem] truncate">{project}</span>
+                <span class="max-w-[10rem] min-w-0 truncate">{project}</span>
               </Button>
             {:else if project}
-              <span class="flex min-w-0 items-center gap-1" title={project}>
+              <span class="flex min-w-0 shrink items-center gap-1" title={project}>
                 <FaFolder class="h-3 w-3 shrink-0" />
-                <span class="max-w-[10rem] truncate">{project}</span>
+                <span class="max-w-[10rem] min-w-0 truncate">{project}</span>
               </span>
             {/if}
             {#if subCount > 0}

@@ -75,7 +75,7 @@
       : 'border-border'}"
 >
   <!-- Header -->
-  <div class="flex items-center gap-2 px-3 py-2">
+  <div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
     <div class="flex-shrink-0">
       {#if isRunning}
         <Loader class="h-3.5 w-3.5 animate-spin text-status-info" />
@@ -88,7 +88,7 @@
       {/if}
     </div>
 
-    <code class="min-w-0 flex-1 truncate font-mono text-sm text-foreground" title={block.command}>
+    <code class="min-w-24 flex-1 truncate font-mono text-sm text-foreground" title={block.command}>
       {block.command || '(command running…)'}
     </code>
 

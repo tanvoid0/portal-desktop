@@ -6,6 +6,7 @@
   import { toast } from '$lib/utils/toast';
   import { queryKeys } from '$lib/domains/shared/query/keys';
   import { setEditable } from '../api/databaseApi';
+  import type { DbSource } from '../generated';
 
   interface Props {
     sourceId: string;
@@ -21,7 +22,23 @@
   const client = useQueryClient();
   const toggle = createMutation(() => ({
     mutationFn: (on: boolean) => setEditable(sourceId, on, scope),
-    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.database.sources }),
+    // Follow the switch at once (QA-389): the source list takes seconds to refetch, and the pane
+    // derives its Save / Delete from it. Refetch in the background, without holding the switch.
+    onSuccess: (_r: unknown, on: boolean) => {
+      client.setQueryData<DbSource[]>(queryKeys.database.sources, (list) =>
+        list?.map((s) =>
+          s.id === sourceId
+            ? {
+                ...s,
+                editableScopes: on
+                  ? [...new Set([...s.editableScopes, scope])]
+                  : s.editableScopes.filter((x) => x !== scope),
+              }
+            : s
+        )
+      );
+      void client.invalidateQueries({ queryKey: queryKeys.database.sources });
+    },
     onError: (e: unknown) => toast.error('Could not toggle editing', String(e)),
   }));
 </script>

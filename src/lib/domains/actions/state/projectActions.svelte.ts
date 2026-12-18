@@ -345,6 +345,15 @@ export class ProjectActionsState {
     return ok && this.project.id === project.id;
   }
 
+  // The name the catalog shows for a run target (a workflow or an action), the id before it loads.
+  private targetName(target: string): string {
+    return (
+      this.workflows.find((w) => w.id === target)?.name ??
+      this.actionsList.find((x) => x.id === target)?.name ??
+      target
+    );
+  }
+
   runTarget = async (target: string | string[], event?: Event) => {
     event?.preventDefault();
     event?.stopPropagation();
@@ -392,13 +401,15 @@ export class ProjectActionsState {
         // Stopped by the user — stopRun already said so; not a failure.
       } else if (result.success) {
         toast.success(
-          typeof target === 'string' ? `Ran ${target}` : `Ran ${target.length} actions`,
+          typeof target === 'string'
+            ? `Ran ${this.targetName(target)}`
+            : `Ran ${target.length} actions`,
           result.remoteRunId ? `Remote: ${result.remoteRunId}` : undefined
         );
       } else {
         // Short + auto-dismissing: the failure card / run details carry the output.
         toast.error(
-          typeof target === 'string' ? `${target} failed` : 'Run failed',
+          typeof target === 'string' ? `${this.targetName(target)} failed` : 'Run failed',
           failureLine(result),
           { duration: 5000 }
         );

@@ -898,3 +898,32 @@ describe('a command that could not be sent', () => {
     ]);
   });
 });
+
+describe('commands in a shell without integration (QA-360)', () => {
+  const CR = '\r';
+  it('learns each command as it is sent, and the exit does not learn the last again', async () => {
+    const { TerminalService } = await fresh();
+
+    await TerminalService.submitCommand('t1', 'p1', 'echo one', 'echo one' + CR, {
+      learnNow: true,
+    });
+    await TerminalService.submitCommand('t1', 'p1', 'echo two', 'echo two' + CR, {
+      learnNow: true,
+    });
+    await TerminalService.completeCurrentCommand(0, 't1', 'p1');
+
+    expect(collectCommandPattern.mock.calls.map((c) => c[0])).toEqual(['echo one', 'echo two']);
+  });
+
+  it('learns nothing for a command that could not be sent', async () => {
+    const { TerminalService } = await fresh();
+    request.mockRejectedValue(new Error('No stdin handle found'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(
+      TerminalService.submitCommand('t1', 'p1', 'ls', 'ls' + CR, { learnNow: true })
+    ).rejects.toThrow();
+
+    expect(collectCommandPattern).not.toHaveBeenCalled();
+  });
+});

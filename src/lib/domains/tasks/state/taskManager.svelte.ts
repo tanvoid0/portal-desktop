@@ -77,7 +77,9 @@ export class TaskManagerState {
 
   projectLabel = $derived(
     this.selectedProject === 'all'
-      ? (t: Task) => (hasProject(t) ? this.nameOf(t.resourceId!) : undefined)
+      ? (t: Task) =>
+          // No label until the project list is in: a guess would read "Unknown project".
+          hasProject(t) && !this.projectsQuery.isPending ? this.nameOf(t.resourceId!) : undefined
       : undefined
   );
 

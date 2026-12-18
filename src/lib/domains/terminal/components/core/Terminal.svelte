@@ -161,4 +161,10 @@
     height: 100% !important;
     width: 100% !important;
   }
+  /* The viewport is taller than the rows (remainder under the last row); xterm paints it with its
+     own colour, which showed as a black strip in the light theme (QA-328). The parent has the theme
+     background, so let it show. */
+  .terminal-host :global(.xterm-viewport) {
+    background-color: transparent !important;
+  }
 </style>

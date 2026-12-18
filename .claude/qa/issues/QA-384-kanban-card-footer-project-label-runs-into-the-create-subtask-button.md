@@ -1,7 +1,7 @@
 ---
 id: QA-384
 title: Kanban card footer, the project label runs into the "Create subtask" (+) button at the new column width
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: tasks
@@ -44,7 +44,7 @@ Principle: nothing may overlap; truncate the flexible part, keep the fixed contr
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+KanbanTaskCard.svelte: project button/label now shrink (shrink + min-w-0 override the Button base shrink-0), meta block flex-1, so the name truncates before the + button. pnpm check clean; not seen live.
 
 ## Verification
 

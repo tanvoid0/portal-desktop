@@ -3,6 +3,8 @@ import type { DriveProjectStatus } from '../generated/DriveProjectStatus';
 import {
   actionHint,
   copiedLine,
+  dropRepeated,
+  shortSize,
   describeDetails,
   describeState,
   destinationLine,
@@ -321,5 +323,20 @@ describe('skipReason (QA-221)', () => {
     expect(skipReason(row({ state: 'error' }))).toBeNull();
     expect(skipReason({ error: 'Status failed' })).toBeNull();
     expect(skipReason({})).toBeNull();
+  });
+});
+
+describe('QA-378 copy', () => {
+  it('says B, not Bytes', () => {
+    expect(shortSize('24 Bytes')).toBe('24 B');
+    expect(shortSize('26.3 KB')).toBe('26.3 KB');
+  });
+  it('drops an outcome line the row already shows', () => {
+    const shown = 'Cannot be set up here (a .git is already there). Move it off the drive copy.';
+    const lines = [
+      'tool: Cannot be set up here (a .git is already there). Move it off the drive copy.',
+      'other failure',
+    ];
+    expect(dropRepeated(lines, shown)).toEqual(['other failure']);
   });
 });

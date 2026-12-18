@@ -1,7 +1,7 @@
 ---
 id: QA-378
 title: 'Drive sync outcome copy: ''Copied 1 files'', ''Bytes'', and the same explanation twice when a repository cannot be set up'
-status: open
+status: fixed
 severity: polish
 kind: copy
 area: projects/drive-sync

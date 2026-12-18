@@ -1,7 +1,7 @@
 ---
 id: QA-387
 title: Kanban cards read "Unknown project" on every task for several seconds after the page loads
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: tasks
@@ -41,7 +41,7 @@ Principle: show a loading state, not a wrong value.
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+taskManager.projectLabel returns no label while projectsQuery is pending, so no "Unknown project" flash. pnpm check clean; not seen live.
 
 ## Verification
 

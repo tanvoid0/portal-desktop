@@ -105,10 +105,12 @@
   {:else}
     <Dialog bind:open={isOpen}>
       <DialogTrigger>
-        <Button variant="outline" class="w-full justify-start">
-          <FaLink class="mr-2 h-4 w-4" />
-          Link Document
-        </Button>
+        {#snippet child({ props })}
+          <Button {...props} variant="outline" class="w-full justify-start">
+            <FaLink class="mr-2 h-4 w-4" />
+            Link Document
+          </Button>
+        {/snippet}
       </DialogTrigger>
       <DialogContent class="max-w-2xl">
         <DialogHeader>

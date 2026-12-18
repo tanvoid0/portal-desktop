@@ -1,7 +1,7 @@
 ---
 id: QA-316
 title: "Git Bash with `shopt -s extdebug` in ~/.bashrc: every command is followed by a phantom `__git_ps1` block and History row (half the rows are fake)"
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: terminal (bash shell integration, Rust manager.rs)
@@ -47,6 +47,40 @@ Files: `src-tauri/portal-core/src/domains/terminal/manager.rs` (hook script, its
 
 Checks: `cargo test --lib domains::terminal::manager` 60 passed; `cargo clippy --all-targets -- -D warnings` in portal-core clean; live: dev:web Git Bash tab, `shopt -s extdebug`, 3 commands, 0 phantom rows. Could not run the original script (it needs instance 2 with a throwaway HOME); used the same flow in the dev instance with extdebug typed into the tab.
 
+Review residuals (a reviewer replayed the committed rc script on Git Bash 5.2 before and after the guard; no high or medium findings):
+
+- Pipelines, `&&` lists, a typed `$(...)`, functions and `bash -c` fire at `BASH_SUBSHELL=0` or not at all, so the guard does not hide them; exit codes are unchanged because the precmd captures `$?` first.
+- A typed `( ... )` under extdebug on the trap-only path (bash before 4.4, or stderr redirected) now emits its output before the start marker. That matches non-extdebug behaviour; before the guard the output stayed in the block but a duplicate start and end pair made a phantom block.
+- Test gap: the `legacy=false` half of `bash_hooks_ignore_the_prompt_own_commands_under_extdebug` also passes without the guard (the PS0 path already ignored those firings); only `legacy=true` fails without it, and the test never types a subshell under extdebug.
+- `manager.rs`: the added lines are CRLF; six older LF-only lines (52 to 57) come from 7c792a1b.
+
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified.
+
+- Date: 2026-12-18
+- Mode: dev:web (http://localhost:1420, daemon 18421) in headless Edge via Playwright. Not the Tauri window. Fix under test: f9f8b508. The original repro needs instance 2 with a throwaway HOME and CDP, so I used the coder's route: `shopt -s extdebug` typed into the tab. Script: `q316.mjs` (and `q316n.mjs`, the no-extdebug control) in the scratchpad `C:\Users\tanvo\AppData\Local\Temp\claude\s\086502835321\scratchpad`.
+
+## What I ran
+
+Git Bash tab (default Git Bash PS1 with `$(__git_ps1)`), History open. Typed in the input bar: `shopt -s extdebug`, then `echo qa316-1`, `echo qa316-2 | cat`, `false # qa316-3`, `(cd /tmp; ls | head -3)`, `echo a | cat`.
+
+Result with extdebug on:
+- 6 commands typed -> exactly 6 stored History rows: shopt 0, echo 0, pipe 0, `false` 1, subshell 0 (output = the 3 `/tmp` entries), `echo a | cat` 0.
+- Phantom `__git_ps1` rows: 0. Rows whose output holds prompt text (`tanvo@`/`MINGW64`): 0. Before the fix: 6 rows for 3 commands with `__git_ps1` rows.
+- Blocks panel: 6 total, 0 spinning blocks (the 12 titles the script counted are the main list plus the side panel, 6 distinct).
+- The typed subshell `(cd /tmp; ls | head -3)` is one block with its output, exit 0 (QA-312 behaviour intact). The pipe is one block.
+- Console errors: none.
+
+Control, same commands without extdebug: 5 commands -> 5 rows, 0 phantom, 0 spinners.
+
+Screenshots: `QA-316-after-extdebug-gitbash-history.png`, `QA-316-after-no-extdebug-gitbash-history.png`.
+
+## Residuals
+
+- Not tested: the real `~/.bashrc` with extdebug set at shell start (only typed into a running tab); `set -T` (functrace); bash before 4.4 / trap-only path (covered only by the coder's unit test).
+- Transient dev-app gate dialog (see QA-311 notes) interfered with some runs; the scripts wait it out.
+
+## Cleanup
+
+Tab closed, shells I started killed by tab id; no leaks.

@@ -1,7 +1,7 @@
 ---
 id: QA-383
 title: "Overview at 1024 wide: a failed Test row (Failed + View output + Run + Edit) squeezes its label into a five-line column"
-status: open
+status: fixed
 severity: polish
 kind: ux
 area: projects/[id] (Overview)

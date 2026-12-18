@@ -260,8 +260,8 @@
       {#each ROWS as row (row.field)}
         {@const value = project[row.field]}
         <div class="space-y-1">
-          <div class="flex items-center justify-between gap-2">
-            <div class="min-w-0">
+          <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <div class="min-w-48 flex-1">
               <span class="text-sm font-medium">{row.label}</span>
               <span class="text-sm text-muted-foreground"> — {row.help}</span>
               {#if row.kind === 'start' && project.dev_port}

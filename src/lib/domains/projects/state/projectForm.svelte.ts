@@ -102,6 +102,11 @@ function matchIds(names: string[], list: { id: number; name: string }[]): string
   return [...ids].map((id) => id.toString());
 }
 
+/** Detected names that have no entry in the list yet (matchIds drops them). */
+export function unmatchedNames(names: string[], list: { name: string }[]): string[] {
+  return names.filter((n) => !list.some((e) => e.name.toLowerCase() === n.toLowerCase()));
+}
+
 export class ProjectFormState {
   name = $state('');
   description = $state('');
@@ -156,6 +161,9 @@ export class ProjectFormState {
 
   /** How many framework / package manager / language chips came from the folder. */
   detectedChipCount = $state(0);
+
+  /** Stack names the folder showed that the lists have no entry for, so no chip could be set. */
+  detectedUnlisted = $state<string[]>([]);
 
   /** Command fields the folder supplied, and what it supplied (for the "Detected" hints). */
   detectedFields = $state<string[]>([]);
@@ -300,6 +308,12 @@ export class ProjectFormState {
         forceSync
       );
 
+      this.detectedUnlisted = [
+        ...unmatchedNames(analysis.frameworks, this.frameworks),
+        ...unmatchedNames(analysis.package_managers, this.packageManagers),
+        ...unmatchedNames(analysis.languages, this.languages),
+      ];
+
       const fromDisk = {
         build_command: analysis.build_command ?? undefined,
         start_command: analysis.start_command ?? undefined,
@@ -411,6 +425,7 @@ export class ProjectFormState {
     this.learnedFills.clear();
     this.learnedFields = [];
     this.analyzed = false;
+    this.detectedUnlisted = [];
   }
 
   /** Replace the previously detected chips with `fresh`, keeping the user's own picks. */

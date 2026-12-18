@@ -36,7 +36,9 @@
     <AlertDialogContent>
       <AlertDialogHeader>
         <AlertDialogTitle>{request.title}</AlertDialogTitle>
-        <AlertDialogDescription>{request.message}</AlertDialogDescription>
+        <AlertDialogDescription class="whitespace-pre-line"
+          >{request.message}</AlertDialogDescription
+        >
       </AlertDialogHeader>
       <AlertDialogFooter>
         <AlertDialogCancel>{request.cancelLabel}</AlertDialogCancel>

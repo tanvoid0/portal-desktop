@@ -1,7 +1,7 @@
 ---
 id: QA-323
 title: A failing PowerShell cmdlet reports the exit code of an earlier native command (for example -1073741510 after an interrupted ping)
-status: open
+status: reopened
 severity: minor
 kind: bug
 area: terminal (PowerShell hooks, exit code)
@@ -36,3 +36,50 @@ Where: `src-tauri/portal-core/src/domains/terminal/manager.rs` line 778, in the 
 ## Repro
 
 `CDP_PORT=9223 node .claude/qa/scripts/QA-320-live-powershell.mjs "Terminal 1" QA-323-repro` (prints `"Get-Item C:\nope" -> [{"exit":-1073741510,...}]`; needs a PowerShell tab on a dev instance 2).
+
+## Fix
+
+Fixed in b440d383 (the autopilot session): the Windows PowerShell prompt hook reads `$Error[0]` to tell a failed cmdlet from a native failure, so a cmdlet error no longer reports an earlier native command's exit code. It was checked in a standalone script, not live.
+
+## Verification
+
+Reopened.
+
+- Date: 2026-12-18
+- Mode: dev:web (UI http://localhost:1420, daemon 18421) in headless Edge via Playwright, not the Tauri window. Windows PowerShell tab (`powershell.exe`, PSEdition Desktop 5.1), Block view and Terminal view.
+
+**Short version.** The two cases in the issue are fixed. The fix breaks a control the brief asked about: a native command that fails while its stderr is redirected with `2>&1` now reports exit 1 instead of its own code (git: 128 before the fix, 1 now). Reopening so the hook can tell a native stderr record from a failed cmdlet.
+
+**Proof the fix is loaded.** First command in a fresh tab: `(Get-Command prompt).ScriptBlock.ToString().Contains('__portal_last_err')` returned `True`. `$PSVersionTable.PSEdition` returned `Desktop`.
+
+**Original cases, rerun (block exit badge = History row exit_code, read through `load_command_history`):**
+- (a) `cmd /c exit 5` -> block `exit 5`, History 5. Then `Get-Item C:\nope` -> block `exit 1`, History 1 (was 5 before the fix). Pass.
+- (b) Terminal view: `ping -n 30 127.0.0.1`, Ctrl+C after 3 s -> ping row -1073741510 (correct, STATUS_CONTROL_C_EXIT). Back to Block view, `Get-Item C:\nope` -> block `exit 1`, History 1 (was -1073741510). Pass.
+
+**Controls:**
+- `cmd /c exit 5` alone, first command in the tab -> 5. Pass.
+- `cmd /c exit 5`, then `Get-Date` -> `Get-Date` 0 (no badge). Pass.
+- `Get-Item C:\nope`, then `cmd /c exit 7` -> 7 (block and History). Pass.
+- `cmd /c "dir C:\nope 2>&1"` (redirect inside cmd) -> 1, which is dir's real errorlevel. Pass, but this form does not exercise the problem below.
+- `cmd /c "echo oops 1>&2 & exit 5"` (no PowerShell redirect) -> 5. Pass.
+- FAIL: `cmd /c "echo oops 1>&2 & exit 5" 2>&1` (redirect done by PowerShell) -> block `exit 1`, History 1. The same command without `2>&1` is 5.
+- FAIL: `git -C C:\nope status` -> 128 (correct). `git -C C:\nope status 2>&1` -> 1. Same command, same failure, different number.
+- Edge: `$Error.Clear(); cmd /c exit 9` on one line -> 1 (a separate `cmd /c exit 9` -> 9). Rare, same cause family (the saved last-error reference no longer matches).
+
+**Reopen: numbered repro steps**
+1. Terminal, PowerShell tab (Windows PowerShell), Block view.
+2. Run `git -C C:\nope status`. Block header and History row show exit 128.
+3. Run `git -C C:\nope status 2>&1`. Expected 128 (git failed, the same failure as step 2). Actual: block header, error card and History row all show exit 1.
+4. Same with `cmd /c "echo oops 1>&2 & exit 5" 2>&1`: expected 5, actual 1.
+
+Cause, checked in a plain `powershell.exe` outside the app (5.1.26100): when `2>&1` is applied to a native command, each stderr line becomes an `ErrorRecord` in `$Error` (`FullyQualifiedErrorId` = `NativeCommandErrorMessage`, `$LASTEXITCODE` still 5 or 128). The new `$newErr` check in `prompt` in manager.rs (~line 792) sees a new `$Error[0]`, so it returns 1 and never reaches `$LASTEXITCODE`. A failed cmdlet gives `PathNotFound,Microsoft.PowerShell.Commands.GetItemCommand`, so a check that ignores records whose `FullyQualifiedErrorId` starts with `NativeCommandError` would keep (a) and (b) and restore the native code. Suggestion only; the coder decides. The pre-fix value 128 follows from the old formula (`$LASTEXITCODE` truthy -> used); I did not run the old hook.
+
+**Residual, pre-existing (not caused by the fix, same area):** `cmd /c "echo warn 1>&2" 2>&1` (exit code 0, one stderr line) shows `exit 1` and a red failed block. Windows PowerShell 5.1 sets `$?` to false when redirected stderr produced records; the old formula also fell through to 1 here (derived, not observed on the old hook). A successful command is shown as failed. Worth a separate minor issue.
+
+**Evidence (same folder):**
+- QA-323-after-blocks-exit-codes.png
+- QA-323-after-ctrlc-then-cmdlet-blocks.png (ping -1073741510 then Get-Item exit 1)
+- QA-323-after-history-panel.png
+- QA-323-after-native-stderr-redirect-shows-exit-1-not-128.png (git 128, git 2>&1 exit 1, `$Error.Clear()` line exit 1, cmd exit 9)
+
+**Cleanup:** every tab I opened (26 over the whole run, including the ones for the other three issues) was removed over rpc by tab id: process killed, saved session deleted, History rows cleared (`clear_command_history` with that tab id only). Afterwards no running terminal process on the daemon and 0 History rows for my tab ids. Nothing else touched.

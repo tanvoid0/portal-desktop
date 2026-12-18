@@ -75,6 +75,8 @@
     queryKey: queryKeys.database.mongoDocs(sourceId, db, collection, filter, page),
     queryFn: () => mongoFind(sourceId, db, collection, filter, PAGE_SIZE, page * PAGE_SIZE),
     retry: false,
+    // Another client may write to the collection: re-opening it reads again (QA-388).
+    staleTime: 0,
     // The previous page stays on screen while the next one loads, so Prev / Next (and the focus on
     // them) are not torn down by a "Loading..." in between, and the new page is announced in place.
     placeholderData: keepPreviousData,
@@ -283,6 +285,9 @@
     <span role="status" class="text-xs text-muted-foreground tabular-nums">
       {#if docs.data}{documentCount(docs.data.total)}{/if}
     </span>
+    <Button variant="outline" size="sm" disabled={docs.isFetching} onclick={() => docs.refetch()}
+      >Refresh</Button
+    >
     {#if editable}
       <Button variant="outline" size="sm" onclick={() => pick('new')}>New document</Button>
     {/if}

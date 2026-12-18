@@ -37,10 +37,19 @@
 
   const SUBS = ['catalog', 'history', 'generate', 'release', 'github'];
   const initialSub = page.url.searchParams.get('sub');
+  let detailsEl = $state<HTMLElement | null>(null);
   let tab = $state(SUBS.includes(initialSub ?? '') ? (initialSub as string) : 'catalog');
   const failedRuns = $derived(a.runHistory.filter((r) => r.status === 'failed').length);
 
   // Keep the sub-tab in the URL (replace, no history entry) so refresh and links land on it.
+  // Stacked layout (below lg): the details sit under the whole list, so bring them into view
+  // when a run is picked. On lg the pane is sticky beside the list instead.
+  $effect(() => {
+    if (!a.selectedRunId || !detailsEl) return;
+    if (window.matchMedia('(min-width: 1024px)').matches) return;
+    detailsEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+
   $effect(() => {
     const params = new URLSearchParams(page.url.search);
     if (params.get('sub') === tab) return;
@@ -212,7 +221,10 @@
             }}
           />
         </div>
-        <div class="min-w-0">
+        <div
+          bind:this={detailsEl}
+          class="min-w-0 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-y-auto"
+        >
           {#if a.selectedRunId && a.selectedKind && a.selectedKind !== 'action'}
             <PipelineRunDetail
               executionId={a.selectedRunId}

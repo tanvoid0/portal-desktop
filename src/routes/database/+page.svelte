@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { beforeNavigate, goto } from '$app/navigation';
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
   import RotateCw from '~icons/fa6-solid/rotate-right';
   import PathPickerButton from '$lib/components/path-picker-button.svelte';
@@ -76,6 +77,19 @@
   // database remounts the pane (`{#key}` below) and would drop it, so ask first (QA-253).
   // The Data tab stays mounted (hidden) while the Query tab is open, so a tab switch loses nothing.
   let editorDirty = $state(false);
+
+  // Leaving the page (nav link, Back) would drop the draft too (QA-390). Cancel, ask, then go on.
+  let leaving = false;
+  beforeNavigate((nav) => {
+    if (!editorDirty || leaving || !nav.to || nav.type === 'leave') return;
+    nav.cancel();
+    const to = nav.to.url;
+    void confirmDiscardEdits().then((ok) => {
+      if (!ok) return;
+      leaving = true;
+      void goto(to).finally(() => (leaving = false));
+    });
+  });
 
   async function select(sourceId: string, table: string, db?: string) {
     const same = sel?.sourceId === sourceId && sel.table === table && sel.db === db;

@@ -2012,9 +2012,10 @@ thread_local! {
     static AFTER_WALK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = Default::default();
 }
 
-/// Git data a copy to the drive would delete: refs other than branches and the
-/// stash, and remotes, that the drive repo has and this PC's lacks. Notes are
-/// refs under `refs/notes`. Branches are guarded by the state check instead.
+/// Git data a copy to the drive would delete: branches (by name, so one at a
+/// commit this PC already has is still seen, QA-352), refs other than branches
+/// and the stash, and remotes, that the drive repo has and this PC's lacks.
+/// Notes are refs under `refs/notes`.
 fn drive_only_git(local: &Path, replica: &Path, rel: &str) -> Vec<String> {
     let (here, there) = (join(local, rel), join(replica, rel));
     if !is_repo(&here) || !is_repo(&there) {
@@ -2024,7 +2025,7 @@ fn drive_only_git(local: &Path, replica: &Path, rel: &str) -> Vec<String> {
         git_at(repo, None, &["for-each-ref", "--format=%(refname)"])
             .unwrap_or_default()
             .lines()
-            .filter(|r| !r.starts_with("refs/heads/") && *r != "refs/stash")
+            .filter(|r| *r != "refs/stash")
             .map(str::to_string)
             .collect()
     };
@@ -2045,6 +2046,9 @@ fn drive_only_git(local: &Path, replica: &Path, rel: &str) -> Vec<String> {
     for r in refs(&there).difference(&mine) {
         let kind = if r.starts_with("refs/notes/") {
             "note"
+        } else if let Some(b) = r.strip_prefix("refs/heads/") {
+            out.push(format!("{label}branch {b}"));
+            continue;
         } else {
             "ref"
         };

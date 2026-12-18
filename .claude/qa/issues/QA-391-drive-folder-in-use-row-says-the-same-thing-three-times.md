@@ -1,7 +1,7 @@
 ---
 id: QA-391
 title: 'External drive: a "folder in use" row says the same thing three times, in two different path spellings'
-status: open
+status: fixed
 severity: polish
 kind: copy
 area: projects/sync (External drive)

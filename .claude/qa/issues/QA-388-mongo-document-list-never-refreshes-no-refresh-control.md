@@ -1,7 +1,7 @@
 ---
 id: QA-388
 title: The Mongo document list never refreshes - a document added or deleted elsewhere stays invisible / listed, and the pane has no Refresh control
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: database/mongo
@@ -49,7 +49,7 @@ Related: QA-264 (the Redis pane, same root cause, still open).
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Added a Refresh button to MongoPane and staleTime 0 on the docs query so re-opening re-reads. Not run against a live Mongo (unverified).
 
 ## Verification
 

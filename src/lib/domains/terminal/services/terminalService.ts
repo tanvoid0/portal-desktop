@@ -49,6 +49,8 @@ export class TerminalService {
     processId?: string;
     /** The shell already reported this command ended and history has it. */
     recorded?: boolean;
+    /** Learning already has it (a shell without integration learns at submit). */
+    learned?: boolean;
   } | null = null;
 
   /** A process has a queue for as long as a send to it is on its way; the next waits for it (QA-336). */
@@ -350,7 +352,8 @@ export class TerminalService {
     tabId: string,
     processId: string,
     command: string,
-    payload: string
+    payload: string,
+    options: { learnNow?: boolean } = {}
   ): Promise<void> {
     this.startCommandTracking(command, tabId, processId);
     const entryId = commandHistoryStore.addEntry(tabId, {
@@ -371,6 +374,12 @@ export class TerminalService {
         this.currentCommand = null;
       }
       throw error;
+    }
+    // A shell without integration (cmd.exe) never reports a command's end, and only the
+    // last one would be learned at exit: learn each as it is sent, outcome unknown (QA-360).
+    if (options.learnNow && this.currentCommand?.command === command.trim()) {
+      this.currentCommand.learned = true;
+      await this.learnCommand(command.trim(), undefined);
     }
   }
 
@@ -464,7 +473,7 @@ export class TerminalService {
             { endedBy: 'process-exit' }
           );
         }
-        await this.learnCommand(current.command, detectedExitCode);
+        if (!current.learned) await this.learnCommand(current.command, detectedExitCode);
       }
     }
   }

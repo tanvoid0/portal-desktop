@@ -1,7 +1,7 @@
 ---
 id: QA-392
 title: 'External drive: after a bulk copy, a row that was just copied says "Copy / update selected skips this project", and two summary lines disagree'
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: projects/sync (External drive)

@@ -1,7 +1,7 @@
 ---
 id: QA-390
 title: Leaving the Database page (nav link or browser back) with unsaved text in the Mongo editor loses it without a prompt
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: database/mongo

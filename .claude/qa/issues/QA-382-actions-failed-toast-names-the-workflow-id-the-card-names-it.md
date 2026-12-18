@@ -1,7 +1,7 @@
 ---
 id: QA-382
 title: "Actions: the failure toast says \"qa-ci failed\" (the id) while the failure card says \"QA CI failed at ...\" (the name)"
-status: open
+status: fixed
 severity: polish
 kind: copy
 area: projects/[id] (Actions)

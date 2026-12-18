@@ -101,7 +101,13 @@
                   </div>
                 </div>
               </div>
-              <Button variant="ghost" size="sm" onclick={() => onAdd(item)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Add {item.name}"
+                title="Add {item.name}"
+                onclick={() => onAdd(item)}
+              >
                 <Plus class="h-4 w-4" />
               </Button>
             </div>
