@@ -789,7 +789,13 @@ if (Test-Path Function:\prompt) {
 }
 
 function Global:prompt {
-  $code = if ($?) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }
+  $ok = $?
+  # A failed cmdlet adds an entry to $Error; a failed native program does not. $LASTEXITCODE
+  # outlives later cmdlets, so it only counts when no new error was recorded (QA-323).
+  $lastErr = if ($global:Error.Count -gt 0) { $global:Error[0] } else { $null }
+  $newErr = -not [object]::ReferenceEquals($lastErr, $Global:__portal_last_err)
+  $Global:__portal_last_err = $lastErr
+  $code = if ($ok) { 0 } elseif ($newErr) { 1 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }
   __PortalOscWrite "B;$code"
   & $Global:__portal_original_prompt
 }

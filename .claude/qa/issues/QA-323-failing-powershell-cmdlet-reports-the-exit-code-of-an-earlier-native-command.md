@@ -1,7 +1,7 @@
 ---
 id: QA-323
 title: A failing PowerShell cmdlet reports the exit code of an earlier native command (for example -1073741510 after an interrupted ping)
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: terminal (PowerShell hooks, exit code)
