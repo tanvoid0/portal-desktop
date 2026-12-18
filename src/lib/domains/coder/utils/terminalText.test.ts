@@ -39,13 +39,15 @@ describe('stripTerminalControl', () => {
     expect(stripTerminalControl('done\x1b')).toBe('done');
   });
 
-  it('strips the same text whichever way the chunks were cut', () => {
+  it('never shows part of a control sequence while the buffer is still growing', () => {
     const raw = '\x1b[?9001h\x1b]0;title\x07\x1b[32mgreen\x1b[0m\r\nline2\r\n\x1b]133;D;0\x1b\\';
     const whole = stripTerminalControl(raw);
     expect(whole).toBe('green\nline2\n');
+    // The agent reads the buffer while the command is still printing, so it ends anywhere,
+    // inside a sequence included: the text read then is always the start of the final text.
     for (let cut = 1; cut < raw.length; cut++) {
-      const chunks = [raw.slice(0, cut), raw.slice(cut)];
-      expect(stripTerminalControl(chunks.join(''))).toBe(whole);
+      const partial = stripTerminalControl(raw.slice(0, cut));
+      expect(whole.startsWith(partial), `cut at ${cut}: ${JSON.stringify(partial)}`).toBe(true);
     }
   });
 
