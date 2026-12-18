@@ -1,7 +1,7 @@
 ---
 id: QA-380
 title: "Project header: a long folder path squeezes the project name down to \"QA run d...\""
-status: open
+status: fixed
 severity: polish
 kind: ux
 area: projects/[id] (header)

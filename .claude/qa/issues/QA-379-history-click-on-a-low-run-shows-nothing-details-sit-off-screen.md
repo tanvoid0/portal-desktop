@@ -1,7 +1,7 @@
 ---
 id: QA-379
 title: "Actions > History: clicking a run low in the list highlights it but its Run details are thousands of pixels above the view"
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: projects/[id] (Actions > History)
@@ -38,7 +38,7 @@ Principle: feedback after every action; spatial consistency (the thing you picke
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Details pane is sticky beside the list on lg (ProjectActionsPanel.svelte); below lg it scrolls into view on select. pnpm check clean; not seen live.
 
 ## Verification
 

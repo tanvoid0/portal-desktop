@@ -1,7 +1,7 @@
 ---
 id: QA-389
 title: After flipping "Enable editing for database ..." the pane keeps the "Editing on" badge and live Save / Delete for ~3 s (the switch is disabled until the whole source list refetches)
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: database/mongo

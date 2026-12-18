@@ -1,7 +1,7 @@
 ---
 id: QA-385
 title: New Task "Project" picker lists only "No project" for several seconds while projects load, and a search says "No projects found."
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: tasks/create
@@ -47,7 +47,7 @@ Principle: show the loading state, never an empty-state message for data still o
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+TaskProjectSelect: "Loading projects…" row and empty text while the query is pending. pnpm check clean; not seen live.
 
 ## Verification
 

@@ -1,7 +1,7 @@
 ---
 id: QA-386
 title: Task form, "Advanced Settings (optional)" and "Link Document" are a button nested inside a button
-status: open
+status: fixed
 severity: polish
 kind: a11y
 area: tasks/create, tasks/[id]/edit
@@ -46,7 +46,7 @@ Script output: `buttons named "Advanced Settings": 2 (expected 1)`, `button elem
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+TaskFormAdvanced and DocumentLinkSelector render the Button through the trigger child snippet, so there is one button. pnpm check clean; not seen live.
 
 ## Verification
 

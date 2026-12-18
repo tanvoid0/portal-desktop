@@ -1,7 +1,7 @@
 ---
 id: QA-352
 title: '"Update drive" removes a branch made on the drive copy when it points at a commit this PC already has'
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: projects/drive-sync
