@@ -1,7 +1,7 @@
 ---
 id: QA-330
 title: "Cards in the right-hand Command Blocks panel show no command"
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: terminal
@@ -36,7 +36,7 @@ manual - steps above
 
 ## Fix
 
-<!-- coder -->
+Header row now wraps (flex-wrap) and the command has min-w-24, so metadata drops to a second line instead of squeezing the command to 0 px. Not seen live. No MCP impact.
 
 ## Verification
 
