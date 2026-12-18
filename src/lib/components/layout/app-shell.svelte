@@ -11,7 +11,7 @@
   import { createDashboardOverviewQuery } from '$lib/domains/dashboard/queries/dashboardQueries';
   import { logger, themeStore, resolvedTheme } from '$lib/domains/shared';
   import { breadcrumbItems } from '$lib/domains/shared/stores/breadcrumbStore';
-  import { terminalActions, reapOrphanedShells } from '$lib/domains/terminal';
+  import { terminalActions, reapOrphanedShells, rememberRestoredTabs } from '$lib/domains/terminal';
   import { learningService } from '$lib/domains/learning';
   import { settingsActions } from '$lib/domains/settings/stores/settingsStore';
   import ToastContainer from '$lib/components/ui/toast-container.svelte';
@@ -49,6 +49,10 @@
   } from '$lib/config/layout-breakpoints';
 
   const log = logger.createScoped('AppLayout');
+
+  // Before any child mounts: a terminal mounting drops the tabs it finds stale, and the shells an
+  // earlier page left for them still have to be found (QA-311).
+  rememberRestoredTabs();
 
   // Get children snippet from props for Svelte 5
   let { children }: { children: Snippet<[]> } = $props();

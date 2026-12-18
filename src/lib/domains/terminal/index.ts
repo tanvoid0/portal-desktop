@@ -11,7 +11,7 @@ export { projectTerminalHref } from './navigation';
 
 // Services
 export { TerminalService } from './services/terminalService';
-export { reapOrphanedShells } from './services/orphanedShells';
+export { reapOrphanedShells, rememberRestoredTabs } from './services/orphanedShells';
 export {
   CommandInterceptionService,
   type InputPrompt,
