@@ -1,7 +1,7 @@
 ---
 id: QA-311
 title: "Every page reload (header Refresh page) leaves the previous PowerShell and conhost running; they pile up under the app"
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: terminal (process lifecycle)
@@ -57,3 +57,6 @@ Each reload starts a new PowerShell + conhost for the tab and leaves the old pai
 ## Verification
 
 <!-- qa-tester -->
+
+## Fix note
+Fixed in 07498ff5; sweep covered by orphanedShells.test.ts (passes).

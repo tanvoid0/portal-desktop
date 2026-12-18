@@ -1,7 +1,7 @@
 ---
 id: QA-322
 title: The coder agent's oneshot terminal command returns its result with raw ConPTY control sequences in it
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: coder (coderTerminalCoordinator runOneshotPty)
@@ -50,3 +50,6 @@ Where in the code: `runOneshotPty` appends every `output.content` to `buffer` an
 ## Verification
 
 <!-- qa-tester: date, mode, what was rerun, result -->
+
+## Fix note
+runOneshotPty strips control sequences via stripTerminalControl; chunk test in cb7d559a (terminalText.test.ts passes).
