@@ -10,10 +10,19 @@
   import { applyDriveSync } from '../api/driveSyncApi';
   import type { DriveProjectStatus } from '../generated/DriveProjectStatus';
   import type { DriveSyncDirection } from '../generated/DriveSyncDirection';
-  import { atPath, copiedLine, drivePath } from '../utils/driveSyncText';
+  import {
+    atPath,
+    copiedLine,
+    describeDetails,
+    drivePath,
+    dropRepeated,
+    shortSize,
+  } from '../utils/driveSyncText';
 
   interface Outcome {
+    /** Plain result lines, then `problems` in the problem colour. */
     lines: string[];
+    problems?: string[];
     problem: boolean;
   }
 
@@ -86,12 +95,11 @@
           copiedLine(
             direction,
             result.filesCopied,
-            formatFileSize(result.bytesCopied, 1),
+            shortSize(formatFileSize(result.bytesCopied, 1)),
             folder(result.status) ?? known
           ),
-          ...problems,
-          ...result.notes,
         ],
+        problems: dropRepeated([...problems, ...result.notes], describeDetails(result.status)),
         problem: problems.length > 0,
       };
       return { ok: problems.length === 0 };
@@ -141,7 +149,6 @@
   import { createProjectsQuery } from '../queries/projectQueries';
   import {
     actionHint,
-    describeDetails,
     destinationLine,
     driveCopyHint,
     isCopyable,
@@ -263,6 +270,7 @@
   const idle = $derived(job.busy === null && !job.bulk);
 
   function toggle(id: number, on: boolean) {
+    job.summary = '';
     if (on) selected.add(id);
     else selected.delete(id);
   }
@@ -377,7 +385,7 @@
         <span class="text-sm tabular-nums" role="status">
           Copying {Math.min(job.done + 1, job.total)} of {job.total}
         </span>
-      {:else if summary.text}
+      {:else if summary.text && !job.summary}
         <span id="drive-selection-summary" class="text-sm text-muted-foreground"
           >{summary.text}</span
         >
@@ -396,7 +404,7 @@
         {@const outcome = outcomes[outcomeKey(drive, row.id)]}
         {@const dest = drivePath(drive, s?.driveFolder)}
         {@const destination = s ? destinationLine(s, dest) : null}
-        {@const skipped = selected.has(row.id) ? skipReason(row) : null}
+        {@const skipped = selected.has(row.id) && !outcome ? skipReason(row) : null}
         <li class="flex flex-wrap items-start gap-3 p-3">
           <Checkbox
             class="mt-0.5"
@@ -430,13 +438,18 @@
               </p>
             {/if}
             {#if outcome}
-              <ul
-                class="max-h-32 overflow-y-auto text-xs wrap-anywhere {outcome.problem
-                  ? 'text-destructive'
-                  : 'text-muted-foreground'}"
-              >
+              <ul class="max-h-32 overflow-y-auto text-xs wrap-anywhere">
                 {#each outcome.lines as line, i (i)}
-                  <li>{line}</li>
+                  <li
+                    class={outcome.problem && !outcome.problems
+                      ? 'text-destructive'
+                      : 'text-muted-foreground'}
+                  >
+                    {line}
+                  </li>
+                {/each}
+                {#each outcome.problems ?? [] as line, i (i)}
+                  <li class="text-destructive">{line}</li>
                 {/each}
               </ul>
             {/if}

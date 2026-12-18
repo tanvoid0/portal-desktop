@@ -53,6 +53,11 @@ export function destinationLine(s: DriveProjectStatus, dest: string | null): str
   return s.state === 'notOnDrive' ? `Will be copied to ${dest}` : `Drive copy: ${dest}`;
 }
 
+/** A size for a sentence: `formatFileSize` says "Bytes", a result line says "B". */
+export function shortSize(formatted: string): string {
+  return formatted.replace(/ Bytes$/, ' B');
+}
+
 /** The result line after a copy, naming the folder it went to or came from. */
 export function copiedLine(
   direction: DriveSyncDirection,
@@ -113,7 +118,8 @@ export function describeDetails(s: DriveProjectStatus): string {
     describeState(s),
     s.localDirty ? `${plural(s.localDirty, 'uncommitted file')} on this PC` : '',
     unpulled && s.driveDirty ? `${plural(s.driveDirty, 'uncommitted file')} on the drive` : '',
-    s.note ?? '',
+    // The blocked row already says why in its destination line (QA-391).
+    s.state === 'notOnDrive' && s.folderOccupied === 'notPortals' ? '' : (s.note ?? ''),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -255,4 +261,12 @@ export function skipReason(row: DriveRow): string | null {
     default:
       return null;
   }
+}
+
+/** Outcome lines the row already shows above (QA-378): drops a line, or its text after "tool: ", found in `shown`. */
+export function dropRepeated(lines: string[], shown: string): string[] {
+  return lines.filter((line) => {
+    const tail = line.includes(': ') ? line.slice(line.indexOf(': ') + 2) : line;
+    return !(shown.includes(line) || (tail.length > 20 && shown.includes(tail)));
+  });
 }
