@@ -1,7 +1,7 @@
 ---
 id: QA-313
 title: "Typing `exit` in any shell tab: the History row output is the echoed command plus stray backslashes plus the Process exited banner, and the `exit` block spins forever"
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: terminal (shell exit handling, blocks and history)
@@ -40,7 +40,15 @@ Same in all five shells, so not caused by the Git Bash fix:
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause (two parts, both on the process-exit path, which is how a shell that ends records its last command): (1) `stripAnsiCodes` ended an OSC sequence at `ESC` alone, so the `\` of each marker's `ESC \` terminator stayed in the text (two markers, two backslashes); (2) `TerminalService.subscribeToOutput` appended every chunk to the tracked command's output, including the exit event's own "Process exited with code" line, and the shell's echo of the typed command stayed in front.
+
+The spinning `exit` block no longer reproduces: `commandBlockStore.endProcess` and `commandHistoryStore.settleProcess` (fa36310f, 4125f1a9, QA-337) close what a dead shell left running. Live, after `exit`: 0 spinning blocks in Git Bash, Command Prompt, PowerShell, Windows PowerShell and WSL.
+
+Fix: the OSC regex takes `BEL` or the whole `ESC \` (plus a stray `ESC \` pass); the exit event is not added to command output; `dropCommandEcho` takes the echoed command off the front of the cleaned output before the row is recorded.
+
+Files: `src/lib/domains/terminal/utils/textUtils.ts`, `src/lib/domains/terminal/services/terminalService.ts`, tests `textUtils.test.ts` (new) and `terminalService.test.ts`. Commit 3915bd5a.
+
+Checks: `npx vitest run src/lib/domains/terminal` 267 passed; eslint --max-warnings 0 and prettier --check on the four files clean; `pnpm check` 0 errors, 0 warnings. Live (dev:web, input bar): `exit` row output is empty in Command Prompt and Windows PowerShell, and the shell's own text in Git Bash ("exit", bash prints it) and WSL ("logout"). Not run: PowerShell Core (dead, QA-314); the Terminal-view (xterm) typing variant of `exit`, which takes the same paths.
 
 ## Verification
 

@@ -1,7 +1,7 @@
 ---
 id: QA-316
 title: "Git Bash with `shopt -s extdebug` in ~/.bashrc: every command is followed by a phantom `__git_ps1` block and History row (half the rows are fake)"
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: terminal (bash shell integration, Rust manager.rs)
@@ -39,7 +39,13 @@ Cause (code reading, matches what was seen): Git Bash's default `PS1` contains `
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Root cause: with extdebug the DEBUG trap is also inherited by the command substitutions of the prompt (`$(__git_ps1)` in Git Bash's PS1). The trap printed its A/C markers inside the substitution, so they ended up in the prompt text and were read as a command the user ran. On current main the PS0 path (QA-312, 957574b3) already ignores a firing before the command line announced itself: a live Git Bash tab with `shopt -s extdebug` typed in gives 4 rows for 4 commands, no `__git_ps1` rows, 4 distinct blocks (not reproducible there any more). The trap-only path (bash before 4.4, stderr redirected, PS0 replaced) still leaked: a unit test with `PS1='$(fn) $(echo plain) $ '` under extdebug failed there with 12 started blocks for 4 commands.
+
+Fix: `__portal_osc133_preexec` returns at once when `BASH_SUBSHELL` is not 0 (prompt substitutions run at 1; a pipeline stage or `&&` operand runs at 0, probed). A subshell the user typed, `( ... )`, is named by the precmd as before (QA-312 tests unchanged).
+
+Files: `src-tauri/portal-core/src/domains/terminal/manager.rs` (hook script, its doc comment, test `bash_hooks_ignore_the_prompt_own_commands_under_extdebug` for PS0 and trap-only). Commit f9f8b508.
+
+Checks: `cargo test --lib domains::terminal::manager` 60 passed; `cargo clippy --all-targets -- -D warnings` in portal-core clean; live: dev:web Git Bash tab, `shopt -s extdebug`, 3 commands, 0 phantom rows. Could not run the original script (it needs instance 2 with a throwaway HOME); used the same flow in the dev instance with extdebug typed into the tab.
 
 ## Verification
 
