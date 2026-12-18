@@ -11,6 +11,7 @@ import {
   driveCopyHint,
   drivePath,
   isCopyable,
+  blockedLine,
   skipReason,
   summarizeSelection,
   type DriveRow,
@@ -292,16 +293,17 @@ describe('skipReason (QA-221)', () => {
     expect(skipReason(row({ state: 'missing' }))).toMatch(/missing on this PC/);
   });
 
-  it('says to move or rename only a folder Portal did not create', () => {
-    expect(skipReason(row({ state: 'notOnDrive', folderOccupied: 'notPortals' }))).toMatch(
-      /Portal did not create it. Move or rename it first/
-    );
-  });
-
-  it("says to bring another project's changes here first, never to move its folder", () => {
-    const why = skipReason(row({ state: 'notOnDrive', folderOccupied: 'holdsChanges' }));
-    expect(why).toMatch(/Bring those changes to this PC first \(Update this PC on that project\)/);
-    expect(why).not.toMatch(/Move|rename/);
+  it('gives the reason and the way out once: the destination line has them, this only says skipped', () => {
+    for (const folderOccupied of ['notPortals', 'holdsChanges'] as const) {
+      const status = { state: 'notOnDrive' as const, folderOccupied };
+      const r = row(status);
+      const why = skipReason(r);
+      expect(why).toMatch(/blocked, see above/);
+      const lines = [blockedLine('Q:\\x', folderOccupied), why].join(' ');
+      const advice =
+        folderOccupied === 'notPortals' ? /Move or rename it first/g : /Bring those changes/g;
+      expect(lines.match(advice)).toHaveLength(1);
+    }
   });
 
   it('leaves a folder that could not be checked to the row note', () => {

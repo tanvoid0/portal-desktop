@@ -244,10 +244,10 @@ export function skipReason(row: DriveRow): string | null {
       return 'already in sync';
     case 'covered':
       return `included in ${s?.coveredBy ?? 'another project'}, which holds its copy`;
+    // The row's destination line (`blockedLine`) already gives the reason and the way out; say
+    // only that the row is skipped, so the same advice is not printed twice (QA-391).
     case 'blocked':
-      return s?.folderOccupied === 'holdsChanges'
-        ? "its folder is part of another project's drive copy, which has changes this PC lacks. Bring those changes to this PC first (Update this PC on that project), then copy"
-        : 'its folder on the drive already exists and Portal did not create it. Move or rename it first';
+      return 'its folder on the drive is blocked, see above';
     case 'localBehind':
       return 'the drive has changes this PC lacks, and copying would delete them. Use Update this PC';
     case 'diverged':
