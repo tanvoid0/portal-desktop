@@ -1,7 +1,7 @@
 ---
 id: QA-328
 title: The plain Terminal view draws a solid black strip with a small arrow under the last row, in the light theme too
-status: open
+status: fixed
 severity: polish
 kind: ux
 area: terminal (Terminal.svelte, plain Terminal view)
@@ -42,7 +42,7 @@ Principle: a theme applies to the whole surface; no stray library default shows 
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Terminal.svelte makes .xterm-viewport background transparent so the parent terminal-background shows under the last row; pnpm check clean. Not seen live at several window heights.
 
 ## Verification
 

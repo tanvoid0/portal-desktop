@@ -1,7 +1,7 @@
 ---
 id: QA-324
 title: The "powershell_ise" entry in the New-tab dropdown opens a plain PowerShell console, not the ISE
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: terminal (profiles, available_shells in src-tauri/src/domains/terminal/commands.rs)

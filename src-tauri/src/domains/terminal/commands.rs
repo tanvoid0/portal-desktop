@@ -130,23 +130,26 @@ pub async fn get_system_info() -> Result<serde_json::Value, String> {
     Ok(info)
 }
 
+/// Shells offered on Windows when found on PATH. `powershell_ise.exe` is left out on purpose: it
+/// is a GUI editor, and a terminal tab opened with it ran plain PowerShell (QA-324).
+const WINDOWS_SHELLS: [&str; 7] = [
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "bash.exe",
+    "wsl.exe",
+    "zsh.exe",
+    "fish.exe",
+];
+
 async fn get_available_shells() -> Vec<String> {
     let mut shells = Vec::new();
 
     if cfg!(target_os = "windows") {
-        let known = [
-            "cmd.exe",
-            "powershell.exe",
-            "powershell_ise.exe",
-            "pwsh.exe",
-            "bash.exe",
-            "wsl.exe",
-            "zsh.exe",
-            "fish.exe",
-        ];
         shells.extend(
-            known
-                .into_iter()
+            WINDOWS_SHELLS
+                .iter()
+                .copied()
                 .filter(|shell| which::which(shell).is_ok())
                 .map(String::from),
         );
@@ -694,4 +697,14 @@ pub async fn load_terminal_note(
         .map_err(|e| e.to_string())?;
 
     Ok(row.map(|r| r.markdown).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod shell_list_tests {
+    use super::WINDOWS_SHELLS;
+
+    #[test]
+    fn ise_is_not_offered_as_a_shell() {
+        assert!(!WINDOWS_SHELLS.iter().any(|s| s.contains("ise")));
+    }
 }
