@@ -64,7 +64,7 @@ Known limits, left on purpose: the sweep compares the browser's `performance.tim
 
 ## Verification
 
-Verified. # QA-311 Every page reload leaves the previous PowerShell and conhost running
+Verified.
 
 - Date: 2026-12-18
 - Mode: dev:web (UI http://localhost:1420, dev daemon 18421, pid 42000), driven by Playwright in headless Edge (`channel: 'msedge'`). Not the Tauri window, no CDP. Fixes under test: 33f939cd + 07498ff5.

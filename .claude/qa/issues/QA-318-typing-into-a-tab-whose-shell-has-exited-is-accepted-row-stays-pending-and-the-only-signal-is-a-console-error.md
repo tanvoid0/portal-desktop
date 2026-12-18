@@ -46,7 +46,7 @@ Checks: `npx vitest run src/lib/domains/terminal` 267 passed; eslint `--max-warn
 
 ## Verification
 
-Verified. # QA-318 Typing into a tab whose shell has exited is accepted, the row stays pending, only a console error
+Verified.
 
 - Date: 2026-12-18
 - Mode: dev:web (http://localhost:1420, daemon 18421) in headless Edge via Playwright. Not the Tauri window. Fix under test: e60fee17. Script: `q318_319.mjs` (first half) in the scratchpad `C:\Users\tanvo\AppData\Local\Temp\claude\s\086502835321\scratchpad`; it adapts the original steps (the old `QA-318.mjs` needs instance 2 and CDP).

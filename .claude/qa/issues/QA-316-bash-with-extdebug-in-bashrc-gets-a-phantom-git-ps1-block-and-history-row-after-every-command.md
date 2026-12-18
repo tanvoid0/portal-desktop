@@ -56,7 +56,7 @@ Review residuals (a reviewer replayed the committed rc script on Git Bash 5.2 be
 
 ## Verification
 
-Verified. # QA-316 Git Bash with extdebug gets a phantom `__git_ps1` block and History row after every command
+Verified.
 
 - Date: 2026-12-18
 - Mode: dev:web (http://localhost:1420, daemon 18421) in headless Edge via Playwright. Not the Tauri window. Fix under test: f9f8b508. The original repro needs instance 2 with a throwaway HOME and CDP, so I used the coder's route: `shopt -s extdebug` typed into the tab. Script: `q316.mjs` (and `q316n.mjs`, the no-extdebug control) in the scratchpad `C:\Users\tanvo\AppData\Local\Temp\claude\s\086502835321\scratchpad`.

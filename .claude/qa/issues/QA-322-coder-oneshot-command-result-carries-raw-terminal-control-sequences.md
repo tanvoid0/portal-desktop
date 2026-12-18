@@ -57,7 +57,7 @@ Known limit: it removes backspace and cursor-move sequences instead of applying 
 
 ## Verification
 
-Verified. # QA-322 Coder oneshot terminal command returns raw ConPTY control sequences
+Verified.
 
 - Date: 2026-12-18
 - Mode: dev:web (http://localhost:1420, daemon 18421) in headless Edge via Playwright. Not the Tauri window. Fixes under test: 9b342729 + cb7d559a (the second is a unit test only). Scripts `q322.mjs` and `q322b.mjs` in the scratchpad `C:\Users\tanvo\AppData\Local\Temp\claude\s\086502835321\scratchpad`.

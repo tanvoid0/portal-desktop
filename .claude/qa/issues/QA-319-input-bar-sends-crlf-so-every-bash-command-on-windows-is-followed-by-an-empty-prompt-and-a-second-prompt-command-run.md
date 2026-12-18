@@ -51,7 +51,7 @@ Not changed: the script runner (`scriptRunner.svelte.ts`, custom scripts) still 
 
 ## Verification
 
-Verified. # QA-319 Input bar sends CRLF: every Git Bash command is followed by an empty prompt and a second PROMPT_COMMAND run
+Verified.
 
 - Date: 2026-12-18
 - Mode: dev:web (http://localhost:1420, daemon 18421) in headless Edge via Playwright. Not the Tauri window. Fix under test: 5bdbc75e (`commandPayload` sends `\r`). Script: `q318_319.mjs` (second half) in the scratchpad `C:\Users\tanvo\AppData\Local\Temp\claude\s\086502835321\scratchpad`.

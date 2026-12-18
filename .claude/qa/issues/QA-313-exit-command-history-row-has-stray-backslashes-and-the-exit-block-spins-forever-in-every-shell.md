@@ -58,7 +58,7 @@ Review residuals (a reviewer read 3915bd5a; no high or medium findings, nothing 
 
 ## Verification
 
-Verified. # QA-313 `exit` row has stray backslashes and banner, and the exit block spins
+Verified.
 
 - Date: 2026-12-18
 - Mode: dev:web (http://localhost:1420, daemon 18421) in headless Edge via Playwright. Not the Tauri window. Fix under test: 3915bd5a (plus fa36310f/4125f1a9 for the spinner, per the issue's Fix).
