@@ -145,7 +145,9 @@ impl ReleaseSpec {
             (Some(&self.ship), scoped.map(|s| &s.ship))
         } else {
             (
-                self.rehearse.as_ref(),
+                // No `rehearse` declared: the ship workflow runs with RELEASE_DRY_RUN=1
+                // (start_release sets it), as the field's docs say.
+                Some(self.rehearse.as_ref().unwrap_or(&self.ship)),
                 scoped.and_then(|s| s.rehearse.as_ref()),
             )
         };
@@ -159,10 +161,9 @@ impl ReleaseSpec {
                 .ok_or_else(|| {
                     format!("'{w}' is not a {mode} workflow declared in the `release:` block")
                 }),
-            None => main.cloned().ok_or_else(|| {
-                "No `rehearse` workflow declared; a rehearsal never runs the ship workflow"
-                    .to_string()
-            }),
+            None => main
+                .cloned()
+                .ok_or_else(|| format!("No {mode} workflow declared in the `release:` block")),
         }
     }
 }
@@ -561,6 +562,10 @@ workflows:
         assert!(release.pick(false, Some("ship-server")).is_err());
         assert!(release.pick(true, Some("ship-dry")).is_err());
         assert!(release.pick(true, Some("anything")).is_err());
+        // No `rehearse` declared: the rehearsal falls back to the ship workflow (dry-run flag).
+        let mut no_rehearse = release.clone();
+        no_rehearse.rehearse = None;
+        assert_eq!(no_rehearse.pick(false, None).unwrap(), "ship");
 
         let bad = yml.replace("ship: ship-server", "ship: nope");
         assert!(parse(&bad).unwrap_err().contains("nope"));
