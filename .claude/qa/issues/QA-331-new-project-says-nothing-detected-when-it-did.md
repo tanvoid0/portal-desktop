@@ -1,7 +1,7 @@
 ---
 id: QA-331
 title: "New project says \"Nothing was detected in this folder\" when it did detect the stack, on a database with no entry for that stack yet"
-status: open
+status: fixed
 severity: minor
 kind: ux
 area: projects/create
@@ -38,7 +38,7 @@ manual - steps above
 
 ## Fix
 
-<!-- coder -->
+Fixed: the form now tracks detected names that have no list entry (`detectedUnlisted`) and says "Found X in this folder, but the lists have no entry for it yet" instead of "Nothing was detected". Unit test added. Not seen live.
 
 ## Verification
 

@@ -160,7 +160,9 @@
           <p class="text-xs text-muted-foreground">
             {f.detectedChipCount > 0
               ? 'Detected from the project folder; remove any that are wrong.'
-              : 'Nothing was detected in this folder. Pick them yourself if you want them.'}
+              : f.detectedUnlisted.length > 0
+                ? `Found ${f.detectedUnlisted.join(', ')} in this folder, but the lists have no entry for it yet. Add it in Settings, or pick another.`
+                : 'Nothing was detected in this folder. Pick them yourself if you want them.'}
           </p>
         {/if}
       </CardContent>
