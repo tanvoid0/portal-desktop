@@ -1514,3 +1514,24 @@ fn drive_only_git_data_needs_confirmation() {
     assert!(sh(&rep, &["remote"]).is_empty());
     assert!(sh(&rep, &["for-each-ref", "refs/keep", "refs/notes"]).is_empty());
 }
+
+/// QA-352: a branch made on the drive copy at a commit this PC already has is
+/// listed, not silently removed, until the update is confirmed.
+#[test]
+fn a_drive_only_branch_at_a_known_commit_needs_confirmation() {
+    let f = Fx::git();
+    f.push();
+    let rep = f.replica();
+    sh(&rep, &["branch", "x"]);
+    write(&f.local, "b.txt", "two");
+
+    let r = to_drive(&f.local, f.drive.path(), "proj", false, u64::MAX).unwrap();
+    let all = r.pending_removals.join("\n");
+    assert!(all.contains("branch x"), "{all}");
+    assert!(!rep.join("b.txt").exists());
+    assert!(!sh(&rep, &["branch", "--list", "x"]).is_empty());
+
+    let r = to_drive_confirmed(&f.local, f.drive.path(), "proj", false, true, u64::MAX).unwrap();
+    assert!(r.pending_removals.is_empty());
+    assert!(rep.join("b.txt").exists());
+}
