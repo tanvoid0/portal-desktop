@@ -1,7 +1,7 @@
 ---
 id: QA-360
 title: "Terminal learning in a shell without integration (cmd.exe) still records only the last command, when the shell exits"
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: learning / terminal
@@ -37,7 +37,7 @@ manual - steps above. Fix direction: learn at submit time for shells without int
 
 ## Fix
 
-<!-- coder -->
+A shell without integration now learns each command when it is sent (outcome unknown), via submitCommand learnNow; the exit no longer learns the last one again. Unit tests in terminalService.test.ts. No MCP impact.
 
 ## Verification
 

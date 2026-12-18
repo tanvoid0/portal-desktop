@@ -104,7 +104,9 @@
     try {
       // Listed as running, then completed (output, exit code, duration) when the shell reports
       // its end (see onMount) or settled when this shell goes away without having reported it.
-      await TerminalService.submitCommand(tabId, currentProcess.id, command, payload);
+      await TerminalService.submitCommand(tabId, currentProcess.id, command, payload, {
+        learnNow: !shellSupportsIntegration(settings.defaultShell),
+      });
     } catch (error) {
       if (blockId) commandBlockStore.completeBlock(tabId, blockId, 1);
       // The service has taken the command back out of history; the user is told, and the
