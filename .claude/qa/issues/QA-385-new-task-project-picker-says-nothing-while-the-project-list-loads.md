@@ -1,7 +1,7 @@
 ---
 id: QA-385
 title: New Task "Project" picker lists only "No project" for several seconds while projects load, and a search says "No projects found."
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: tasks/create
@@ -67,6 +67,23 @@ Reopen repro
 Problems
 a) Text renders as "Loading projects" + U+FFFD (replacement char). TaskProjectSelect.svelte lines 120 and 138 contain a lone byte 0x85 (cp1252 ellipsis, invalid UTF-8) instead of the "…" used elsewhere in the file ("Loading project…"). Replace with a real ellipsis.
 b) On a cold load the picker's projectsQuery stays isPending even though the backend answered; likely the query observer in the picker is not updated/settled when the form mounts on the first navigation (not seen on warm nav). Could not tell from here whether this predates the fix; the old picker showed the list eventually per the issue.
+
+
+### Batch 10 re-check (2026-12-18)
+
+Verified.
+
+Date: 2026-12-19
+Mode: dev:web (headless Edge via Playwright on http://localhost:1420, dev daemon :18421). Script: scratchpad v385.mjs / v385b.mjs.
+
+Steps
+1. Three separate fresh browser contexts, hard load of /tasks/create, wait for #project, wait 3 s, click Project: 3 of 3 listed the projects (9 options: No project + 8 projects), no "Loading projects" row left, no U+FFFD in the page (QA-385-cold1/2/3.png).
+2. get_all_projects delayed 8 s via route, hard load, open picker: the picker shows "Loading projects…" (real U+2026 matched by regex, no U+FFFD); "No projects found." count 0, also after typing "qa run" while pending (QA-385-delayed-open.png, QA-385-delayed-typed.png). After the delay the picker listed the 2 matching "QA run details" projects (QA-385-delayed-after.png).
+3. Client-side /tasks > New Task: picker lists No project + 8 projects (QA-385-spa.png).
+
+Not covered / notes
+- Two "Loading projects…" texts show at once while pending (centered empty text plus a row, see QA-385-delayed-typed.png); cosmetic, in SEEN-batch10-A.md.
+- During the delayed run the dev daemon dropped once ("Portal's dev app stopped" dialog, probably the shared dev server rebuilding); the first delayed run's final list was invalid because of it, rerun cleanly.
 
 ## Fix (second pass)
 

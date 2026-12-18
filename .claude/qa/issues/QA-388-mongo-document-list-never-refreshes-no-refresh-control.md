@@ -1,7 +1,7 @@
 ---
 id: QA-388
 title: The Mongo document list never refreshes - a document added or deleted elsewhere stays invisible / listed, and the pane has no Refresh control
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: database/mongo
@@ -53,4 +53,16 @@ Added a Refresh button to MongoPane and staleTime 0 on the docs query so re-open
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified.
+
+Date: 2026-12-19
+Mode: dev:web against the real dev daemon and the real local mongod (127.0.0.1:27017, source sdk:mongodb). Fixture: collection portal_qa_scratch.qa_b10a_stale (mine; emptied at the end; Portal cannot drop a collection, so the empty collection remains). Script: scratchpad v388.mjs.
+
+Steps
+1. Inserted 1 doc, opened the collection in /database: "1 document"; the pane has 1 Refresh button (QA-388-before-refresh.png).
+2. Inserted a second doc through the rpc (collection holds 2). Enter in the filter: still "1 document" (expected per the issue's and/or wording). Click Refresh: "2 documents" (QA-388-after-refresh-added.png).
+3. Added a third doc, left the collection and re-opened it: "3 documents" (re-open re-reads, staleTime 0).
+4. Deleted a doc elsewhere, Refresh: "2 documents", matches the backend (QA-388-after-refresh-deleted.png). Refresh is enabled when idle.
+
+Not covered
+- Enter in the filter with unchanged text still does not re-query (the Refresh button covers it). Window focus not tried.

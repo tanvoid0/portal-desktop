@@ -1,7 +1,7 @@
 ---
 id: QA-391
 title: 'External drive: a "folder in use" row says the same thing three times, in two different path spellings'
-status: fixed
+status: reopened
 severity: polish
 kind: copy
 area: projects/sync (External drive)
@@ -59,4 +59,19 @@ Same row unticked: `.claude/qa/shots/QA-206-after-folder-in-use-and-missing-1280
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Reopened.
+
+Date: 2026-12-19. Mode: dev:web, but the Drive tab is hidden there ("External drive sync is only in the Portal window"), so I faked the Tauri transport in the page (addInitScript: window.isTauri + a fake __TAURI_INTERNALS__.invoke that forwards real commands to /rpc and answers drive_sync_* with canned statuses; the drive is a fake "Q:\ QA Fake Stick"). Real DriveSync.svelte and driveSyncText.ts ran; the backend drive_sync code did NOT (no folder drive, no harness exe: D:/build/qa-harness is gone). Script: scratchpad qbulk.mjs. Fixtures: 6 projects "QA b10 ..." (deleted afterwards).
+
+Steps:
+1. External drive tab, row with state notOnDrive, folderOccupied 'notPortals', and the backend note "build/qa-fixtures/drive/QA drive j folder in use on the drive has files Portal did not put there".
+2. Read the row unticked (QA-391-after-row-unticked.png), then ticked (QA-391-after-row-ticked.png).
+
+Saw:
+- Unticked: "Cannot copy: Q:\build\...\QA drive j folder in use already exists on the drive and Portal did not create it. Move or rename it first." once, then "Not on drive". The second line with the "/" spelling is gone. Good.
+- Ticked: the row still adds "Copy / update selected skips this project: its folder on the drive already exists and Portal did not create it. Move or rename it first". So the reason and "Move or rename it first" appear twice again once the row is ticked, which the issue's Expected ("the reason once ... the way out once") excludes. The issue lists this line (its line 3) as part of the problem. The commit only removed the note (line 2).
+
+Repro: 1. Run scratchpad qbulk.mjs steps above, or on a real drive: a project whose mirror folder exists with foreign files, tick its checkbox. 2. Read the row: two lines carrying the same explanation and advice.
+Likely cause: skipReason() in src/lib/domains/projects/utils/driveSyncText.ts still returns the full "already exists ... Move or rename it first" text for notPortals, duplicating blockedLine(). Either shorten it (e.g. "skipped: folder on the drive in use") or hide it when the destination line already says why.
+
+Not covered: the real backend note and flag (drive_sync.rs) against a real or folder drive; the button tooltip text.

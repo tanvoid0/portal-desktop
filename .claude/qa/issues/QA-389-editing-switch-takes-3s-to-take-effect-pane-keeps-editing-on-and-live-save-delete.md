@@ -1,7 +1,7 @@
 ---
 id: QA-389
 title: After flipping "Enable editing for database ..." the pane keeps the "Editing on" badge and live Save / Delete for ~3 s (the switch is disabled until the whole source list refetches)
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: database/mongo
@@ -53,4 +53,15 @@ shot `QA-253-after-editing-switched-off-with-dirty-draft.png` (taken inside the 
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified.
+
+Date: 2026-12-19
+Mode: dev:web against the real dev daemon and the real local mongod, collection portal_qa_scratch.qa_b10a_stale (mine, emptied after). Script: scratchpad v389.mjs.
+
+Steps
+1. Opened a document in the collection: switch on, "Editing on" badge, Save and Delete present (QA-389-before-switch.png).
+2. Clicked the switch off and polled every 100 ms: at the first change (+644 ms, includes the toggle rpc) switch off and enabled, badge gone, Save and Delete gone; no intermediate "off but still editable" state, switch never disabled (QA-389-after-switch-off.png). Before the fix this took 3 s (db_list_sources alone took 2.1 s here).
+3. Clicked it back on: +71 ms all back (badge, Save, Delete) (QA-389-after-switch-on.png). Backend editableScopes after: ["portal_qa_scratch"] (restored to the starting state).
+
+Not covered
+- Did not test the background refetch failing (the optimistic state is not rolled back if db_list_sources errors); not tried a failing set_editable call.

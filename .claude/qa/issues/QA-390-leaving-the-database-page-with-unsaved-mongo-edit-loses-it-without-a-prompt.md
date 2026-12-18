@@ -1,7 +1,7 @@
 ---
 id: QA-390
 title: Leaving the Database page (nav link or browser back) with unsaved text in the Mongo editor loses it without a prompt
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: database/mongo
@@ -47,4 +47,19 @@ product call.
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified.
+
+Date: 2026-12-19. Mode: dev:web (Edge headless via Playwright on http://localhost:1420, dev daemon 18421, real local mongod on 27017; fixture portal_qa_scratch.qa_stale, which already existed).
+
+Steps run (script: scratchpad q390.mjs / q390b.mjs, adapted from QA-390.mjs for browser mode):
+1. Open Database, expand portal_qa_scratch, select qa_stale, open the document, type a long edit. "Unsaved changes" marker showed.
+2. Click Overview in the sidebar. A "Discard changes? The editor has changes you have not saved. Discard them?" alert dialog (Cancel / Discard) appeared; URL stayed /database (QA-390-dialog.png).
+3. Cancel: stayed on /database, marker and typed text intact (textarea value unchanged).
+4. Nav click again, Discard: navigated to / .
+5. Back path: Home -> Database via the nav link, edit the doc, browser Back: same dialog, Cancel keeps the draft and the page; Back again + Discard goes to /. The stored document stayed {"_id":"qa-stale-1","v":1} (nothing saved by Discard).
+
+Saw: all three of nav link, Back, and Cancel/Discard behave as expected. No console errors.
+
+Not covered: the Redis editor (same page guard, no Redis fixture); window close / reload (nav.type 'leave' is deliberately skipped by the fix); real Tauri window (dev:web only).
+
+Screenshots: QA-390-dialog.png, QA-390-after-cancel.png, QA-390-after-discard.png, QA-390-back-dialog.png.

@@ -1,7 +1,7 @@
 ---
 id: QA-392
 title: 'External drive: after a bulk copy, a row that was just copied says "Copy / update selected skips this project", and two summary lines disagree'
-status: fixed
+status: verified
 severity: minor
 kind: ux
 area: projects/sync (External drive)
@@ -60,4 +60,20 @@ each copy; `copyAll()` in `DriveSync.svelte` keeps the selection (`selected`) an
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+Verified.
+
+Date: 2026-12-19. Mode: dev:web with the Tauri transport faked in the page (see QA-391.md for how; the real DriveSync.svelte and driveSyncText.ts ran, the drive and backend were canned). Six fixtures like the issue's mix: never copied, in sync, PC newer (apply answers pendingRemovals first), drive newer, diverged, folder in use.
+
+Steps:
+1. Tick all six. Toolbar read "6 selected" and "2 of 6 can be copied: 1 already in sync, 1 with the drive folder already in use, 1 needs Update this PC, 1 needs Merge into this PC or Overwrite drive" (QA-392-before-run-selection.png).
+2. Press "Copy / update selected (2)". The "Delete drive-only git data" confirm appeared for the PC-newer one; Cancel.
+3. Read the page and toast (QA-392-after-bulk-run.png).
+
+Saw:
+- Only one summary line now: "Finished 2 of 2. 1 with problems (see the rows). Not copied: 1 already in sync, ..." (same in the toast). The live selection line ("N of 6 can be copied") is hidden while a run summary shows. No two sentences with different numbers.
+- The copied row reads "In sync" then "Copied 27 files (26.3 KB) to Q:\build\...\QA drive a never copied"; the "skips this project" line is gone from it. The cancelled row shows its own "Not updated: drive-only git data would be deleted." and no skip line.
+- Rows not run (in sync, drive newer, diverged, folder in use) keep their "skips this project" lines, which is correct for the next run. The button count dropped to (1).
+
+Not covered: real drive and real copy; un-ticking a row to see the summary clear (the fix sets job.summary='' in toggle(); not exercised); the "Stopped after" variant.
+
+Screenshots: QA-392-before-run-selection.png, QA-392-after-bulk-run.png.
