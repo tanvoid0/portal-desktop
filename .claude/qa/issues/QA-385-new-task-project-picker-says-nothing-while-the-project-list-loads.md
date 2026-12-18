@@ -1,7 +1,7 @@
 ---
 id: QA-385
 title: New Task "Project" picker lists only "No project" for several seconds while projects load, and a search says "No projects found."
-status: reopened
+status: fixed
 severity: minor
 kind: ux
 area: tasks/create
@@ -67,3 +67,7 @@ Reopen repro
 Problems
 a) Text renders as "Loading projects" + U+FFFD (replacement char). TaskProjectSelect.svelte lines 120 and 138 contain a lone byte 0x85 (cp1252 ellipsis, invalid UTF-8) instead of the "…" used elsewhere in the file ("Loading project…"). Replace with a real ellipsis.
 b) On a cold load the picker's projectsQuery stays isPending even though the backend answered; likely the query observer in the picker is not updated/settled when the form mounts on the first navigation (not seen on warm nav). Could not tell from here whether this predates the fix; the old picker showed the list eventually per the issue.
+
+## Fix (second pass)
+
+Both problems from the batch 9 reopen, in `src/lib/domains/tasks/components/TaskProjectSelect.svelte`: the two lone 0x85 bytes (cp1252 ellipsis, shown as U+FFFD) are now a real `…`; and the cold-load hang was the query's field tracking: svelte-query only tells a component about the fields it has read so far, the list (the only reader of `isPending` and `data` while no project is chosen) is not rendered until the popover opens, so the answer that arrived first was never delivered and the list stayed on "Loading projects". The trigger now reads `isPending` (`aria-busy`), so the component follows the query from the start. Checked in `dev:web`: before, 3 of 3 hard loads of `/tasks/create` stayed on "Loading projects…" (query `success` in the cache, 2 projects); after, 3 of 3 list the projects and no U+FFFD is on the page. `pnpm check` clean; `eslint` and `prettier` clean on the file. Needs a tester to confirm, including the delayed-request case (the Loading row).

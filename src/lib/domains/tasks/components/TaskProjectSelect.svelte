@@ -24,6 +24,11 @@
   /** Stands for "no project" in the list; Command items need a non-empty value. */
   const NONE = '__none__';
 
+  // The query only tells this component about the fields it has read so far, and the list
+  // (the only reader of `isPending` and `data` when no project is chosen) is not rendered
+  // until the popover opens: on a cold load the answer arrived before that, was never
+  // delivered, and the list stayed on "Loading projects" for good (QA-385). The trigger
+  // reads `isPending` (`aria-busy`) so the component follows the query from the start.
   const projectsQuery = createProjectsQuery();
 
   let open = $state(false);
@@ -92,6 +97,7 @@
         variant="outline"
         role="combobox"
         aria-expanded={open}
+        aria-busy={projectsQuery.isPending}
         class={cn(
           'w-full justify-between px-3 font-normal',
           !value && 'text-muted-foreground',
@@ -117,7 +123,7 @@
         class="h-9"
       />
       <Command.Empty class="py-6 text-center text-sm text-muted-foreground">
-        {projectsQuery.isPending ? 'Loading projects…' : 'No projects found.'}
+        {projectsQuery.isPending ? 'Loading projectsâ€¦' : 'No projects found.'}
       </Command.Empty>
       <Command.List class="max-h-72 overflow-y-auto p-1">
         {#if showNone}
@@ -135,7 +141,7 @@
           </Command.Group>
         {/if}
         {#if projectsQuery.isPending}
-          <p class="px-2 py-3 text-sm text-muted-foreground" role="status">Loading projects…</p>
+          <p class="px-2 py-3 text-sm text-muted-foreground" role="status">Loading projectsâ€¦</p>
         {/if}
         {@render projectGroup('Projects', active)}
         {@render projectGroup('Archived', archived)}
