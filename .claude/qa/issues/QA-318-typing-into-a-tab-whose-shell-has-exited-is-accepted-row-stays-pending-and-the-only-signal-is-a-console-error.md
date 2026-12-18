@@ -1,7 +1,7 @@
 ---
 id: QA-318
 title: "Typing into a tab whose shell has exited is accepted: the History row stays pending forever and the only signal is a console error (no toast)"
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: terminal (input bar, TerminalSession.svelte)
@@ -36,7 +36,7 @@ The command is accepted: a History row `echo after-exit` is added with the hourg
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Fixed in e60fee17: input to an exited shell is refused with a toast and a log line, no pending row (utils/sendFailure.ts); 8 unit tests pass. Not exercised in a live tab.
 
 ## Verification
 
