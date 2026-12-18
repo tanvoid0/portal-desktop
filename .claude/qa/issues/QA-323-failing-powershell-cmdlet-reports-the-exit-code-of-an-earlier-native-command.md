@@ -1,7 +1,7 @@
 ---
 id: QA-323
 title: A failing PowerShell cmdlet reports the exit code of an earlier native command (for example -1073741510 after an interrupted ping)
-status: reopened
+status: fixed
 severity: minor
 kind: bug
 area: terminal (PowerShell hooks, exit code)
@@ -83,3 +83,7 @@ Cause, checked in a plain `powershell.exe` outside the app (5.1.26100): when `2>
 - QA-323-after-native-stderr-redirect-shows-exit-1-not-128.png (git 128, git 2>&1 exit 1, `$Error.Clear()` line exit 1, cmd exit 9)
 
 **Cleanup:** every tab I opened (26 over the whole run, including the ones for the other three issues) was removed over rpc by tab id: process killed, saved session deleted, History rows cleared (`clear_command_history` with that tab id only). Afterwards no running terminal process on the daemon and 0 History rows for my tab ids. Nothing else touched.
+
+## Fix (second pass)
+
+The prompt hook now ignores a new `$Error[0]` whose `FullyQualifiedErrorId` starts with `NativeCommandError` (what `2>&1` makes of a native program's stderr) and treats a cleared `$Error` as no new error, so `git ... 2>&1` keeps 128 and `cmd /c "echo oops 1>&2 & exit 5" 2>&1` keeps 5. `windows_powershell_tab_runs_each_typed_command_and_reports_it` now covers the redirect case and passes (ignored test, run with `--ignored`). Not run in the app; needs a tester. The `exit 0` plus `2>&1` stderr case (shows failed) is not fixed here.

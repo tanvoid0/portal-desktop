@@ -793,7 +793,11 @@ function Global:prompt {
   # A failed cmdlet adds an entry to $Error; a failed native program does not. $LASTEXITCODE
   # outlives later cmdlets, so it only counts when no new error was recorded (QA-323).
   $lastErr = if ($global:Error.Count -gt 0) { $global:Error[0] } else { $null }
-  $newErr = -not [object]::ReferenceEquals($lastErr, $Global:__portal_last_err)
+  # `2>&1` on a native command turns each stderr line into an ErrorRecord whose id starts
+  # with NativeCommandError: that is the program's output, not a failed cmdlet. A cleared
+  # $Error is not a new error either.
+  $newErr = $lastErr -and -not [object]::ReferenceEquals($lastErr, $Global:__portal_last_err) -and
+    -not ([string]$lastErr.FullyQualifiedErrorId).StartsWith('NativeCommandError')
   $Global:__portal_last_err = $lastErr
   $code = if ($ok) { 0 } elseif ($newErr) { 1 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }
   __PortalOscWrite "B;$code"
@@ -3747,6 +3751,7 @@ mod hooked_tab_tests {
             r"Get-Item C:\qa314-no-such-path",
             "Write-Output qa314-ran-1",
             "cmd /c exit 3",
+            r#"cmd /c "echo oops 1>&2 & exit 5" 2>&1"#,
         ] {
             let before = tab.events.completed().len();
             tab.type_line(line).await;
@@ -3760,12 +3765,14 @@ mod hooked_tab_tests {
             (r"Get-Item C:\qa314-no-such-path".to_string(), Some(1)),
             ("Write-Output qa314-ran-1".to_string(), Some(0)),
             ("cmd /c exit 3".to_string(), Some(3)),
+            // `2>&1` makes ErrorRecords of its stderr; they are not a failed cmdlet (QA-323).
+            (r#"cmd /c "echo oops 1>&2 & exit 5" 2>&1"#.to_string(), Some(5)),
         ];
         if completed != want {
             return Err(format!("unexpected reports: {completed:?}"));
         }
-        if tab.events.started() != 3 {
-            return Err(format!("expected 3 starts, got {}", tab.events.started()));
+        if tab.events.started() != 4 {
+            return Err(format!("expected 4 starts, got {}", tab.events.started()));
         }
         let output = tab.events.output();
         if !output.contains("qa314-ran-1") {
@@ -3773,8 +3780,8 @@ mod hooked_tab_tests {
         }
         // The startup prompt and one per command; a loop would draw dozens.
         let prompts = end_markers(&output);
-        if prompts != 4 {
-            return Err(format!("{prompts} prompts for 3 commands: {output:?}"));
+        if prompts != 5 {
+            return Err(format!("{prompts} prompts for 4 commands: {output:?}"));
         }
         let ran = tab
             .events
