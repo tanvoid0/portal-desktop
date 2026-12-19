@@ -9,7 +9,13 @@ import {
 import { invoke } from '$lib/backend';
 import { confirmAction } from '$lib/utils/confirm';
 import { toast } from '$lib/utils/toast';
+import { logger } from '$lib/domains/shared/services/logger';
+import { loadPortalPipelineFile } from './pipelineFile';
+import { resolveDirectoryCatalog } from './resolver';
 import { runRequester, toTerminalText } from './runOutput';
+import type { PortalPipelineFile } from './types';
+
+const log = logger.createScoped('runActions');
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -54,16 +60,72 @@ export async function stopRun(
   }
 }
 
-/** Start the same command in the same folder. Returns the new run's id. */
+/** The text of `template` (an action's `run:`) with each `${x}` / `$x` placeholder as a wildcard. */
+function matchesRunTemplate(template: string, command: string): boolean {
+  if (template === command) return true;
+  const parts = template.split(/\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*/);
+  if (parts.length < 2) return false;
+  const escaped = parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(`^${escaped.join('.*')}$`, 's').test(command);
+}
+
+/**
+ * The env a Rerun gives the run: the names the run row kept, looked up again in the
+ * `.portal/pipeline.yml` action it came from (the values are never stored). Throws, with
+ * the reason, when the file, the action or a name is gone, so the Rerun does not start
+ * a run that prints `undefined`.
+ */
+async function resolveRerunEnv(exec: ScriptExecutionInfo): Promise<Record<string, string>> {
+  const names = exec.envNames ?? [];
+  if (names.length === 0) return {};
+  const cwd = exec.workingDirectory;
+  if (!cwd) throw new Error('This run has no folder, so its pipeline.yml action cannot be found');
+  // The run may have started in a subfolder of the project: look upward for the file.
+  let root: string | null = null;
+  let file: PortalPipelineFile | null = null;
+  let dir = cwd.replace(/[\\/]+$/, '');
+  for (let depth = 0; depth < 8 && dir; depth++) {
+    const loaded = await loadPortalPipelineFile(dir);
+    if (loaded) {
+      root = dir;
+      file = loaded.file;
+      break;
+    }
+    const parent = dir.replace(/[\\/][^\\/]*$/, '');
+    if (parent === dir || !/[\\/]/.test(dir)) break;
+    dir = parent;
+  }
+  if (!root || !file) throw new Error(`No .portal/pipeline.yml found for ${cwd}`);
+  const catalog = await resolveDirectoryCatalog(root, { file });
+  const candidates = catalog.actions.filter(
+    (a) => a.source === 'file' && a.command && matchesRunTemplate(a.command, exec.command)
+  );
+  const action =
+    candidates.find((a) => names.every((n) => a.env && n in a.env)) ?? candidates[0] ?? null;
+  if (!action) {
+    throw new Error(`The action for "${exec.command}" is no longer in .portal/pipeline.yml`);
+  }
+  const missing = names.filter((n) => !(action.env && n in action.env));
+  if (missing.length > 0) {
+    throw new Error(
+      `Action "${action.id}" in .portal/pipeline.yml no longer sets ${missing.join(', ')}`
+    );
+  }
+  return Object.fromEntries(names.map((n) => [n, action.env?.[n] ?? '']));
+}
+
+/** Start the same command in the same folder, with the env the action declares now. Returns the new run's id. */
 export async function rerun(exec: ScriptExecutionInfo): Promise<string | null> {
   try {
+    const actionEnv = await resolveRerunEnv(exec);
     return await scriptExecutionService.executeScript({
       command: exec.command,
       workingDirectory: exec.workingDirectory ?? undefined,
       // Same as an Actions run: non-interactive (QA-129).
-      env: { CI: 'true' },
+      env: { CI: 'true', ...actionEnv },
     });
   } catch (err) {
+    log.error('Rerun failed', { id: exec.id, error: message(err) });
     toast.error('Could not start run', message(err));
     return null;
   }

@@ -31,6 +31,9 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub workflow_plan_json: Option<String>,
     pub pid: Option<i32>,
+    /// JSON array of the env var NAMES the run was started with (never values).
+    #[sea_orm(column_type = "Text", nullable)]
+    pub env_names_json: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

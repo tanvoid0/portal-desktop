@@ -47,6 +47,37 @@ impl ProjectRepository {
         Ok(responses)
     }
 
+    /// Marks a project as active now: `last_opened` only (no `open_count`, which
+    /// counts opens). The project is `id`, else the one with the deepest path
+    /// holding `cwd`. No match is not an error: a run may belong to no project.
+    pub async fn touch_activity(&self, id: Option<i32>, cwd: &str) -> Result<(), String> {
+        use crate::domains::projects::move_lock::is_within;
+        let connection = self.db_manager.get_connection();
+        let id = match id {
+            Some(id) => Some(id),
+            None if cwd.is_empty() => None,
+            None => ProjectEntity::find()
+                .all(connection)
+                .await
+                .map_err(|e| format!("Failed to list projects: {}", e))?
+                .into_iter()
+                .filter(|p| is_within(cwd, &p.path))
+                .max_by_key(|p| p.path.len())
+                .map(|p| p.id),
+        };
+        let Some(id) = id else { return Ok(()) };
+        ProjectEntity::update_many()
+            .col_expr(
+                crate::entities::project::Column::LastOpened,
+                sea_orm::sea_query::Expr::value(chrono::Utc::now().fixed_offset()),
+            )
+            .filter(crate::entities::project::Column::Id.eq(id))
+            .exec(connection)
+            .await
+            .map_err(|e| format!("Failed to record project activity: {}", e))?;
+        Ok(())
+    }
+
     pub async fn get_by_id(&self, id: i32) -> Result<Option<ProjectResponse>, String> {
         let connection = self.db_manager.get_connection();
         let project = ProjectEntity::find_by_id(id)

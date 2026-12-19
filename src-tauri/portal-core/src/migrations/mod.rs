@@ -60,6 +60,7 @@ pub mod m20261127_000057_create_agent_session_tombstones;
 pub mod m20261206_000058_add_project_package_manager_override;
 pub mod m20261207_000059_add_pattern_instinct_lifecycle;
 pub mod m20261211_000060_create_fanout_tables;
+pub mod m20261219_000061_add_run_env_names;
 pub mod runner;
 
 // Re-export all migrations for easy access
@@ -123,6 +124,7 @@ pub use m20261127_000057_create_agent_session_tombstones::Migration as createAge
 pub use m20261206_000058_add_project_package_manager_override::Migration as addProjectPackageManagerOverride;
 pub use m20261207_000059_add_pattern_instinct_lifecycle::Migration as addPatternInstinctLifecycle;
 pub use m20261211_000060_create_fanout_tables::Migration as createFanoutTables;
+pub use m20261219_000061_add_run_env_names::Migration as addRunEnvNames;
 
 pub struct Migrator;
 
@@ -220,5 +222,6 @@ pub fn get_migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(addProjectPackageManagerOverride),
         Box::new(addPatternInstinctLifecycle),
         Box::new(createFanoutTables),
+        Box::new(addRunEnvNames),
     ]
 }

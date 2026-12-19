@@ -1028,6 +1028,7 @@ fn a_drive_only_repository_without_commits_arrives_as_a_repository() {
     init(&there);
     write(&there, "t.txt", "staged");
     sh(&there, &["add", "t.txt"]);
+    let blob = sh(&there, &["rev-parse", ":t.txt"]).trim().to_string();
     write(&there, "t.txt", "edited after staging");
     write(&there, "u.txt", "untracked");
     assert_eq!(f.state().drive_ahead, 0);
@@ -1047,10 +1048,39 @@ fn a_drive_only_repository_without_commits_arrives_as_a_repository() {
     assert_eq!(read(&there, "u.txt"), "untracked");
     assert_eq!(f.state().state, S::InSync);
 
-    // Known gap, not asserted: the drive's index is not carried (`create_repo` makes none
-    // without a HEAD), so t.txt arrives untracked, and the update then deletes from the
-    // drive the version that was staged when it differs from the file on disk (checked by
-    // hand while writing this: `git cat-file -e` of the staged blob fails afterwards).
+    // The staged state survives both ways (QA-374): the version staged on the drive is
+    // what this PC shows, and it is still on the drive after "Update drive".
+    assert_eq!(sh(&here, &["status", "--porcelain"]).lines().next(), Some("AM t.txt"));
+    assert_eq!(sh(&here, &["show", ":t.txt"]), "staged");
+    sh(&there, &["cat-file", "-e", &blob]);
+    assert_eq!(sh(&there, &["show", ":t.txt"]), "staged");
+    assert_eq!(sh(&there, &["status", "--porcelain"]).lines().next(), Some("AM t.txt"));
+}
+
+/// A repository with commits keeps what was staged only (no commit, no file on disk
+/// equal to it) when it arrives and when the drive is updated (QA-374).
+#[test]
+fn staged_only_content_of_a_drive_only_repository_survives_both_ways() {
+    let f = Fx::git();
+    f.push();
+    let there = f.replica().join("tool");
+    init(&there);
+    commit(&there, "c.txt", "committed");
+    write(&there, "c.txt", "staged version");
+    sh(&there, &["add", "c.txt"]);
+    write(&there, "c.txt", "edited after staging");
+    let blob = sh(&there, &["rev-parse", ":c.txt"]).trim().to_string();
+
+    f.pull();
+    let here = f.local.join("tool");
+    assert_eq!(sh(&here, &["show", ":c.txt"]), "staged version");
+    assert_eq!(read(&here, "c.txt"), "edited after staging");
+
+    write(&f.local, "a.txt", "two");
+    f.push();
+    sh(&there, &["cat-file", "-e", &blob]);
+    assert_eq!(sh(&there, &["show", ":c.txt"]), "staged version");
+    assert_eq!(read(&there, "c.txt"), "edited after staging");
 }
 
 /// The same, once the files are already here and only the drive's `.git` is not: the

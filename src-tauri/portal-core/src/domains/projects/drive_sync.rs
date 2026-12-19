@@ -2812,6 +2812,76 @@ fn adopt_repo(local: &Path, drive: &Path, label: &str, log: &mut Log) -> Result<
     }
 }
 
+/// Gives a repo just made from the drive the drive's index, so staged files stay staged.
+/// Staged blobs are on no ref, so they are packed from the drive by id.
+fn carry_index(local: &Path, drive: &Path) -> Result<(), String> {
+    if gitdir(drive).is_none_or(|g| !g.join("index").is_file()) {
+        return Ok(());
+    }
+    let entries = git_at(drive, None, &["ls-files", "-s", "-z"])?;
+    if entries.is_empty() {
+        return Ok(());
+    }
+    // Git's output is read lossily; a path that is not UTF-8 would be staged
+    // under a wrong name, so leave the index alone and say so.
+    if entries.contains('\u{FFFD}') {
+        return Err("a staged path is not valid UTF-8".to_string());
+    }
+    // `<mode> <sha> <stage>\t<path>`; a submodule's commit is not an object here.
+    let shas: Vec<String> = entries
+        .split('\0')
+        .filter_map(|e| {
+            let (meta, _) = e.split_once('\t')?;
+            let mut f = meta.split(' ');
+            let (mode, sha) = (f.next()?, f.next()?);
+            (mode != "160000").then(|| sha.to_string())
+        })
+        .collect();
+    let missing: Vec<String> = git_in(local, &["cat-file", "--batch-check"], shas.join("\n"))?
+        .lines()
+        .filter_map(|l| l.strip_suffix(" missing").map(str::to_string))
+        .collect();
+    if !missing.is_empty() {
+        let mut pack = git_cmd(drive, None);
+        pack.args(["pack-objects", "--stdout", "-q"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut from = pack.spawn().map_err(|e| format!("Failed to run git: {e}"))?;
+        let mut ids = from.stdin.take().expect("piped");
+        let out = from.stdout.take().expect("piped");
+        let ids_text = missing.join("\n") + "\n";
+        let feed = std::thread::spawn(move || ids.write_all(ids_text.as_bytes()));
+        let mut unpack = git_cmd(local, None);
+        unpack
+            .args(["unpack-objects", "-q"])
+            .stdin(Stdio::from(out))
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let unpacked = unpack
+            .output()
+            .map_err(|e| format!("Failed to run git: {e}"))?;
+        let _ = feed.join();
+        let packed = from
+            .wait_with_output()
+            .map_err(|e| format!("Failed to run git: {e}"))?;
+        if !packed.status.success() {
+            return Err(error_line(&String::from_utf8_lossy(&packed.stderr)));
+        }
+        if !unpacked.status.success() {
+            return Err(error_line(&String::from_utf8_lossy(&unpacked.stderr)));
+        }
+    }
+    git_at(local, None, &["read-tree", "--empty"])?;
+    let staged = git_in(local, &["update-index", "-z", "--index-info"], entries);
+    if staged.is_err() {
+        // The index is empty now, which would read as every file staged for
+        // deletion. Put it back to HEAD's; with no HEAD an empty index is right.
+        let _ = git_at(local, None, &["reset", "-q"]);
+    }
+    staged.map(drop)
+}
+
 fn create_repo(
     local: &Path,
     drive: &Path,
@@ -2842,6 +2912,12 @@ fn create_repo(
     }
     if theirs.head.is_some() {
         git(&["reset", "-q"])?;
+    }
+    // What was staged on the drive (a repo with no commits has nothing else to go by).
+    if let Err(e) = carry_index(local, drive) {
+        log.conflicts.push(format!(
+            "{label}what is staged on the drive was not brought ({e}); the files are here, unstaged."
+        ));
     }
     let url = git_at(drive, None, &["config", "--get", "remote.origin.url"]).unwrap_or_default();
     let url = url.trim();

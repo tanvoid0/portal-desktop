@@ -29,6 +29,8 @@ export interface ScriptExecutionInfo {
   stepId?: string | null;
   /** Full plan in topo order, stored on every row so skipped steps survive. */
   workflowPlan?: WorkflowPlanStep[] | null;
+  /** Names (never values) of the env the run started with, besides CI; a Rerun resolves them again from the pipeline file. */
+  envNames?: string[];
 }
 
 export interface WorkflowPlanStep {
@@ -49,6 +51,7 @@ type SnakeCaseExecution = Partial<{
   workflow_id: string | null;
   step_id: string | null;
   workflow_plan: WorkflowPlanStep[] | null;
+  env_names: string[];
 }>;
 
 export interface ExecuteScriptParams {
@@ -339,6 +342,7 @@ class ScriptExecutionService {
       workflowId: execution.workflow_id ?? execution.workflowId ?? null,
       stepId: execution.step_id ?? execution.stepId ?? null,
       workflowPlan: execution.workflow_plan ?? execution.workflowPlan ?? null,
+      envNames: execution.env_names ?? execution.envNames ?? [],
     };
   }
 }

@@ -20,6 +20,9 @@ pub struct ActionMeta {
     pub workflow_id: Option<String>,
     pub step_id: Option<String>,
     pub workflow_plan_json: Option<String>,
+    /// Names (never values) of the env the run got from its action; a Rerun
+    /// resolves them again from the project's pipeline file.
+    pub env_names: Vec<String>,
 }
 
 /// A row for [`ExecutionRepository::insert`].
@@ -287,6 +290,9 @@ impl ExecutionRepository {
             execution.workflow_id = Set(a.workflow_id);
             execution.step_id = Set(a.step_id);
             execution.workflow_plan_json = Set(a.workflow_plan_json);
+            if !a.env_names.is_empty() {
+                execution.env_names_json = Set(serde_json::to_string(&a.env_names).ok());
+            }
         }
 
         // SQLite with string primary keys: insert() may return RecordNotFound even when

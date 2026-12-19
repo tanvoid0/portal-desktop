@@ -58,6 +58,9 @@ pub struct ScriptExecutionInfo {
     pub workflow_id: Option<String>,
     pub step_id: Option<String>,
     pub workflow_plan: Option<serde_json::Value>,
+    /// Names (never values) of the env the run started with; a Rerun looks them
+    /// up again in the project's pipeline file.
+    pub env_names: Vec<String>,
 }
 
 /// The run's log so far: every step's `logs`, one element per line, each
@@ -112,6 +115,10 @@ impl From<Model> for ScriptExecutionInfo {
             workflow_plan: e
                 .workflow_plan_json
                 .and_then(|j| serde_json::from_str(&j).ok()),
+            env_names: e
+                .env_names_json
+                .and_then(|j| serde_json::from_str(&j).ok())
+                .unwrap_or_default(),
         }
     }
 }
@@ -177,6 +184,11 @@ impl ScriptExecutionService {
         // from `variables` — rendering the resolved text again would re-expand.
         let command = shell_template::render(&request.command, &request.parameters);
         let step_id = request.step_id.clone().unwrap_or_else(|| "run".to_string());
+        let env = expand_env(request.env.unwrap_or_default(), &request.parameters);
+        // Names only: the values come from the pipeline file again on a Rerun.
+        // `CI` is added by every caller, so it says nothing about the action.
+        let mut env_names: Vec<String> = env.keys().filter(|k| *k != "CI").cloned().collect();
+        env_names.sort();
         let action = ActionMeta {
             command,
             working_directory: request.working_directory,
@@ -185,8 +197,8 @@ impl ScriptExecutionService {
             workflow_id: request.workflow_id,
             step_id: request.step_id,
             workflow_plan_json: request.workflow_plan.map(|p| p.to_string()),
+            env_names,
         };
-        let env = expand_env(request.env.unwrap_or_default(), &request.parameters);
         // The progress bar's ETA: the median of this action's own past runs.
         let expected = self.exec.action_expected(&action, &step_id).await;
         self.exec
@@ -250,6 +262,7 @@ impl ScriptExecutionService {
                     workflow_id: link.workflow_id,
                     step_id: link.step_id,
                     workflow_plan_json: link.plan_json,
+                    ..Default::default()
                 },
                 started_at,
                 status,
@@ -386,6 +399,43 @@ mod tests {
         );
         let exec = Arc::new(ExecutionService::new(db.clone()));
         (ScriptExecutionService::new(db.clone(), exec), db, dir)
+    }
+
+    /// QA-373 / QA-234: a run keeps the NAMES of its env (not CI, never values), and
+    /// starting it in a project's folder marks that project active.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn run_keeps_env_names_only_and_touches_its_project() {
+        use crate::domains::projects::repositories::project_repository::ProjectRepository;
+        let (svc, db, dir) = service().await;
+        let root = dir.path().display().to_string();
+        let projects = ProjectRepository::new(db.clone());
+        let project = projects
+            .create("p".into(), None, root.clone(), vec![], vec![], vec![], None, None, None, None, None, None)
+            .await
+            .unwrap();
+        assert!(project.last_opened.is_none());
+
+        let request = ExecuteScriptRequest {
+            block_id: None,
+            command: "echo hi".into(),
+            parameters: HashMap::new(),
+            working_directory: Some(root),
+            env: Some(HashMap::from([
+                ("CI".to_string(), "true".to_string()),
+                ("FOO".to_string(), "secret-value".to_string()),
+            ])),
+            triggered_by: None,
+            workflow_run_id: None,
+            workflow_id: None,
+            step_id: None,
+            workflow_plan: None,
+        };
+        let id = svc.execute_script(request, Arc::new(Quiet)).await.unwrap();
+        let run = wait_for(&svc, &id, 10, |r| r.status == "success").await;
+        assert_eq!(run.env_names, vec!["FOO".to_string()]);
+        let row = svc.repo.get_by_id(&id).await.unwrap().unwrap();
+        assert!(!row.env_names_json.unwrap().contains("secret-value"));
+        assert!(projects.get_by_id(project.id).await.unwrap().unwrap().last_opened.is_some());
     }
 
     #[tokio::test]

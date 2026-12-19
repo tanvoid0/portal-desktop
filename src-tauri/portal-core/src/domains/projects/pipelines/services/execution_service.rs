@@ -546,6 +546,17 @@ impl ExecutionService {
         if spec.action.is_some() && !spec.cwd.is_empty() {
             move_lock::ensure_unlocked_within(Path::new(&spec.cwd))?;
         }
+        // A run is project activity: it moves `last_opened`, so the list stops saying "No activity yet".
+        if let Err(e) = self
+            .project_repo
+            .touch_activity(spec.project_id, &spec.cwd)
+            .await
+        {
+            log_warn!(
+                "ExecutionService",
+                "Could not record project activity: {e}"
+            );
+        }
         let execution_id = Uuid::new_v4().to_string();
         let step_executions = build_initial_step_executions(&spec.steps, &spec.expected);
         let step_executions_json = serde_json::to_string(&step_executions)
