@@ -36,3 +36,5 @@ Decided 2026-12-19. `statusRetry.ts` (+ test) and `mobile/connection.svelte.ts`:
 ## Verification
 
 2026-12-19, browser mode (Playwright, Edge) on the dev app. Six hard reloads of /settings/languages then /settings/frameworks (12 loads): the "Waiting for the dev app" gate showed 0 times. Not covered: the retry path itself (a 503 on `mobile_status` could not be simulated from the page) and a real daemon restart. Notes: `qa-batch-11-notes\A.md`.
+
+Later the same day the QA-393 tester saw the dev-app-stopped gate appear once, briefly, while the daemon was up (hot reload of the page was under way, so it may be the rebuild, not the retry). Not reproduced on demand; if it shows again, reopen.

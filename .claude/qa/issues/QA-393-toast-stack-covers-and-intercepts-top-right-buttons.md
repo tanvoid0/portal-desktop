@@ -1,7 +1,7 @@
 ---
 id: QA-393
 title: 'Error toasts still cover and take clicks on top-right page buttons (New Task, New document, Redis New key), and a faded toast paints over Confirm at 1024x600'
-status: fixed
+status: verified
 severity: polish
 kind: bug
 area: shell/toasts
@@ -36,4 +36,6 @@ Decided 2026-12-19. `toast-container.svelte`: the stack now defaults to `bottom-
 
 ## Verification
 
-<!-- tester -->
+First pass 2026-12-19: reopened (the bottom-right stack covered Cancel, Create Document and the empty-state buttons at 1024x600). Reworked: one card (max-w-xs, text-xs) at the right end of the app-bar row beside the bell, with a compact "N more errors" / "Dismiss all" column; errors still never auto-dismiss; z-40 under centred dialogs, sheets excluded.
+
+Second pass 2026-12-19, Playwright with Edge on the dev app: 1, 3 and 6 error toasts at 1280x800, 1024x600 and 800x600 on documents/create, tasks, projects, ai/coder and settings/languages; `elementFromPoint` found no toast covering a header or main control (the few covered ones were page layout, not the stack). "N more errors" expands all cards, "Dismiss all" clears them. A real Delete-task confirm with 6 toasts up: Cancel and Delete reachable at 1024x600 and 800x600. Limit: an error toast raised inside a dialog sits under the overlay (z 40 vs 50), dimmed and unreadable until the dialog closes. Not tested: Redis and Mongo pages (none in dev data). Notes: `qa-batch-11-notes\C.md`.
