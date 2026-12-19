@@ -1,7 +1,7 @@
 ---
 id: QA-391
 title: 'External drive: a "folder in use" row says the same thing three times, in two different path spellings'
-status: fixed
+status: verified
 severity: polish
 kind: copy
 area: projects/sync (External drive)
@@ -79,3 +79,5 @@ Not covered: the real backend note and flag (drive_sync.rs) against a real or fo
 ## Fix (second pass)
 
 `skipReason()` in `src/lib/domains/projects/utils/driveSyncText.ts` gave the full "already exists ... Move or rename it first" text (and the holdsChanges advice) for a blocked row, so a ticked row said it twice: once in the destination line (`blockedLine()`), once in the "Copy / update selected skips this project" line. For a blocked row it now says only "its folder on the drive is blocked, see above"; the reason and the way out stay in the destination line, once. `driveSyncText.test.ts` replaces the two old skip-text tests with one that checks both kinds (`notPortals`, `holdsChanges`) carry the advice exactly once across the two lines. 32 tests pass, `pnpm check` 0 errors 0 warnings, eslint and prettier clean. Not seen in the app: the Drive tab only runs in the Tauri window; a tester should tick a blocked row on a real or folder drive there.
+
+Second pass 2026-12-19, real Tauri window over CDP with the `drive_sync_*` IPC calls stubbed (fake drive Q:, canned statuses; the real DriveSync.svelte ran, the backend did not). A blocked row gives the reason and "Move or rename it first" once; ticked, it adds only "its folder on the drive is blocked, see above". Not covered: the real backend's blocked-folder note and flag, a real drive; notes: `qa-batch-12-notes\D.md`.

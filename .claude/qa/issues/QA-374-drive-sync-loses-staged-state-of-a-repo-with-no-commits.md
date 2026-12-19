@@ -1,7 +1,7 @@
 ---
 id: QA-374
 title: 'Drive sync: a repository with no commits arrives without its staged state, and the next "Update drive" replaces the drive''s index and drops the staged blob'
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: projects/drive-sync
@@ -56,4 +56,4 @@ Not verified: a real drive (exFAT/FAT); a repo on both sides with staged-only co
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was done, result -->
+2026-12-19, harness exe (`D:\build\qa-harness`) running the working tree's drive_sync code with a plain folder as the drive; NOT the window (it lists only D:\ as a drive, a real volume, so it was not used). Repo with no commits and staged t.txt: after "Update this PC" `A  t.txt`; after changing t.txt and "Update drive" the staged blob is still on the drive and t.txt still staged. A repo with commits and staged-only content survives both ways. Not covered: a real or exFAT/FAT drive, the window UI; notes: `qa-batch-12-notes\D.md`.

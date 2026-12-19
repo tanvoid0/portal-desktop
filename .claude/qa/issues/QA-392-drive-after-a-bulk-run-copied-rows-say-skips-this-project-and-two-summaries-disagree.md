@@ -77,3 +77,5 @@ Saw:
 Not covered: real drive and real copy; un-ticking a row to see the summary clear (the fix sets job.summary='' in toggle(); not exercised); the "Stopped after" variant.
 
 Screenshots: QA-392-before-run-selection.png, QA-392-after-bulk-run.png.
+
+Second pass 2026-12-19, same stubbed setup as QA-391 (real window over CDP, stubbed `drive_sync_*` calls): after a bulk run there is one summary line; the copied row reads "In sync / Copied 3 files" with no skip line. Still not seen against a real drive; notes: `qa-batch-12-notes\D.md`.

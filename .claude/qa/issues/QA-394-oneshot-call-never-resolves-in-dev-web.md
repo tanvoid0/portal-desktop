@@ -36,4 +36,4 @@ Cause NOT proven; the hang was not reproduced. `runOneshotPty` in `coderTerminal
 
 ## Verification
 
-2026-12-19: NOT verified. The oneshot call needs the Tauri terminal, which `dev:web` cannot drive; no evidence either way. Stays `fixed`; needs a tester in the window.
+2026-12-19, real Tauri window over CDP: `executeAgentCommand` called 8 times (5 echoes, `exit 0`, a failing command, a nonexistent command); all resolved, each in 2.7 to 20 s (slow, worth a look). The hang was never reproduced, so this is absence of a repro, not proof the cause is fixed. Stays `fixed`; reopen if the hang shows; notes: `qa-batch-12-notes\D.md`.
