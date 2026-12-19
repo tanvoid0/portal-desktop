@@ -24,6 +24,17 @@ describe('splitToasts', () => {
     expect(splitToasts(afterDismiss, 3).visible.map((t) => t.id)).toEqual(['t1', 't2', 't3']);
   });
 
+  it('draws one full card by default and counts the rest', () => {
+    expect(MAX_VISIBLE_TOASTS).toBe(1);
+    const { visible, hidden } = splitToasts(make(4));
+    expect(visible.map((t) => t.id)).toEqual(['t3']);
+    expect(hidden).toBe(3);
+  });
+
+  it('draws them all when the limit is the list length (expanded)', () => {
+    expect(splitToasts(make(4), 4).hidden).toBe(0);
+  });
+
   it('handles an empty list', () => {
     expect(splitToasts([])).toEqual({ visible: [], hidden: 0 });
   });

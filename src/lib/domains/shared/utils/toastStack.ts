@@ -1,7 +1,7 @@
 import type { Toast } from '../stores/toastStore';
 
-/** Most toasts drawn at once; older ones wait behind a "N earlier" row. */
-export const MAX_VISIBLE_TOASTS = 3;
+/** Most toasts drawn at once; older ones wait behind a "N more" row. */
+export const MAX_VISIBLE_TOASTS = 1;
 
 /**
  * Split the toast list into the newest `max` (drawn) and a count of the older

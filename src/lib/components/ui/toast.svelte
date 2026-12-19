@@ -139,9 +139,9 @@
 
 <div
   class={cn(
-    'group pointer-events-auto relative flex w-full items-start gap-3 overflow-hidden rounded-lg border px-4 py-3 transition-all',
-    isVisible ? 'translate-x-0 opacity-100' : 'translate-x-full opacity-0',
-    isRemoving ? 'translate-x-full opacity-0' : '',
+    'group pointer-events-auto relative flex w-full items-start gap-2 overflow-hidden rounded-lg border px-2.5 py-1.5 text-xs transition-all',
+    isVisible ? 'translate-y-0 opacity-100' : '-translate-y-2 opacity-0',
+    isRemoving ? '-translate-y-2 opacity-0' : '',
     config.className,
     className
   )}
@@ -152,13 +152,13 @@
   <Icon class={cn('h-4 w-4 flex-shrink-0 translate-y-0.5', config.iconClassName)} />
   <div class="min-w-0 flex-1 space-y-0.5">
     {#if title}
-      <div class="text-sm leading-none">{title}</div>
+      <div class="text-xs leading-tight font-medium">{title}</div>
     {/if}
     {#if description}
       <!-- Clamped so one long error stays small; hover or focus opens the full text
            (scrolling past 40vh), and the title carries it too. -->
       <div
-        class="line-clamp-3 text-sm leading-relaxed break-words text-muted-foreground group-focus-within:line-clamp-none group-focus-within:max-h-[40vh] group-focus-within:overflow-y-auto group-hover:line-clamp-none group-hover:max-h-[40vh] group-hover:overflow-y-auto"
+        class="line-clamp-1 text-xs leading-snug break-words text-muted-foreground group-focus-within:line-clamp-none group-focus-within:max-h-[40vh] group-focus-within:overflow-y-auto group-hover:line-clamp-none group-hover:max-h-[40vh] group-hover:overflow-y-auto"
         title={description}
       >
         {description}
