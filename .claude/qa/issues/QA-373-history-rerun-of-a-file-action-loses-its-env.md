@@ -1,7 +1,7 @@
 ---
 id: QA-373
 title: 'History "Rerun" of a pipeline.yml action starts it without the action''s `env` (a run row stores no env)'
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: projects/actions
@@ -58,4 +58,4 @@ Residuals: a `${param}` in an env value stays unexpanded on rerun (parameters ar
 
 ## Verification
 
-<!-- qa-tester: date, mode, what was rerun, result -->
+2026-12-19, browser mode (Playwright, Edge) on the dev daemon 18421, fixture `D:\build\qa-fixtures\b11-env` (pipeline.yml needs `version: 1`). Catalog > where > Run printed `bar`; History > Re-run printed `bar` again. Both run rows carry `envNames: ["FOO"]`; `bar` appears only in the run output, not in the parameters (read from the rpc result, not the SQLite row). After removing FOO from the file, Re-run showed the toast `Could not start run: Action "where" in .portal/pipeline.yml no longer sets FOO`, started no run and logged an error. Not covered: a pre-change run that had an env (none in dev data; old runs have empty `envNames`). Notes: `qa-batch-11-notes\B.md`.

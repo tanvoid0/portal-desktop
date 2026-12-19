@@ -36,4 +36,4 @@ Cause NOT proven; the hang was not reproduced. `runOneshotPty` in `coderTerminal
 
 ## Verification
 
-<!-- tester -->
+2026-12-19: NOT verified. The oneshot call needs the Tauri terminal, which `dev:web` cannot drive; no evidence either way. Stays `fixed`; needs a tester in the window.

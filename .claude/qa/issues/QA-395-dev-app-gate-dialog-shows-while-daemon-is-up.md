@@ -1,7 +1,7 @@
 ---
 id: QA-395
 title: 'The "Portal''s dev app isn''t running" gate shows while the daemon is up (503s on first requests)'
-status: fixed
+status: verified
 severity: minor
 kind: bug
 area: shell/dev-app-gate
@@ -35,4 +35,4 @@ Decided 2026-12-19. `statusRetry.ts` (+ test) and `mobile/connection.svelte.ts`:
 
 ## Verification
 
-<!-- tester -->
+2026-12-19, browser mode (Playwright, Edge) on the dev app. Six hard reloads of /settings/languages then /settings/frameworks (12 loads): the "Waiting for the dev app" gate showed 0 times. Not covered: the retry path itself (a 503 on `mobile_status` could not be simulated from the page) and a real daemon restart. Notes: `qa-batch-11-notes\A.md`.

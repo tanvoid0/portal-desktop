@@ -52,3 +52,5 @@ Follow-up 2026-12-19 (decided: yes, running an action counts as activity): `Proj
 2026-12-15, browser mode on the real DEV daemon. Script: `node .claude/qa/scripts/QA-234.mjs`.
 
 Created a project with no activity: the list row reads "No activity yet" (`QA-219-after-one-project-row.png`, `QA-234-after-row-tooltip-2.png`) and the grid card reads "No activity yet" (`QA-234-after-card-tooltip-2.png`). Both carry the tooltip (native `title`) "No activity recorded for this project yet", not "stale". The text is not truncated in the w-28 column (83px label). Not exercised live: the with-timestamp wording (needs a project the discovery scan has dated); only covered by the unit test. Console clean.
+
+Follow-up 2026-12-19, browser mode on the dev daemon 18421: before a run `last_opened` null and `open_count` 0; after running the action `last_opened` was set and moved forward on the Re-run; `open_count` stayed 0. Opening the project page alone did not set it. Not covered: the project list row text (rpc data only). Notes: `qa-batch-11-notes\B.md`.
