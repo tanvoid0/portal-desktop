@@ -1,4 +1,6 @@
 import { invoke, listen, setCapabilitySource, type UnlistenFn } from '$lib/backend';
+import { logger } from '$lib/domains/shared/services/logger';
+import { retryWhileStarting } from './statusRetry';
 
 export interface MobileStatus {
   connected: boolean;
@@ -34,8 +36,11 @@ class MobileConnection {
       });
     }
     try {
-      this.status = await invoke<MobileStatus>('mobile_status');
-    } catch {
+      // A backend still starting answers 503 or nothing for a moment: wait it out quietly.
+      this.status = await retryWhileStarting(() => invoke<MobileStatus>('mobile_status'));
+    } catch (error) {
+      // Never hidden: the page shows the waiting screen and the log has the cause.
+      logger.warn('mobile_status failed; treating the backend as not connected', error);
       this.status = { connected: false, host: null, port: null, name: null, caps: [] };
     }
   }

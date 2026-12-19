@@ -11,6 +11,8 @@ import {
   getProcessExitCode,
   subscribeProcessOutput,
 } from '$lib/domains/terminal';
+import { createLogger } from '$lib/domains/shared/services/logger';
+import { toast } from '$lib/utils/toast';
 import { coderTerminalStore } from '../state/coderTerminalStore.svelte.js';
 import { stripTerminalControl } from '../utils/terminalText.js';
 
@@ -21,6 +23,15 @@ const abortControllers = new Map<string, AbortController>();
 
 /** Max wait for an interactive terminal ref before falling back to oneshot. */
 const REF_WAIT_MS = 1500;
+
+/** A oneshot command asks the backend for its exit code this often, in case the exit event was lost. */
+const EXIT_POLL_MS = 2000;
+const EXIT_POLL_GRACE_MS = 500;
+/** A oneshot command that has produced no result by now fails with a shown error. */
+const ONESHOT_LIMIT_MS = 10 * 60_000;
+
+const log = createLogger('coder-terminal');
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export class CommandAbortedError extends Error {
   constructor() {
@@ -175,25 +186,82 @@ async function runOneshotPty(
 
     let buffer = '';
     return await new Promise((resolve, reject) => {
-      const onAbort = () => reject(new CommandAbortedError());
+      let done = false;
+      let unsubscribe: (() => void) | null = null;
+
+      const cleanup = () => {
+        done = true;
+        clearInterval(pollTimer);
+        clearTimeout(limitTimer);
+        signal.removeEventListener('abort', onAbort);
+        unsubscribe?.();
+      };
+      const finish = (code: number | null) => {
+        if (done) return;
+        cleanup();
+        const text = stripTerminalControl(buffer).trim() || '(no output)';
+        mirrorCommandOutput(threadId, terminalId, command, text, code !== 0);
+        resolve({ output: text, exitCode: code });
+      };
+      const fail = (message: string, data?: unknown) => {
+        if (done) return;
+        cleanup();
+        log.error(message, { command, processId: process.id, ...(data as object) });
+        toast.error('Terminal command did not finish', { description: message });
+        resolve({ output: `Error: ${message}`, exitCode: 1 });
+      };
+      function onAbort() {
+        if (done) return;
+        cleanup();
+        reject(new CommandAbortedError());
+      }
       signal.addEventListener('abort', onAbort, { once: true });
 
-      void subscribeProcessOutput(process.id, (output) => {
-        if (signal.aborted) return;
+      subscribeProcessOutput(process.id, (output) => {
+        if (done || signal.aborted) return;
         buffer += output.content;
         // The xterm gets the raw chunk; only the text handed back is stripped (QA-322).
         const ref = getCoderTerminalRef(threadId, terminalId);
         ref?.write(output.content);
 
         if (output.output_type === 'exit') {
-          signal.removeEventListener('abort', onAbort);
-          void getProcessExitCode(process.id).then((code) => {
-            const text = stripTerminalControl(buffer).trim() || '(no output)';
-            mirrorCommandOutput(threadId, terminalId, command, text, code !== 0);
-            resolve({ output: text, exitCode: code });
-          });
+          getProcessExitCode(process.id).then(finish, (e) => fail(errorText(e)));
         }
-      });
+      }).then(
+        (off) => {
+          if (done) off();
+          else unsubscribe = off;
+        },
+        (e) => fail(`could not listen for the command's output: ${errorText(e)}`)
+      );
+
+      // The exit event can be lost (the HTTP transport's event socket reconnecting, a fast
+      // command ending before the listener was up, QA-394). The backend keeps the exit code,
+      // so ask for it; a short pause first lets output still in flight arrive.
+      let pollErrors = 0;
+      const pollTimer = setInterval(() => {
+        if (done) return;
+        getProcessExitCode(process.id).then(
+          (code) => {
+            pollErrors = 0;
+            if (code == null || done) return;
+            setTimeout(() => finish(code), EXIT_POLL_GRACE_MS);
+          },
+          (e) => {
+            // A process the backend no longer knows never reports an exit; do not wait for the cap.
+            pollErrors += 1;
+            if (pollErrors >= 3) fail(`could not read the command's exit code: ${errorText(e)}`);
+          }
+        );
+      }, EXIT_POLL_MS);
+
+      const limitTimer = setTimeout(
+        () =>
+          fail(
+            `no result after ${ONESHOT_LIMIT_MS / 1000}s; the command may still be running in the terminal tab (it was not stopped), check it before running it again`
+          ),
+        ONESHOT_LIMIT_MS
+      );
     });
   } finally {
     coderTerminalStore.setRunning(threadId, terminalId, false);

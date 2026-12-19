@@ -16,9 +16,11 @@
     class?: string;
   }
 
-  let { position = 'top-right', class: className = '' }: Props = $props();
+  let { position = 'bottom-right', class: className = '' }: Props = $props();
 
-  // Position configurations
+  // Position configurations. The default is the bottom right: the top right is where
+  // pages keep their actions (New Task, New document, New key), which a stack of
+  // errors that never dismiss themselves would otherwise sit over.
   const positionConfig = {
     'top-left': 'top-4 left-4',
     'top-center': 'top-4 left-1/2 -translate-x-1/2',
@@ -69,6 +71,19 @@
 </div>
 
 <style>
+  /* A centred dialog (not a sheet) is drawn over the stack, not under it, so a
+     toast can never paint over Confirm or Cancel at a small window size. The stack
+     is faded and click-through then, and still seen around the dialog's backdrop. */
+  :global(
+      body:has(
+        [data-slot='dialog-content'][data-state='open'],
+        [data-slot='alert-dialog-content'][data-state='open']
+      )
+    )
+    .toast-stack {
+    z-index: 40 !important;
+  }
+
   /* While a modal dialog or sheet is open the stack stays on screen (an error is
      never hidden) but lets every click through, so the dialog's Confirm / Cancel
      can never sit under a toast. It is also faded so it does not read as clickable

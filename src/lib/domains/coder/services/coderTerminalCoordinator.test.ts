@@ -93,6 +93,45 @@ describe('executeAgentCommand, oneshot', () => {
   });
 });
 
+describe('executeAgentCommand, oneshot with a lost exit event (QA-394)', () => {
+  const run = () =>
+    executeAgentCommand({
+      threadId: 'thread-3',
+      callId: 'call-3',
+      command: 'echo hi',
+      workspaceRoot: '',
+      terminalId: 'term-1',
+    });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mocks.createTerminalProcess.mockResolvedValue({ id: 'proc-3' });
+    // The output arrives, the exit event never does.
+    mocks.subscribeProcessOutput.mockImplementation(
+      async (_id: string, handler: (o: TerminalOutput) => void) => {
+        queueMicrotask(() => handler(chunk('hi\r\n', 'stdout')));
+        return () => {};
+      }
+    );
+  });
+
+  it('resolves from the exit code the backend kept', async () => {
+    mocks.getProcessExitCode.mockResolvedValue(0);
+    const pending = run();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await pending).toBe('hi');
+    vi.useRealTimers();
+  });
+
+  it('fails with a shown error instead of waiting for ever', async () => {
+    mocks.getProcessExitCode.mockResolvedValue(null);
+    const pending = run();
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    expect(await pending).toMatch(/no result after 600s/);
+    vi.useRealTimers();
+  });
+});
+
 describe('mirrorCommandOutput', () => {
   it('writes the command and its output to the mounted terminal', () => {
     const write = vi.fn();
