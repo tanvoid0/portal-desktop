@@ -45,6 +45,8 @@ Checks: eslint --max-warnings 0 and prettier --check clean; vitest display.test.
 
 Not changed: "still said never after I ran actions" is data, not copy. `last_opened` is written only by open_project and `last_activity` comes from the discovery scan, so running actions does not move either. Whether running an action should count as activity is a product/backend call; raise it as a separate item if wanted.
 
+Follow-up 2026-12-19 (decided: yes, running an action counts as activity): `ProjectRepository::touch_activity` sets `last_opened` (not `open_count`) at run start in `ExecutionService::execute_steps`, using the run's project id or the deepest project path containing its cwd. Covered by `run_keeps_env_names_only_and_touches_its_project`. A failure is logged as a warning, not shown. Not seen live.
+
 ## Verification
 
 2026-12-15, browser mode on the real DEV daemon. Script: `node .claude/qa/scripts/QA-234.mjs`.

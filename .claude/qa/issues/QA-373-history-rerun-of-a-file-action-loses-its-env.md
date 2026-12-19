@@ -1,7 +1,7 @@
 ---
 id: QA-373
 title: 'History "Rerun" of a pipeline.yml action starts it without the action''s `env` (a run row stores no env)'
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: projects/actions
@@ -52,7 +52,9 @@ manual - steps above (or `scriptExecutionService.executeScript` with an env and 
 
 ## Fix
 
-<!-- coder: root cause, files changed, checks run, other QA ids this also fixes -->
+Decided 2026-12-19: store env NAMES only. Migration `m20261219_000061_add_run_env_names` adds `pipeline_executions.env_names_json`; `ActionMeta.env_names` is saved with the run (sorted, `CI` left out) and returned as `envNames`; `execute_script` fills it. `rerun` in `runActions.ts` finds `.portal/pipeline.yml` upward from the run folder, finds the action by its `run:` text and takes the values for the stored names from it; a missing file, action or name shows a toast, logs an error and starts no run. Checks: `run_keeps_env_names_only_and_touches_its_project` passes (value never reaches the row), clippy -D warnings, `pnpm check`, eslint and prettier clean. No MCP impact (`portal.js` reads `command` and `workingDirectory` only).
+
+Residuals: a `${param}` in an env value stays unexpanded on rerun (parameters are not passed); two actions with the same command text can swap values (action id is not recorded); runs from before this change and workflow runs store no names, so their rerun still loses the env. Not seen live.
 
 ## Verification
 

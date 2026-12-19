@@ -1,7 +1,7 @@
 ---
 id: QA-374
 title: 'Drive sync: a repository with no commits arrives without its staged state, and the next "Update drive" replaces the drive''s index and drops the staged blob'
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: projects/drive-sync
@@ -47,3 +47,13 @@ Whether a repository WITH commits loses staged-only content the same way on "Upd
 Carrying the index needs the staged blobs fetched from the drive (they are unreachable from any ref, so a
 plain fetch does not bring them) and `git update-index --index-info`. That is not small or safe to do blind
 inside `create_repo`, and QA-351's data-loss part (the drive's whole `.git` removed) is fixed without it.
+
+## Fix
+
+Decided 2026-12-19: fix. New `carry_index` in `drive_sync.rs`, called from `create_repo`: packs the staged blobs from the drive by id (they are on no ref) and unpacks them locally, then loads the drive's `ls-files -s -z` into the index. This PC then holds the same index and blobs, so "Update drive" no longer drops the staged blob. On failure the files still arrive and a conflict note says the staged state was not brought; a failed load resets the index to HEAD (review finding: it had been left empty, which reads as every file staged for deletion); a non-UTF-8 staged path leaves the index alone. Repos WITH commits and staged-only content were checked too (new test `staged_only_content_of_a_drive_only_repository_survives_both_ways`). Checks: `cargo test --lib -- drive_sync` passed, clippy -D warnings.
+
+Not verified: a real drive (exFAT/FAT); a repo on both sides with staged-only content on the drive and a different index here still has the drive index replaced by this PC's (no test).
+
+## Verification
+
+<!-- qa-tester: date, mode, what was done, result -->
