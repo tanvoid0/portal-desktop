@@ -1,7 +1,7 @@
 ---
 id: QA-395
 title: 'The "Portal''s dev app isn''t running" gate shows while the daemon is up (503s on first requests)'
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: shell/dev-app-gate
@@ -31,7 +31,7 @@ Observation only; probably a startup window rather than a hard bug. Worth decidi
 
 ## Fix
 
-<!-- coder -->
+Decided 2026-12-19. `statusRetry.ts` (+ test) and `mobile/connection.svelte.ts`: the first `mobile_status` call retries quietly with backoff (250, 500, 1000, 2000, 3000 ms, about 7 s) on `starting` or `unreachable`; `backend_down` shows the waiting screen at once; a call that still fails is logged with `logger.warn` before the gate shows. `dev-app-gate.svelte` is unchanged. A daemon that is really down but reports `unreachable` delays the gate by about 7 s (deliberate). Checks: 3 new tests, mobile tests pass, `pnpm check` clean. Not seen live: restart the dev app and load a second page.
 
 ## Verification
 

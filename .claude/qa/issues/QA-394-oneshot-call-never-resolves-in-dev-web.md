@@ -1,7 +1,7 @@
 ---
 id: QA-394
 title: 'The QA-322 oneshot call sometimes never resolves in dev:web'
-status: open
+status: fixed
 severity: minor
 kind: bug
 area: terminal
@@ -32,7 +32,7 @@ Observation only. Next step: find a repeat recipe, then read the portal.jsonl lo
 
 ## Fix
 
-<!-- coder -->
+Cause NOT proven; the hang was not reproduced. `runOneshotPty` in `coderTerminalCoordinator.ts` only resolved on an `exit` event, with no timeout and no fallback, so a lost event (the HTTP event socket reconnecting) or a failed subscribe left it pending. Now it settles exactly once and unsubscribes; polls `get_process_exit_code` every 2 s (the backend keeps the code); three failed polls in a row, a rejected subscribe, or the 10-minute limit log, show a toast and return `Error: ...` to the agent. The limit does not stop the command: the message says it may still be running. Review finding fixed: the poll had no rejection handler. Tests: two new cases (lost exit event, timeout), 5 pass; `pnpm check` clean. Not seen live; a tester should run oneshot calls repeatedly in dev:web and say whether the hang still shows.
 
 ## Verification
 
